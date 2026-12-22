@@ -1,52 +1,154 @@
-// Isla Aventura · pantalla del juego. Mientras la VM de Wii Party no corre en el navegador (H2–H4 de docs/isla/ROADMAP.md) muestra
-// «En construcción», lo que viene y quién se sentó (params.asientos de preparar.js). Cuando exista el juego, esta pantalla monta la VM
-// con esos mismos asientos y esto se reemplaza.
+// Isla Aventura · pantalla del juego (docs/isla/RECOMP.md § Interfaz). Recibe los 4 asientos de preparar.js, arma lo que el motor pide (el
+// guardado de la cuenta, la base de Mii con las personas sentadas, los controles) y corre el motor a 60 cuadros por segundo. El motor sale de
+// shell/motor.js: el wasm del juego cuando está en el sitio y, mientras no, un simulador de pruebas con la misma interfaz («En construcción»).
+// Toda entrada va por UNA muestra por asiento y por cuadro (isla/input/entrada.js paquete → isla.entrada), nunca por el lector del runtime.
 import { h } from '../../shell/dom.js';
-import { topbar } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
-import { miiFace } from '../../shell/miiface.js';
+import { pantallaCarga } from '../../shell/carga.js';
+import { menuPausa, textoSalir } from '../../shell/pausaOpciones.js';
+import { getPairing } from '../../shell/pairing.js';
+import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
+import { cargarTabla } from '../input/tabla.js';
+import { montarTactil } from '../input/tactil.js';
+import { baseMiis } from './miis.js';
+import { crearMotor } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 
-const CONTROL = { celular: 'Celular', wiimote: 'Wii Remote', gamepad: 'Mando', teclado: 'Teclado y mouse', tactil: 'Pantalla táctil' };
-// Lo que trae cada etapa (docs/isla/PLAN.md § 10), sin fechas
-const VIENE = [
-  ['El tablero y la ruleta', 'Los dados, las casillas, el volcán y los minijuegos de cada ronda, como en el juego original.'],
-  ['Los minijuegos de Isla Aventura', 'Los de 4 jugadores, los de 1 contra 1 y los de 1 contra 3.'],
-  ['Todos los controles', 'Celular de lado, Wii Remote, Joy-Con, mandos de PlayStation y Xbox, teclado y mouse o la pantalla táctil.'],
-  ['En línea', 'Hasta cuatro jugadores, cada uno desde su casa.'],
-];
+const CUADRO_MS = 1000 / 60;
+const aBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+const aBase64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
 
-const CSS = `
-.ic{width:min(720px,100%);margin:0 auto;display:grid;gap:var(--s4);padding-bottom:var(--s4)}
-.ic-bloque{display:grid;gap:var(--s3);padding:var(--s5)}
-.ic-bloque h2{font-size:1.2rem;letter-spacing:-.01em}
-.ic-viene{display:grid;gap:var(--s3);margin:0;padding:0;list-style:none}
-.ic-viene h3{font-size:1rem}
-.ic-viene p,.ic-nota{margin:0;font-size:.9rem;font-weight:600;line-height:1.45;color:var(--ink-2)}
-.ic-asientos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:var(--s3);margin:0;padding:0;list-style:none}
-.ic-asiento{display:grid;grid-template-columns:auto 1fr;gap:2px var(--s2);align-items:center;padding:var(--s2) var(--s3);border-radius:var(--r-s);background:var(--paper-2);box-shadow:inset 0 0 0 2px var(--line-2);min-width:0}
-.ic-asiento .mii-face{grid-row:span 2}
-.ic-asiento b,.ic-asiento small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ic-asiento small{font-weight:700;color:var(--ink-2)}
-.ic-cpu{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#e9f0f5;color:var(--ink-2);font-size:.7rem;font-weight:800;grid-row:span 2}
-.ic-asiento[data-cpu]{box-shadow:inset 0 0 0 2px var(--line)}
-.ic-volver{justify-self:center}
-`;
+export function renderIslaPlay(app, params = {}) {
+  const asientos = params.asientos ?? [];
+  // sin asientos (se recargó la página sobre esta pantalla): a prepararlos otra vez
+  if (!asientos.length) { queueMicrotask(() => app.go('islaPrep', {}, { replace: true })); return { el: h('main.screen.wii-bg') }; }
+  const P = getPairing(app);
+  const entrada = crearEntradaIsla({ asientos: 4 });
+  const offs = [];
+  let isla = null, simulado = true, pausa = null, destroyed = false, raf = 0, cuadro = 0, listo = false;
 
-export function renderIslaPlay(app, { asientos = [] } = {}) {
-  sound.bgm('menu');
-  if (!document.getElementById('isla-construccion-css')) document.head.append(h('style', { id: 'isla-construccion-css' }, CSS));
-  const sentados = asientos.length ? h('ul.ic-asientos', { 'aria-label': 'Los asientos', 'data-isla-asientos': '' }, asientos.map((a, i) => h('li.ic-asiento', { 'data-asiento': i + 1, ...(a.humano ? {} : { 'data-cpu': '' }) },
-    a.humano ? miiFace(a.mii ?? null, { name: a.nombre, size: 40 }) : h('span.ic-cpu', { 'aria-hidden': 'true' }, 'CPU'),
-    h('b', `J${i + 1} · ${a.humano ? a.nombre : 'CPU del juego'}`), h('small', a.humano ? CONTROL[a.control] ?? 'Control' : 'Sin control')))) : null;
-  const el = h('main.screen.wii-bg', { 'data-isla': 'construccion' }, topbar(app, { title: 'Isla Aventura' }),
-    h('div.ic',
-      h('section.panel.ic-bloque', h('h2', 'En construcción'),
-        h('p.ic-nota', 'Isla Aventura todavía no se puede jugar. Estamos armando el juego completo, con sus reglas, sus minijuegos y su música, tal como es en la Wii.'),
-        sentados),
-      h('section.panel.ic-bloque', h('h2', 'Lo que viene'),
-        h('ul.ic-viene', VIENE.map(([t, d]) => h('li', h('h3', t), h('p', d))))),
-      h('button.btn.btn--light.ic-volver', { type: 'button', 'data-isla-volver': '', onclick: () => app.back() }, '← Volver a los asientos'),
-      enlaceCodigo()));
-  return { el, focus: () => el.querySelector('[data-isla-volver]')?.focus({ preventScroll: true }) };
+  const canvas = h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
+  const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: 'Tira los dados y llega a la cima de la isla.' });
+  const chip = h('span.badge', { 'data-isla-simulado': '', hidden: true, style: { position: 'absolute', left: '10px', top: '10px', zIndex: 6 } }, 'En construcción · simulador de pruebas');
+  const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
+  const girar = h('div.placeholder', { 'data-isla-girar': '', hidden: true, style: { position: 'absolute', inset: '0', zIndex: 8, background: 'rgba(0,0,0,.8)', color: '#fff', textAlign: 'center', fontWeight: 800 } },
+    h('p', 'Gira el celular para jugar'));
+  const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
+    style: { position: 'absolute', top: '10px', right: '10px', zIndex: 6, minWidth: '40px', opacity: '0.85' }, onpointerdown: (e) => e.stopPropagation(), onclick: () => alternarPausa() }, 'II');
+  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, cargando, btnPausa, girar, loading);
+  sound.stopBgm(0.6);
+
+  // el juego dibuja en 16:9: el lienzo va centrado en la mayor caja de esa forma
+  const caja = () => {
+    const r = el.getBoundingClientRect();
+    let w = r.width, alto = r.width * 9 / 16;
+    if (alto > r.height) { alto = r.height; w = alto * 16 / 9; }
+    Object.assign(canvas.style, { left: `${(r.width - w) / 2}px`, top: `${(r.height - alto) / 2}px`, width: `${w}px`, height: `${alto}px` });
+    girar.hidden = !(matchMedia('(pointer: coarse)').matches && r.height > r.width);
+  };
+  const ro = new ResizeObserver(caja); ro.observe(el);
+  try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
+
+  // ---- guardado por cuenta: se lee al empezar y vuelve al servidor en cada punto de guardado del juego
+  let rev = 0;
+  const leerGuardado = () => app.api.islaGuardado().then((j) => { rev = j.rev; return j.datos ? aBytes(j.datos) : null; }).catch(() => null);
+  let guardando = Promise.resolve();
+  const alGuardar = (bytes) => { guardando = guardando.then(() => app.api.guardarIsla(rev, aBase64(bytes)).then((j) => { rev = j.rev; }, async (e) => {
+    if (e.status === 409) { await leerGuardado(); app.toast?.('Otra pantalla guardó antes: se conserva ese guardado.', { timeout: 5000 }); } else app.toast?.('No se pudo guardar la partida.', { timeout: 5000 });
+  })); };
+
+  // ---- celular: le decimos cómo se sostiene el mando en el minijuego (remote.ui) y se lo repetimos si se reconecta
+  const celulares = asientos.filter((a) => a.humano && a.control === 'celular');
+  const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui() }); };
+  offs.push(entrada.alCambiar(enviarUi), app.ws.on('pair.joined', (m) => celulares.some((a) => a.slot === m.slot) && enviarUi()));
+
+  // ---- los controles de cada persona entran por su asiento (1–4); los puestos del shell llegan en `slot`
+  const teclas = [];
+  asientos.forEach((a, i) => {
+    if (!a.humano) return;
+    const as = entrada.asiento(i + 1);
+    if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa) as.rm(m); }));
+    else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, pose: () => entrada.pose, activo: () => !pausa })); });
+    else if (a.control === 'teclado') teclas.push(as);
+    else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
+  });
+  // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
+  const tecla = (e, abajo) => { if (pausa || /^(Escape|p|P)$/.test(e.key)) return; for (const as of teclas) if (as.tecla(e.code, abajo)) e.preventDefault(); };
+  const kd = (e) => tecla(e, true), ku = (e) => tecla(e, false);
+  if (teclas.length) {
+    addEventListener('keydown', kd); addEventListener('keyup', ku);
+    offs.push(() => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); });
+    const mover = (e) => { const r = canvas.getBoundingClientRect(); for (const as of teclas) as.puntero(...punteroDe(e.clientX, e.clientY, r)); };
+    canvas.addEventListener('pointermove', mover);
+    canvas.addEventListener('pointerleave', () => { for (const as of teclas) as.puntero(null); });
+    canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, true); });
+    canvas.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, false); });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  // ---- pausa del sitio (+, HOME, Esc o P); el juego no avanza mientras el menú está abierto
+  const cerrarMenu = () => { pausa?.destroy(); pausa = null; };
+  function abrirMenu() {
+    if (pausa) return;
+    entrada.soltarTodo();
+    pausa = menuPausa({ titulo: 'Pausa', app, items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
+      { texto: textoSalir(app), onclick: () => app.go('isla'), data: 'data-isla-salir' }] });
+    el.append(pausa.el);
+  }
+  function alternarPausa() { if (listo) (pausa ? cerrarMenu : abrirMenu)(); }
+
+  // ---- el bucle: 60 cuadros por segundo con paso fijo; si el juego espera un archivo no avanza el reloj
+  const alEvento = (ev) => {
+    if (ev.tipo === 'escena') { const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
+    else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
+  };
+  let acum = 0, antes = performance.now();
+  const tick = (t) => {
+    raf = requestAnimationFrame(tick);
+    acum = Math.min(acum + (t - antes), 250); antes = t;
+    if (pausa || !isla) { acum = 0; return; }
+    while (acum >= CUADRO_MS) {
+      acum -= CUADRO_MS;
+      for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
+      if (isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
+      cargando.hidden = true;
+      cuadro++;
+    }
+    canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
+  };
+
+  (async () => {
+    try {
+      cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
+      const [guardado] = await Promise.all([leerGuardado()]);
+      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar, alEvento, asientos });
+      if (destroyed) { motor.isla.cerrar(); return; }
+      ({ isla, simulado } = motor);
+      chip.hidden = !simulado;
+      btnPausa.hidden = false; listo = true;
+      caja(); enviarUi();
+      loading.remove();
+      antes = performance.now(); raf = requestAnimationFrame(tick);
+    } catch (err) {
+      if (!destroyed) loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', err?.message ?? 'Error desconocido'),
+        h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'), enlaceCodigo()));
+    }
+  })();
+
+  return {
+    el, remoteScreen: 'game', remoteData: entrada.ui(),
+    onKey: (e) => { if (!/^(Escape|p|P)$/.test(e.key)) return false; if (!e.repeat) alternarPausa(); return true; },
+    // + y HOME del celular o del Wii Remote pausan; con el menú abierto, A y la cruceta eligen (navegación del shell) y B o + vuelven
+    onRemote: (m) => {
+      if (pausa) { if (m.b === 'B' || m.b === 'PLUS') { cerrarMenu(); return true; } return false; }
+      if (m.b === 'PLUS' || m.b === 'HOME') alternarPausa();
+      return true;
+    },
+    destroy() {
+      destroyed = true; cancelAnimationFrame(raf); ro.disconnect();
+      for (const off of offs) off?.();
+      entrada.soltarTodo(); isla?.cerrar(); pausa?.destroy();
+      try { screen.orientation?.unlock?.(); } catch { /* sin bloqueo */ }
+    },
+  };
 }

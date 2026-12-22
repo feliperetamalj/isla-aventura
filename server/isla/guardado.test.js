@@ -17,7 +17,7 @@ function nuevaDb(t) {
 const codigo = (f) => { try { f(); } catch (e) { return e.code ?? e.status; } return null; };
 
 test('una cuenta sin guardado lee null; el primero entra con base 0 y cada guardado sube la revisión', (t) => {
-  const g = crearGuardado({ db: nuevaDb(t), clock: () => 1000 });
+  const g = crearGuardado({ db: nuevaDb(t), clock: () => 1000, validar: null });
   assert.equal(g.leer(1), null);
   assert.equal(g.escribir(1, Buffer.from('uno'), 0).rev, 1);
   assert.equal(g.escribir(1, Buffer.from('dos'), 1).rev, 2);
@@ -29,7 +29,7 @@ test('una cuenta sin guardado lee null; el primero entra con base 0 y cada guard
 });
 
 test('guardar con una revisión vieja no pisa: 409 y el guardado queda como estaba', (t) => {
-  const g = crearGuardado({ db: nuevaDb(t) });
+  const g = crearGuardado({ db: nuevaDb(t), validar: null });
   g.escribir(1, Buffer.from('a'), 0);
   assert.equal(codigo(() => g.escribir(1, Buffer.from('b'), 0)), 'guardado_desfasado');
   g.escribir(1, Buffer.from('c'), 1);
@@ -38,7 +38,7 @@ test('guardar con una revisión vieja no pisa: 409 y el guardado queda como esta
 });
 
 test('rechaza vacío, demasiado grande y revisión inválida', (t) => {
-  const g = crearGuardado({ db: nuevaDb(t) });
+  const g = crearGuardado({ db: nuevaDb(t), validar: null });
   assert.equal(codigo(() => g.escribir(1, Buffer.alloc(0), 0)), 'guardado_invalido');
   assert.equal(codigo(() => g.escribir(1, Buffer.alloc(GUARDADO_MAX + 1), 0)), 'guardado_grande');
   assert.equal(codigo(() => g.escribir(1, Buffer.from('x'), -1)), 'guardado_invalido');
@@ -48,7 +48,7 @@ test('rechaza vacío, demasiado grande y revisión inválida', (t) => {
 
 test('alGuardar recibe el guardado de antes (o null) y el nuevo; si falla el guardado no avisa', (t) => {
   const avisos = [];
-  const g = crearGuardado({ db: nuevaDb(t), alGuardar: (u, antes, ahora) => avisos.push([u, antes?.toString() ?? null, ahora.toString()]) });
+  const g = crearGuardado({ db: nuevaDb(t), validar: null, alGuardar: (u, antes, ahora) => avisos.push([u, antes?.toString() ?? null, ahora.toString()]) });
   g.escribir(1, Buffer.from('a'), 0);
   g.escribir(1, Buffer.from('b'), 1);
   codigo(() => g.escribir(1, Buffer.from('c'), 1));
@@ -56,10 +56,10 @@ test('alGuardar recibe el guardado de antes (o null) y el nuevo; si falla el gua
 });
 
 test('rutas: GET entrega base64 y POST guarda con la revisión leída', async (t) => {
-  const g = crearGuardado({ db: nuevaDb(t) });
+  const g = crearGuardado({ db: nuevaDb(t), validar: null });
   const [get, post] = g.rutas;
   assert.deepEqual([get.method, post.method, get.auth, post.auth], ['GET', 'POST', 'user', 'user']);
-  const c = (body) => ({ user: { id: 1 }, body: async () => body });
+  const c = (body) => ({ user: { user_id: 1 }, body: async () => body });
   assert.deepEqual(get.handler(c()), { rev: 0, sha256: null, datos: null });
   const r = await post.handler(c({ base: 0, datos: Buffer.from('hola').toString('base64') }));
   assert.equal(r.rev, 1);
