@@ -1,0 +1,71 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (que a su vez incluye partes de Dolphin, GPL-2.0-or-later).
+Qué hace y cómo se prueba: docs/isla/ESTADO-WASM.md. Se aplica con `git apply` sobre el árbol de wiiparty-recomp.
+
+diff --git a/engine/include/wp/cpu.h b/engine/include/wp/cpu.h
+index df1b8a8..3681b46 100644
+--- a/engine/include/wp/cpu.h
++++ b/engine/include/wp/cpu.h
+@@ -51,6 +51,17 @@ void poll_interrupts(Cpu& c);
+         }                                                   \
+     } while (0)
+ 
++// Poll at a backward jump to `target` (a resume point): with a single host stack (WP_SINGLE_STACK) an interrupt delivered here saves
++// `target` as the interrupted thread's SRR0, so OSLoadContext can continue it later without its host stack.
++extern uint32_t g_poll_resume;
++#define WP_POLL_AT(c, target)                               \
++    do {                                                    \
++        if (--::wp::g_poll_counter == 0) {                  \
++            ::wp::g_poll_resume = (target);                 \
++            ::wp::poll_interrupts(c);                       \
++        }                                                   \
++    } while (0)
++
+ #ifdef WP_TRACE
+ constexpr size_t kCallStackSize = 16384;
+ extern uint32_t* g_call_stack;
+diff --git a/recompiler/ppc/emit.py b/recompiler/ppc/emit.py
+index 6d7308e..56cc687 100644
+--- a/recompiler/ppc/emit.py
++++ b/recompiler/ppc/emit.py
+@@ -707,7 +707,7 @@ class Emitter:
+     def jump_lines(self, target, origin):
+         if self.inside(target):
+             if target <= origin:
+-                return ["WP_POLL(c);", f"goto {self.label_of(target)};"]
++                return [f"WP_POLL_AT(c, {u32(target)});", f"goto {self.label_of(target)};"]
+             return [f"goto {self.label_of(target)};"]
+         return self.tail_lines(target)
+ 
+diff --git a/recompiler/recomp.py b/recompiler/recomp.py
+index 587f6f1..7f21cac 100644
+--- a/recompiler/recomp.py
++++ b/recompiler/recomp.py
+@@ -138,6 +138,11 @@ def render_function(start, instrs, entries, dol, stats, replacements, save_conte
+     tables, unresolved = cfg.find_jump_tables(instrs, dol)
+     labels = cfg.find_labels(instrs, start, end, tables)
+     emitter = Emitter(start, end, entries, tables, save_context, set_jump)
++    # Backward jump targets (where WP_POLL may deliver an interrupt) are resume points too, so a thread interrupted there can be
++    # continued without its host stack (single-stack runtime, WP_SINGLE_STACK). With fibers they only add cases to the resume switch.
++    for instr in instrs:
++        if instr.mn in ("b", "bc") and not instr.lk and emitter.inside(instr.target) and instr.target <= instr.addr:
++            emitter.resume_after(instr.target)
+     lines = [f"void {function_name(start)}(wp::Cpu& c) {{", f"    WP_ENTER({u32(start)});", "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] uint32_t q = 0;"]
+     body = []
+     for instr in instrs:
+diff --git a/recompiler/recomp_rel.py b/recompiler/recomp_rel.py
+index eb965d3..3978cc4 100644
+--- a/recompiler/recomp_rel.py
++++ b/recompiler/recomp_rel.py
+@@ -206,6 +206,11 @@ def render_function(name, module, start, instrs, entries, relocations_by_site, d
+     emitter = ModuleEmitter(
+         name, module.module_id, start, end, entries, tables, relocations_by_site, dol_entries, ("dol", OSSAVECONTEXT), ("dol", SETJMP)
+     )
++    # Backward jump targets (WP_POLL_AT) are resume points too: see render_function in recomp.py
++    for instr in instrs:
++        section, offset = split(instr.addr)
++        if instr.mn in ("b", "bc") and not instr.lk and (section, offset) not in relocations_by_site and start <= instr.target <= instr.addr:
++            emitter.resume_after(instr.target)
+     body = []
+     for instr in instrs:
+         if instr.addr in labels:

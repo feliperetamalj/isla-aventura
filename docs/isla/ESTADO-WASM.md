@@ -1,0 +1,89 @@
+# Isla · el runtime de wiiparty-recomp en WebAssembly: hilos, estado y determinismo
+
+Encargo de isla-vm (ruta C, PLAN § 0). Build: isla-recomp (`~/isla-recomp-build/`). Parches: `pipeline/isla/recomp/fibras/`
+(GPL-3.0 como el runtime que modifican). Mediciones con fecha en `isla-vm-BITACORA.md`.
+
+## 1. Hilos sin fibras: «una sola pila»
+
+### El problema
+El C++ generado llama función a función como el PowerPC (`bl` = llamada de C++), así que la pila del anfitrión espeja la pila de
+llamadas del hilo de la Wii. El runtime da a cada hilo de la Wii su propia fibra (ucontext en Linux) y cambia de fibra en
+`OSLoadContext`, `longjmp` y las interrupciones. En wasm no hay ucontext: o JSPI (no existe en Safari/iPhone) o **Asyncify**, que
+tiene que instrumentar **toda función que pueda estar en la pila durante un cambio de hilo**. Como una interrupción puede entrar en
+cualquier `WP_POLL` (los saltos atrás de los bucles) y su manejador puede cambiar de hilo, eso es prácticamente todo el código
+generado (DOL + 115 REL): Asyncify lo agranda y lo frena, y además deja pilas de fibras que habría que guardar en cada instantánea.
+
+### La salida: el runtime ya sabe reconstruir la pila
+Cada sitio de llamada del C++ generado tiene una etiqueta de reanudación `R_<dirección>` y la función puede volver a entrar ahí
+(`g_resume_address`). `continue_at(c, dir)` sigue un hilo desde cualquier etiqueta: cuando esa función vuelve, sigue en el LR de la
+Wii (que el epílogo recargó del marco de la pila de la Wii) entrando al llamador por su etiqueta, y así hacia arriba. Es el camino
+de respaldo que el runtime ya usa cuando un contexto no tiene pila del anfitrión guardada.
+
+Con eso, todos los hilos de la Wii corren en **una sola pila del anfitrión** (bandera `WP_SINGLE_STACK`):
+- `OSLoadContext` (HLE): restaura los registros del OSContext, **desenrolla la pila hasta el despachador** (`run_single_stack`) y
+  sigue con `continue_at(SRR0)` (una etiqueta, o la entrada de la función si el hilo es nuevo).
+- `OSSaveContext`: guarda todo (con los FPR: el runtime no tiene el cambio perezoso de FPU del SDK), deja r3 = 1 para la vuelta y
+  devuelve 0, como el del SDK; la «segunda vuelta» la da `continue_at` en la etiqueta que sigue a la llamada. Sin fibra ni setjmp.
+- `longjmp` (HLE): restaura el búfer y sigue con `continue_at(LR)`.
+- Interrupciones: solo se entregan en `WP_POLL_AT(c, destino)` (antes `WP_POLL`), cuyo destino ahora también es punto de
+  reanudación. El estado interrumpido va al OSContext actual con SRR0 = ese destino y la **marca de excepción**, como el prólogo de
+  excepción de la Wii; con esa marca el `SelectThread` del SDK cambia de hilo **sin** guardar encima (lo leímos en el OS del DOL), y
+  el hilo interrumpido sigue más tarde desde su contexto. Si nadie cambia de hilo, se restaura y el sondeo vuelve al bucle sin
+  desenrollar (salvo el decrementador, cuyo manejador termina en `OSLoadContext`).
+- Desenrollar: `longjmp` a la cima. En wasm, el SjLj de Emscripten con excepciones de wasm (`-sSUPPORT_LONGJMP=wasm`, Safari ≥ 15.2):
+  solo cuesta cuando hay cambio de hilo. Las funciones intermedias no necesitan nada.
+
+### Lo que gana además
+- **Una función por cuadro:** si en el retrazado se desenrolla y se vuelve a JS, el juego es `cuadro()` → corre hasta el próximo
+  retrazado → vuelve. Sin bucle principal bloqueante ni Asyncify para el navegador.
+- **Rollback:** entre cuadros la pila del anfitrión está vacía; el estado completo es la memoria lineal del wasm (memoria de la Wii
+  + montón y globales del runtime) + la `Cpu`. No hay pilas de fibras que guardar.
+
+### Parches
+- `1-emisor-sondeos.patch`: `recomp.py`/`recomp_rel.py` (destinos de saltos atrás → puntos de reanudación), `emit.py`
+  (`WP_POLL_AT`), `cpu.h`. Compatible con el runtime de fibras (solo agrega casos al switch de reanudación y una escritura cuando el
+  contador de sondeo llega a 0): un mismo C++ generado sirve para ambos runtimes.
+- `2-runtime-una-pila.patch`: `threads.cpp`, `interrupts.cpp`, `main.cpp`, `threads.h`, todo bajo `#ifdef WP_SINGLE_STACK`.
+
+### Medido
+(pendiente: nativo con una sola pila contra el de fibras de isla-recomp; luego wasm: tamaño y ms por cuadro con Asyncify y con una
+sola pila. Se espera cupo de compilación: el C++ generado ya está hecho en ~/isla-vm-recomp con el parche 1.)
+
+### Cómo se compila y se prueba
+Árbol: el de isla-recomp + `git apply pipeline/isla/recomp/fibras/1-emisor-sondeos.patch pipeline/isla/recomp/estado/2-runtime-una-pila-y-estado.patch`,
+y regenerar el C++ (`recompiler/recomp.py`, `recompiler/recomp_rel.py --all`). Hecho en `~/isla-vm-recomp/src` (C++ generado incluido).
+- Nativo de prueba: `cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DWP_CODE_OPT=-O0 -DWP_FETCH_SDL3=OFF -DWP_REQUIRE_SDL3=OFF
+  -DCMAKE_CXX_FLAGS="-DWP_SINGLE_STACK -DWP_PAGE_LOG" <src>`; correr con `WP_DETERMINISTIC=1 WP_DETERMINISTIC_TURBO=1` y
+  `WP_FRAME_STEP=1 WP_DETERMINISM_EVERY=60` (huellas) o `WP_ROLLBACK=600:60` (rollback).
+- wasm: lo mismo con `emcmake`, `-sSUPPORT_LONGJMP=wasm` al compilar y enlazar, **sin** `-sASYNCIFY`, y al enlazar
+  `-sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=4GB
+  -sSTACK_SIZE=16MB -sEXPORTED_FUNCTIONS=_main,_wp_iniciar,_wp_cuadro,_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella
+  -sEXPORTED_RUNTIME_METHODS=ccall`; probar con `node pipeline/isla/recomp/estado/probar-wasm.mjs build/wiiparty.js 600 60` (y
+  `ROLLBACK=600:60`). Para el navegador, `-sENVIRONMENT=web,worker` y el disco por `fetch` en vez de `NODERAWFS`.
+
+## 2. Guardar y restaurar (rollback)
+Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin medir todavía:
+- **Puntos en la frontera del cuadro:** con una sola pila, `run_frame()` para al empezar el primer sondeo después del retrazado
+  (fuera de manejadores de interrupción) y vuelve al que llama; la siguiente llamada repite ese sondeo entero, así el tiempo
+  virtual no cambia por parar. Ahí no hay nada del juego en la pila del anfitrión.
+- **Memoria de la Wii: registro de deshacer** como `fifa/net/memoria.js`. `state::mark()` abre un punto; antes de la primera
+  escritura a cada página de 4 KB después del punto, su contenido viejo se copia al registro de ese punto
+  (`g_page_stamp[página] != g_page_epoch`: una comparación por escritura en `wr8/16/32/64`, las versiones invertidas y `dcbz`, más
+  `before_host_write()` en las ~20 escrituras directas del runtime: DMA del DSP y de la caché bloqueada, Bluetooth, disco, NAND,
+  respuestas de IOS, registros de E/S que viven en la memoria, FIFO y copias del EFB). `state::rewind(id)` aplica los registros del
+  más nuevo al más viejo. Sin copia completa de los 88 MB.
+- **Runtime: serializado entero en cada punto** por subsistema (`state::Subsystem` en cada archivo): `Cpu`, caché bloqueada (16 KB),
+  reloj virtual, retrazado y sondeo, decrementador, pausa por cuadro, IPC, IOS (descriptores), NAND (archivos abiertos y posición),
+  Bluetooth (colas HCI/ACL y canales L2CAP), Wii Remote, EXI (IPL/SRAM), SI, Hollywood, audio (tiempo), DSP (registros, DMA y el núcleo
+  por su `DoState` de Dolphin) y GX (registros CP/XF/BP/VAT, arreglos, texgen, proyección, FIFO pendiente y tubería). Las cachés del
+  dibujo no entran: se derivan de esto y de la memoria.
+- Límites conocidos: lo que la NAND escribió después de un punto no se deshace (escribir el archivo de guardado dentro de la ventana
+  de rollback), y las copias del EFB a la RAM dependen de la GPU (ver § 3).
+- Prueba nativa: `WP_ROLLBACK=N:K` (N cuadros, K con un punto por cuadro y la huella de memoria, vuelta al primero, los mismos K: las
+  huellas deben coincidir), con tiempos de `mark`/`rewind` y páginas por cuadro.
+
+## 3. Determinismo Node = Chrome = WebKit
+Plan: el modo determinista del runtime (`WP_DETERMINISTIC=1`, reloj virtual, hash de memoria por página) en los tres motores con
+las mismas entradas; la coma flotante del wasm es IEEE estricta (sin FMA implícito), así que debería dar lo mismo que el nativo
+salvo `std::` de matemática (sin, cos, pow: de musl en wasm, de glibc en nativo): el hash nativo y el wasm pueden diferir entre sí,
+pero los tres motores de wasm deben coincidir.
