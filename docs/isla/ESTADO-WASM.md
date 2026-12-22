@@ -45,9 +45,18 @@ Con eso, todos los hilos de la Wii corren en **una sola pila del anfitrión** (b
   contador de sondeo llega a 0): un mismo C++ generado sirve para ambos runtimes.
 - `2-runtime-una-pila.patch`: `threads.cpp`, `interrupts.cpp`, `main.cpp`, `threads.h`, todo bajo `#ifdef WP_SINGLE_STACK`.
 
-### Medido
-(pendiente: nativo con una sola pila contra el de fibras de isla-recomp; luego wasm: tamaño y ms por cuadro con Asyncify y con una
-sola pila. Se espera cupo de compilación: el C++ generado ya está hecho en ~/isla-vm-recomp con el parche 1.)
+### Medido (22-12, nativo x86, un hilo, `WP_DETERMINISTIC=1` turbo, huella de memoria cada 60 retrazados)
+- isla-recomp armó la variante con los parches 1–3 (`u-nativo`, `u-wasm`, 10 REL). Fallos encontrados y corregidos: `g_page_stamp`
+  nulo antes del primer punto (isla-recomp), sondeo en cada salto atrás (parche 3), presentación/huella saltadas si el manejador de VI
+  cambia de hilo (parche 3, isla-re-astra), `g_poll_resume` pisado por los sondeos dentro de un manejador (parche 4, isla-re-astra).
+- **Determinismo:** sin entrada grabada ni el runtime de fibras es determinista entre corridas (el camino de entrada sin grabación).
+  Con la sesión grabada de la recomp (`WP_INPUT_REPLAY`): fibras 183/183 iguales; pila única 107/107 iguales, ~100 retrazados/s.
+  Fibras y pila única dan huellas distintas entre sí (entregan las interrupciones en momentos distintos), cada una estable.
+- Pila única con el parche 4: sin caídas (17 000 retrazados en 100 s) y determinista (221/221 huellas iguales entre corridas).
+- **Rollback nativo correcto:** desde el cuadro 1200, 120 cuadros con punto por cuadro, vuelta y repetición: 120/120 huellas iguales;
+  ~234 páginas de 4 KB por cuadro (~0,9 MB), runtime 89 KB por punto, marcar 0,29 ms, volver 120 cuadros 9,7 ms. Desde el 6000,
+  240 cuadros: 240/240, 177 páginas/cuadro, volver 14,5 ms. (Parche 5: `frame_input` en la instantánea.)
+- Pendiente: el wasm con pila única (tamaño y ms por cuadro en Node/V8 y en el `jsc` del Neo) y Node = Chrome = WebKit.
 
 ### Cómo se compila y se prueba
 Árbol: el de isla-recomp + `git apply pipeline/isla/recomp/fibras/1-emisor-sondeos.patch pipeline/isla/recomp/estado/2-runtime-una-pila-y-estado.patch`,

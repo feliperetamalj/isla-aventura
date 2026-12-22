@@ -1,0 +1,59 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp. Licencia: GPL-3.0. Va encima de los parches 1 a 4.
+- frame_input entra en la instantánea (muestras latcheadas y posición en el archivo de WP_INPUT_REPLAY): sin esto, tras volver atrás
+  la reproducción sigue adelante y se detiene («expected frame N»);
+- la prueba WP_ROLLBACK escribe en stderr y sale con _Exit (los hilos sueltos del runtime abortan una salida normal).
+
+--- a/engine/src/input/frame_input.cpp
++++ b/engine/src/input/frame_input.cpp
+@@ -1,3 +1,4 @@
++#include "wp/state.h"
+ #include "wp/frame_input.h"
+ 
+ #include <algorithm>
+@@ -52,6 +53,25 @@
+     return value;
+ }
+ 
++#ifdef WP_PAGE_LOG
++// latched samples, the current ones, and where the replay file is (rollback goes back in it too)
++state::Subsystem g_state("frame_input",
++    [](state::Writer& w) {
++        State& s = state();
++        w.value(s.ring); w.value(s.current); w.value(s.started);
++        w.value(static_cast<int64_t>(s.replay ? std::ftell(s.replay) : -1));
++    },
++    [](state::Reader& r) {
++        State& s = state();
++        r.value(s.ring); r.value(s.current); r.value(s.started);
++        int64_t position;
++        r.value(position);
++        if (s.replay && position >= 0) {
++            std::fseek(s.replay, static_cast<long>(position), SEEK_SET);
++        }
++    });
++#endif
++
+ [[noreturn]] void stop(int code, const char* format, ...) {
+     char message[256];
+     va_list arguments;
+--- a/engine/src/app/main.cpp
++++ b/engine/src/app/main.cpp
+@@ -199,14 +199,15 @@
+             if (hash == hashes[i]) {
+                 equal++;
+             } else if (equal == i) {
+-                std::printf("rollback: frame %u differs after rewind (%016llx vs %016llx)\n", before + i + 1, (unsigned long long)hash, (unsigned long long)hashes[i]);
++                std::fprintf(stderr, "rollback: frame %u differs after rewind (%016llx vs %016llx)\n", before + i + 1, (unsigned long long)hash, (unsigned long long)hashes[i]);
+             }
+             wp::state::mark(cpu);
+         }
+-        std::printf("rollback: %u/%u frames equal; %zu points, %zu logged pages (%.1f per frame), runtime %zu B, mark %.3f ms/frame, rewind %.3f ms, run %.1f ms/frame\n",
++        std::fprintf(stderr, "rollback: %u/%u frames equal; %zu points, %zu logged pages (%.1f per frame), runtime %zu B, mark %.3f ms/frame, rewind %.3f ms, run %.1f ms/frame\n",
+                     equal, frames, stats.points, pages, frames ? double(pages) / frames : 0.0, stats.runtime_bytes, frames ? marking / frames : 0.0,
+                     std::chrono::duration<double, std::milli>(t2 - t1).count(), frames ? std::chrono::duration<double, std::milli>(t1 - t0).count() / frames : 0.0);
+-        return 0;
++        std::fflush(stderr);
++        std::_Exit(0);   // the runtime's detached threads would terminate a normal exit
+     }
+ #endif
+     wp::run_single_stack(cpu, entry);
