@@ -56,7 +56,10 @@ Con eso, todos los hilos de la Wii corren en **una sola pila del anfitrión** (b
 - **Rollback nativo correcto:** desde el cuadro 1200, 120 cuadros con punto por cuadro, vuelta y repetición: 120/120 huellas iguales;
   ~234 páginas de 4 KB por cuadro (~0,9 MB), runtime 89 KB por punto, marcar 0,29 ms, volver 120 cuadros 9,7 ms. Desde el 6000,
   240 cuadros: 240/240, 177 páginas/cuadro, volver 14,5 ms. (Parche 5: `frame_input` en la instantánea.)
-- Pendiente: el wasm con pila única (tamaño y ms por cuadro en Node/V8 y en el `jsc` del Neo) y Node = Chrome = WebKit.
+- **wasm con pila única (parches 1–5, 10 REL, -O1, sin Asyncify): 84,4 MB.** En Node/V8 (Asus), con la sesión grabada: `wp_cuadro`
+  vuelve a JS en cada retrazado, p50 12,6 ms/cuadro y p95 28 ms; **50/50 huellas iguales al nativo x86** en 3000 cuadros (GCC y
+  clang/V8 dan la misma memoria); **rollback 120/120**, marcar 0,58 ms/cuadro, volver 120 cuadros 21,9 ms.
+- Pendiente: medirlo en el A18 (`jsc` del Neo; lo trae isla-recomp con su arnés) y Node = Chrome = WebKit con un build web.
 
 ### Cómo se compila y se prueba
 Árbol: el de isla-recomp + `git apply pipeline/isla/recomp/fibras/1-emisor-sondeos.patch pipeline/isla/recomp/estado/2-runtime-una-pila-y-estado.patch`,
