@@ -23,6 +23,14 @@ namespace wp::gx::render {
 extern uint8_t g_tlut[];
 }
 
+#ifdef BANCO_CPU   // BANCO_CPU_STUB: el null_render.o del archivo es anterior a draw_indexed
+namespace wp::gx::render {
+void draw_indexed(const ScreenVertex*, uint32_t, const uint32_t*, uint32_t) {}
+void draw_raw(const RawVertex*, uint32_t, const uint32_t*, uint32_t) {}
+void flush() {}
+}
+#endif
+
 // El banco no enlaza el juego: descripción vacía (sin paquetes de texturas)
 namespace wp::game {
 const Description& description() {

@@ -7,7 +7,7 @@ const args = typeof scriptArgs !== 'undefined' ? scriptArgs : typeof arguments !
 const leer = typeof readFile === 'function' ? (p) => new Uint8Array(readFile(p, 'binary')) : async (p) => new Uint8Array((await import('node:fs')).readFileSync(p));
 const ahora = typeof preciseTime === 'function' ? () => preciseTime() * 1000 : () => performance.now();
 const g = leerDff(await leer(args[0])), veces = +(args[1] ?? 30);
-const M = await crearBanco({ preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; }], print: () => {}, printErr: () => {} });
+const M = await crearBanco({ preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; m.ENV.WP_GPU_TL = (typeof process !== 'undefined' && process.env.WP_GPU_TL) || '1'; }], print: () => {}, printErr: () => {} });
 M._wp_banco_iniciar();
 const poner = (u8) => { const p = M._malloc(u8.length || 1); M.HEAPU8.set(u8, p); return p; };
 const u32le = (a) => { const b = new Uint8Array(a.length * 4), v = new DataView(b.buffer); a.forEach((x, i) => v.setUint32(i * 4, x, true)); return b; };

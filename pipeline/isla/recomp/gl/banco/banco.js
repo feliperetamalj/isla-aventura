@@ -8,7 +8,7 @@ const q = new URLSearchParams(location.search);
 const B = window.banco = { listo: false, error: null, ms: [], tFifo: 0, tPres: 0 };
 try {
   const g = leerDff(new Uint8Array(await (await fetch(q.get('dff'))).arrayBuffer()));
-  const M = await crearBanco({ canvas: document.getElementById('canvas'), preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; m.ENV.WP_CANVAS = '#canvas'; }] });
+  const M = await crearBanco({ canvas: document.getElementById('canvas'), preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; m.ENV.WP_CANVAS = '#canvas'; m.ENV.WP_GPU_TL = q.get('tl') ?? '1'; }] });
   const t0 = performance.now();
   if (!M._wp_banco_iniciar()) throw new Error('sin WebGL2 o sin memoria');
   B.msIniciar = performance.now() - t0;   // contexto + lanzar la compilación de los programas
@@ -56,7 +56,8 @@ try {
 // Diferencia por píxel del XFB contra un PNG de Dolphin (mismo criterio que web/app/isla/gx/prueba.js)
 B.comparar = async (url, umbral = 8) => {
   const f = B.leer(); if (!f) return null;
-  const img = new Image(); img.src = url; await img.decode();
+  const img = new Image(); img.src = url;
+  try { await img.decode(); } catch { return null; }   // PNG cortado (Dolphin cerrado a mitad de escritura): se salta
   const { w, h, rgba } = f;
   const k = new OffscreenCanvas(w, h).getContext('2d'); k.drawImage(img, 0, 0, w, h);
   const ref = k.getImageData(0, 0, w, h).data, dif = new ImageData(w, h);

@@ -42,8 +42,63 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
   T&L, sin dibujo) = **3,6 ms por cuadro del tablero** (mediana de 30; mín 3,4). En Node del Asus cargado: 15–19 ms.
   Mi GX en JS hacía lo mismo en ~59 ms en el Asus: la ruta C también gana aquí. Banco: `banco/cpu.mjs` (variante sin GL,
   `-DBANCO_CPU`). Falta el lado GPU en el iPhone (Felipe, `?fps=1`).
-- **Primer cuadro:** `render::prepare()` (solo web) compila los programas en `video::start()`, durante la carga del juego,
-  en vez de en el primer dibujo (en Chrome eran ~4 s de pausa en medio del juego).
+- **Primer cuadro:** `render::prepare()` (solo web, desde `video::start()`) **lanza** la compilación de los programas sin
+  consultar su estado; el navegador compila en su proceso de GPU mientras el juego carga y el primer dibujo la recoge.
+- **Medido 22-12 17:26 (Chrome GPU del Asus, carga 3–5, 30 cuadros del tablero):** mediana **20–23 ms** por cuadro, de los
+  que el `gx.cpp` (decodificación + T&L + el lado CPU del renderizador) es 18–21 ms y presentar ~0. Primer cuadro: 1,9 s
+  sin espera (1,85 s bloqueado en `glGetProgramiv`: compilación HLSL de ANGLE); con 15 s de «carga» antes, **0,77 s**
+  (queda la primera decodificación de ~110 texturas). Perfil por cuadro: `parse` del FIFO ~9 ms, lectura de copias
+  EFB→RAM (`glGetBufferSubData`) ~2,7 ms. El número del Asus bajo carga 20+ llega a 48 ms: medir siempre con carga baja.
+- **Tres escenas (22-12 17:30, Chrome GPU, carga < 5), contra el cuadro volcado de Dolphin más parecido:**
+
+  | Escena (estado de isla-dolphin) | Media /255 | % > 8 | ms por cuadro (mediana) | Nota |
+  |---|---|---|---|---|
+  | Menú principal | 2,26 | 9,1 | 5,8 | |
+  | Tablero, ronda 1 | 7,27 | 26,9 | 20–23 | cámara y agua animadas: el volcado no es el cuadro exacto |
+  | Minijuego 406, inicio | 2,20 | 3,0 | 34,5 | solo bordes; el más caro en CPU |
+
+- **Rendimiento del GX en el iPhone (encargo de isla-opus, 22-12 17:35; meta: CPU del GX ≤ 4 ms en el minijuego 406 en el
+  A18, con la misma imagen).** Todo bajo `__EMSCRIPTEN__` en el parche 0003 (el nativo queda igual: preprocesado idéntico
+  en `gx.cpp` y `null_render.cpp`; en `gx_render_gl.cpp` solo campos sin uso y una condición escrita igual):
+  1. **Dibujo indexado** (`render::draw_indexed`): cada vértice una vez + índices; un `drawElements` por lote.
+  2. **Atajo de estado:** `gx.cpp` cuenta las escrituras BP (`bp_generation`); si no cambió nada desde el dibujo anterior,
+     el renderizador agrega el dibujo al lote sin recalcular las constantes del TEV ni buscar texturas.
+  3. **T&L en la GPU** (`WP_GPU_TL`, por omisión 1): `gx.cpp` solo decodifica (`decode_raw` → `RawVertex`: posición,
+     normal, colores, UV e índices de fila); las matrices de XF van a una **paleta** por cuadro (textura RGBA32F de 1024
+     de ancho; cada matriz se copia una vez mientras no cambien sus palabras: versión por palabra de XF 0x000–0x4FF) y el
+     resto de XF (proyección, luces, canales, texgen, post-matrices) a un bloque uniforme que se rehace solo si cambia.
+     El sombreador de vértices `kTevRawVertex` repite las cuentas de `prepare`, `rasterize_colors` y
+     `generate_texture_coordinates` (y `gx_lighting.cpp`); el cull de GX lo hace la GPU. Líneas y puntos siguen en la CPU.
+  - **CPU del GX en el A18 (`jsc` del Neo, mediana; antes → con T&L en GPU):** minijuego 406 6,85 → **4,77 ms**
+    (mín 4,14), tablero 4,06 → 3,81, menú 1,38 → 0,81. Después se sacó del camino crudo la preparación de luces y
+    proyección por dibujo y el `Vertex` intermedio. **Versión final en el A18 (22-12 18:10, 2 tandas de 40 cuadros):
+    minijuego 406 4,0–4,3 ms (mín 3,5), tablero 2,9 ms, menú 0,9 ms** (antes 6,85 / 4,06 / 1,38).
+    Ojo: el banco empuja por `gx::push` las listas de visualización que Dolphin mete dentro del FIFO grabado (~2 ms en
+    Node); en el juego esas listas se leen de la RAM con `GXCallDisplayList`.
+  - **Misma imagen (Chrome GPU, 22-12 18:07):** T&L en la GPU contra T&L en la CPU, mismo binario: minijuego 406 media
+    0,006/255 (0,01 % de píxeles > 1, máx 3), tablero 0,001/255 (un píxel con 30), menú idéntico; contra Dolphin, igual
+    que antes (2,20 / 7,27 / 2,26). Chrome del Asus, ms por cuadro (gx.cpp + renderizador + GL): 406 37,2 → 32,2,
+    tablero 24,9 → 23,9, menú 9,8 → 9,7 (en Chrome de Windows pesan las llamadas GL; la meta se mide en el A18).
+  4. **Copias del EFB solo en la GPU** (como «EFB copies to texture only» de Dolphin, que es la verdad del banco; con
+     `WP_EFB_RAM=1` se vuelven a leer a la RAM): el perfil de Chrome mostró `glGetBufferSubData` = 13,7 ms por cuadro en
+     el minijuego 406 (5 copias leídas de vuelta, cada una detiene la GPU). La validez de la copia usa la huella de la RAM
+     al copiar (el camino que recomp ya tenía para el modo determinista). **Chrome GPU (22-12 18:22, carga < 2):
+     minijuego 406 32 → 18,6 ms, tablero 24 → 11,6, menú 9,7 → 3,5 por cuadro**; contra Dolphin igual (2,20 / 7,27 / 2,26).
+  5. **Verdad exacta y dos arreglos de imagen (22-12 18:35).** `dolphin-verdad.sh` ahora vuelca PNG al reproducir el
+     `.dff` en el FIFO Player (antes salía AVI: `DumpFramesAsImages` tiene que ir en el `GFX.ini`), así que se compara
+     contra el **mismo cuadro**. Eso mostró que la diferencia del tablero no era animación. Dos causas en el agua:
+     (a) **error de recomp**: solo enlazaba las texturas de las etapas TEV, no las de las etapas indirectas (BP 0x27):
+     el agua leía una textura vacía (arreglado sin `#ifdef`: también afecta al nativo GL); (b) **pérdida del port**: ES 3.0
+     no tiene `GL_TEXTURE_LOD_BIAS` y el agua usa −1,94: se emula escalando las derivadas de `textureGrad` por 2^sesgo.
+     **Contra el cuadro exacto de Dolphin: tablero 7,27 → 4,19/255** (> 8: 26,9 → 12,6 %; el agua coincide a 1 nivel),
+     minijuego 406 2,19, menú 2,26. Lo que queda es ruido fino de filtrado (elección de mipmap de la GPU del PC vs Dolphin).
+     **WebKit perfil iPhone** (mismo binario, T&L en GPU, 22-12 19:06): 406 2,46, tablero 4,25, menú 2,49 contra el mismo
+     cuadro exacto (WebKit de Linux rasteriza por software: la diferencia extra con Chrome es de ahí; sus ms no valen).
+  - **Siguiente:** caché de vértices decodificados por lista de visualización (en el juego se repiten cada cuadro): para
+    eso el vértice debe llevar el índice de matriz (y una tabla índice→fila por dibujo) en vez de la fila de la paleta.
+- **Pendiente de rendimiento:** (1) lado GPU en el iPhone (Felipe, `?fps=1`); (2) la lectura EFB→RAM bloquea si el juego
+  pide la copia el mismo cuadro: ver si Wii Party lee esas copias con la CPU o si basta con la textura en GPU; (3) la
+  decodificación de texturas del primer cuadro de cada escena (~0,7 s en Chrome): llevarla a la carga o a un trabajador.
 
 ## 1. Piezas
 
@@ -105,6 +160,8 @@ gx.alimentar(bytes);
 - Líneas y puntos: se expanden a cuadriláteros (ancho de BP 0x22, en x o y según la pendiente, como Dolphin); falta el
   desplazamiento de UV (`lineoff`/`pointoff`) y quedan sujetos al cull del lote (GX no los descarta).
 - Mapas de relieve (emboss, texgen tipo 1) y binormales: aproximados.
+- GX propio (respaldo): sin sesgo de LOD por mapa (el de recomp ya lo tiene); escala de la matriz indirecta corregida
+  (`17 − escala`, como Dolphin) el 22-12 18:40.
 - LOD bias por mapa (`modo0` bits 9–16), anisotropía, filtro de bordes; precarga de TMEM (`PRELOAD`) sin implementar.
 - Operaciones lógicas de blend (`cmode0` bit 1) y dither: sin implementar (Dolphin tampoco hace dither por omisión).
 - Copias del EFB a la RAM (el juego leyendo lo dibujado con la CPU): no se escriben en la RAM.

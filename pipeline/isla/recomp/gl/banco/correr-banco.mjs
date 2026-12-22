@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const AQUI = path.dirname(fileURLToPath(import.meta.url)), REPO = process.env.REPO;
 const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf('--' + k); return i >= 0 ? a[i + 1] : d; };
-const espera = +opt('espera', 0), perfil = a.includes('--perfil');
+const espera = +opt('espera', 0), tl = opt('tl', '1'), perfil = a.includes('--perfil');
 const dff = path.resolve(a[0]), verdad = a[1] && path.resolve(a[1]), salida = opt('salida', '/tmp/isla-gx'), rep = +opt('repetir', 10);
 const T = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.png': 'image/png', '.wasm': 'application/wasm' };
 const srv = http.createServer((req, res) => {
@@ -43,7 +43,7 @@ fs.writeFileSync(path.join(AQUI, 'banco.mjs'), fs.readFileSync(path.join(SAL, 'b
 fs.copyFileSync(path.join(SAL, 'banco.wasm'), path.join(AQUI, 'banco.wasm'));
 try {
   if (perfil) { await b.send('Profiler.enable'); await b.send('Profiler.setSamplingInterval', { interval: 200 }); await b.send('Profiler.start'); }
-  await b.goto(`http://127.0.0.1:${srv.address().port}/banco.html?dff=/dff&repetir=${rep}&espera=${espera}`);
+  await b.goto(`http://127.0.0.1:${srv.address().port}/banco.html?dff=/dff&repetir=${rep}&espera=${espera}&tl=${tl}`);
   for (let t = Date.now(); !(await b.eval('window.banco?.listo')); await new Promise((r) => setTimeout(r, 200))) if (Date.now() - t > 180e3) throw new Error('tiempo agotado');
   if (perfil) {   // funciones con más tiempo propio (build con --profiling-funcs: PERFIL=1 compilar.sh)
     const { profile: p } = await b.send('Profiler.stop'), id = new Map(p.nodes.map((n) => [n.id, n])), self = new Map();
@@ -58,7 +58,7 @@ try {
   const pngs = verdad && fs.existsSync(verdad) && fs.statSync(verdad).isDirectory() ? fs.readdirSync(verdad).filter((x) => x.endsWith('.png')).map((x) => '/verdad/' + x) : [];
   let mejor = null;
   for (const u of pngs) { const d = JSON.parse(await b.eval(`banco.comparar(${JSON.stringify(u)}).then(JSON.stringify)`)); if (d && (!mejor || d.media < mejor.media)) mejor = { ...d, u }; }
-  const base = path.join(salida, path.basename(dff, '.dff') + '-recomp-' + motor);
+  const base = path.join(salida, path.basename(dff, '.dff') + '-recomp-' + motor + (tl === '0' ? '-cpu' : ''));
   if (mejor) {
     fs.writeFileSync(base + '.png', Buffer.from(mejor.img.split(',')[1], 'base64'));
     fs.writeFileSync(base + '-dif.png', Buffer.from(mejor.dif.split(',')[1], 'base64'));
