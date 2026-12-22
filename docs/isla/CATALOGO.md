@@ -1,142 +1,75 @@
-# Isla Aventura · CATÁLOGO y reglas
+# Isla Aventura · Catálogo y reglas de SUPE01
 
-Primera versión: isla-opus, 22-12, con un estudio del disco SUPE01 (DOL, `mr001.rel`, `inst.rel`, `map.brres`, `mess_sp.json`).
-Etiquetas: **[Visto]** = leído en datos o en el desensamblado; **[Inferido]** = conclusión fuerte sin seguir todo el código;
-**[?]** = sin confirmar. isla-re confirma cada fila en código y corrige aquí. Tablas crudas (fuera de git):
-`~/WiiPartyRE/re-isla/{mgtable.tsv,ctltable.tsv,board_userdata.json,mapnodes.json}`; herramientas en `pipeline/isla/estudio/`.
+## 1. Modo y evidencia
 
-## 1. Modos y REL
-- Tabla de modos del DOL en `0x801ddbe0` (7 enteros por fila: REL, n.º de modo, ?, mín. y máx. de jugadores, ?, grupo de menú).
-  Modo actual en `*(0x80231d68+4)`. [Visto]
-- **Isla Aventura = `mr001.rel`** (módulo 4, modo 0, 1–4 jugadores, texto `mn_gtex013`). Datos en `x/mr001/`: `map.brres` (la
-  isla, 4,8 MB), `option/op001_dice00..22` (dados: 00 normal, 01 oro, 03 bronce, 10–13 de eventos), `npc/`, `scene/s001_*`,
-  `pictures/mr001_t500–t514` (íconos de las 15 casillas); `layout/mr_rule/mr001.arc`, `layout/mr_result/mr001.arc`,
-  `layout/mr_telop/mr_adventure_road.arc`. [Visto]
-- Otros modos (fuera del encargo): mr011 La ruleta, mr031 Gira mundial, mr041 2 x 3, mr051/052 Barco balanza, mr062 Prueba de
-  amistad, mr083 Emparejados, mr7xx fiesta en casa, mr741 Bingo, mr751 Cazatramposos, ms60x minijuegos sueltos.
+Isla Aventura corresponde a `mr001.rel` (módulo 4). La tabla de modos en `0x801ddbe0`
+tiene registros de siete palabras. El modo 0 admite de una a cuatro personas. La selección
+del menú y el traspaso de la partida se describen en [MAPA §§5–7](MAPA.md).
+Se verificaron las reglas en el código del DOL y de los REL aportados. Los recuentos
+de casillas se contrastaron con los atributos de los modelos de camino y cueva de `map.brres`.
 
-## 2. Qué minijuegos permite Isla Aventura
-- Tabla maestra en el DOL en `0x801dd0e0` (archivo 0x1d91e0): **88 filas de 32 bytes**. `+0` n.º, `+4` alias, `+8` tipo
-  (0 = 4 jugadores, 1 = 2 contra 2, 2 = 1 contra 3, 3 = 1 contra 1, 4 = desafío 5xx), `+0x18` subcategoría de los de 4 (0x41,
-  0x42, 0x43; 0x20 los demás), `+0x19` = 1 «puede salir al azar» (todos). [Visto]
-- Sorteo (`0x80007a90` del DOL, llamado desde mr001 en `0x80353cd0`): toma las filas con el tipo pedido y `+0x19 ≠ 0`; los 2 contra 2
-  204, 210, 211, 216, 218, 222, 223 solo en Barco balanza, y 213/219 solo en Prueba de amistad; historial de «recién jugados»
-  por tipo (20 para 4 jugadores, 6 para 1 contra 1, 3 para 1 contra 3). [Visto; relajación del historial Inferida]
-  **Confirmado en código (isla-re, 22-12):** `Mg_Candidates` 0x80007a90 = filas con `+8 == tipo` y `+0x19 ≠ 0`, quitando
-  la lista 0x80208078 si el modo ≠ 5 y la lista 0x80208098 si el modo ≠ 7 (modo en 0x80231d6c, 0 = Isla). Elección en
-  `mr001@0x80353cd0`: candidatos → filtro de historial `mr001@0x80354320` (con probabilidad 30 % / 70 % / 100 % según el
-  contador 0x80240924 = 0 / 1 / ≥2 — [Inferido]: es el 4.º argumento de 0x80354320, aún sin leer; en la fase final un candidato por subcategoría 0x41/0x42/0x43) → **`Rand_U32() % n`**
-  (generador global 0x8006b3f0). Minijuego y tipo quedan en 0x80235d8c / 0x80235d90; `inst` carga `mg%03d`. Ver MAPA §6.
-- **No hay lista propia de Isla Aventura:** Isla pide minijuegos de **4 jugadores** al comenzar cada ronda [Inferido por textos
-  m001_006, 200–202], **1 contra 1** en las casillas de duelo y **1 contra 3** en las casillas 1 contra 3 [Visto: `ms_type 3`,
-  valor `minigame` 11/13 → tipos 3/2, código `0x8032cb9c`]. **Nunca pide 2 contra 2.**
-- **Total en Isla Aventura: 57 minijuegos = 41 de 4 jugadores + 11 de 1 contra 1 + 5 de 1 contra 3.**
-- Fuera de la tabla (recortados): 103 y 417 (nombres aún en japonés), 105, 207, 217, 220, 225–234, 399, 409, 425, 429, 435, 444.
-- REL sin carpeta propia: mg110 ≡ mg411, mg111 ≡ mg417, mg215 ≡ mg408, mg418 ≡ mg103 (usa `x/mg103/`), mg508 ≡ mg509 ≡ mg507;
-  mg503 usa los datos de mg404 y mg422, mg505 los de mg213. Son entradas alternativas del mismo juego. [Visto por sha1 y rutas]
-- Fase final: «ya casi en la cima» (m001_700h) y desde ahí **el último elige el minijuego** entre 3 (uno de cada subcategoría
-  a/b/c, m001_701h). [Inferido; el punto exacto donde empieza: ?]
+## 2. Selección de minijuegos [Leído]
 
-## 3. Reglas del tablero
-- **Sin límite de turnos: es una carrera a la cima de la isla** (m001_005, m001_008); el HUD cuenta «Ronda [0]»
-  (mr001_re011). No hay texto que ofrezca elegir la cantidad de turnos. [Inferido; isla-re lo confirma en el menú de reglas]
-- **Ronda:** empieza con un minijuego de 4 que fija el orden y los dados extra (m001_006, 012d, 014d): 1.º dado de oro 1–6
-  (200d), 2.º dado de plata 1–3 (201d), 3.º dado de bronce 1–2 (202d), 4.º nada [Inferido]. El dado extra se usa en el turno (071e).
-- **Tirada:** un dado normal + el extra; se tira con A o agitando (010f); dobles = dado adicional (011e).
-- **Casillas** (`ms_type` en el hueso de `map.brres`, cargador de mr001 `0x80329cac`; ruta principal `m001_77` con 72 casillas,
-  cueva del volcán `m001_78` con 8): 0 normal (34) · 1 avanza +4/+5/+6 (4/4/4) · 2 retrocede −4 (3) · 3 minijuego (6: duelo en
-  msh37, 48, 58; 1 contra 3 en msh12, 25, 45) · 4 objeto/evento (estatua azul msh26/28 adelante, roja msh42 atrás, volcán msh33
-  «−4 llena el camino», salida msh104) · 5 dado de dinosaurio (pterodáctilo adelante, T-rex atrás, m001_020) · 6 tornado
-  (030–034; no afecta a quien está en el volcán ni en la partida) · 7 entrada al volcán (necesitas 3–6, si no, cueva; 140e/150f) ·
-  8 OVNI (cambias de lugar con quien muestra el dado, 060–064) · 10 paso · 11 partida. [Visto los tipos; el reparto 4–8 Inferido por el switch `0x80323a64`]
-- **Duelo (1 contra 1):** eliges rival (no uno en el volcán); el que gana avanza 7 y el que pierde retrocede 7; si pierde quien
-  desafió, nadie se mueve (080–088). **1 contra 3:** si gana el solitario avanza 10 (100–103).
-- **Obstáculos:** muro (4–6, 110), volcán (3–6, 140e), bola de pinchos (5–6 y baja a 4+, 3+, 2+ con cada fallo, 160–169),
-  liana (vuelves a tirar, 120e), camino de cajas/barriles (eliges con el puntero o caes al agua, 130e).
-- **Final:** en la puerta final hace falta **6 o más** para el tesoro (070e); «¡El juego ha terminado!» y ganador (900/901);
-  resultados «Meta» / «A: [0]» (mr001_re000/001).
-- **CPU:** Novato, Intermedio, Avanzado, Experto, Maestro (mn26_010–050, at_play010–014). Si Maestro se desbloquea: ? (el
-  guardado sintético debe reproducir lo que tiene un juego recién comprado salvo que Felipe pida otra cosa).
+Las direcciones de `mr001` usan la base de análisis del [mapa](MAPA.md). La comprobación estática de las 88 filas de SUPE01 dio **57 candidatos distintos para Isla**. Los identificadores y las subcategorías coinciden con las 57 fichas revisadas. Son **41 de cuatro jugadores** (13 A, 14 B y 14 C), **11 duelos** y **5 de uno contra tres**. Esto prueba que son elegibles antes del filtro de historial. No implica que se hayan ejecutado los 57.
 
-## 4. Controles por minijuego
-Tabla de `inst.rel` (archivo 0x769b0, filas de 24 bytes `{mg, rol, contNNN}`; el rol 2 solo en 1 contra 3) + texturas de
-`layout/inst/contNNN`: `cont1xx` = **de lado con las dos manos** (`both_*`), `cont010–020` = **apuntando**, `cont041–054` =
-vertical **agitando/moviendo**, `cont021/102/103/111–116/118/122` incluyen **inclinar**. Los botones exactos (A, B, 1, 2, cruceta)
-salen de las texturas `*_button` de cada `contNNN` y de los textos `MGnnn_cont`; isla-re/isla-ctrl completan la columna.
-Resumen del modo: **24 de 57 usan la pose de lado en al menos un rol** (necesitan 1, 2 y cruceta en el celular), **12 apuntan** y el resto va vertical.
+- `mr001@0x802f93f0`, estado 7, pide 5 al empezar la ronda. `0x80353cd0` lo convierte en tipo 0 para el sorteo y activa el bit `0x40` de `0x802f5d4c`. Ese bit también se usa en la primera ronda. La elección del último tiene su propia condición.
+- En una casilla de minijuego, `0x80302980` llama a `0x8032c770`. La rama `0x8032cb9c` traduce 11 a tipo 3 (duelo) y 13 a tipo 2 (uno contra tres). Ninguna de estas rutas solicita dos contra dos.
+- El DOL `0x80007a90` recorre 88 registros de 32 bytes desde `0x801dd0e0`. Exige tipo coincidente en `+8` y byte no nulo en `+0x19`. Para modos inferiores a 18 aplica las exclusiones de `0x80208078` salvo en el modo 5 y de `0x80208098` salvo en el 7. En el modo 0 ninguna exclusión quita candidatos de los tres tipos anteriores.
+- En `0x80353cd0`, según el contador `0x80240924` sea 0, 1 o al menos 2, hay un 30 %, 70 % o 100 % de probabilidad de **intentar primero una entrada sin marcar**. `0x80354358–68` pasa los argumentos 0 y 1 a `0x80354910`, que consulta `0x8000a3c0`. El byte por fila en `0x802408c0` lo marca `0x8000a370` desde `inst@0x802fb500`. Al confirmar, `mr001@0x80355430` pone el contador a cero si la entrada estaba sin marcar, o lo incrementa si ya estaba marcada.
+- Si se omite ese intento o faltan opciones, `0x80354320` prueba umbrales 99, 5, 3 y 1 en orden. `0x80354910` acepta ausentes del historial o índices mayores o iguales al umbral. `0x8000a1c0` busca desde el más reciente y `0x8000a020` registra también el alias si existe. La longitud en `0x801de014 + 4 × tipo` es 20 para la ronda (índice 5), 6 para duelos y 3 para uno contra tres. Con más de dos candidatos, la mezcla consume 20 intercambios aleatorios por candidato antes de `Rand_U32() % n`.
+- **Fase final.** Al superar la bola de pinchos, `0x80318a70` marca el éxito y `0x803010a0` deja en cero el umbral del obstáculo. En la siguiente selección de ronda, `0x802fd230 → 0x80308910` lee ese cero. `0x80302050` calcula el último, con preferencia por humanos entre los empatados y sorteo dentro del grupo. `0x803539f0` activa `selector+0x308`. `0x80353cd0` pide una opción de cada subcategoría A/B/C y `0x80355430` sustituye la elección provisional por el resultado de la interfaz.
 
-### 4 jugadores (todos contra todos) · minijuego de cada ronda (41)
+## 3. Reglas del tablero [Leído en mr001]
 
-| mg | Nombre (mess_sp) | English | Subcat. | Pose (contNNN) | Cómo se sostiene |
-|---|---|---|---|---|---|
-| 400 | Carrera de caballos | Derby Dash | c | cont042 | vertical con movimiento |
-| 401 | Fotógrafo | Smile Snap | a | cont001 | vertical (botones) |
-| 402 | Pica que pica | Chop Chops | a | cont054 | vertical con movimiento |
-| 403 | Camina y adivina | Walk-Off | c | cont071 | vertical (girar) |
-| 404 | Equilibrio de regalos | Shifty Gifts | c | cont122 | de lado (2 manos) |
-| 405 | Carrera de obstáculos | Flap Hurdles | c | cont051 | vertical con movimiento |
-| 406 | Salto de esquí | Jumbo Jump | a | cont041 | vertical con movimiento |
-| 407 | Alunizaje | Moon Landing | a | cont102 | de lado (2 manos) |
-| 408 | Latas arriba | Popgun Posse | b | cont012 | apuntando |
-| 410 | Mii rompecabezas | Friendly Face-Off | c | cont018 | apuntando |
-| 411 | Todos por la bandera | Flag Fracas | c | cont053 | vertical con movimiento |
-| 412 | Fotógrafo canino | Shutterpup | a | cont120 | de lado (2 manos) |
-| 413 | Suerte pirotécnica | Lucky Launch | a | cont019 | apuntando |
-| 414 | Ovni infraganti | Saucer Snap | a | cont001 | vertical (botones) |
-| 415 | Laberinto del revés | Maze Daze | b | cont101 | de lado (2 manos) |
-| 416 | Desafío de golf | Quicker Chipper | b | cont022 | vertical con movimiento |
-| 418 | El vil barril | Barrel Daredevil | a | cont001 | vertical (botones) |
-| 419 | Mii a la carta | Face Flip | c | cont012 | apuntando |
-| 420 | Goles a montones | Goal Getters | c | cont042 | vertical con movimiento |
-| 421 | Cronómetro mental | Stop Watchers | a | cont001 | vertical (botones) |
-| 422 | Helicópteros rivales | Chopper Hoppers | b | cont115 | de lado (2 manos) |
-| 423 | Reconfigura | Puzzle Pick-Up | c | cont016 | apuntando |
-| 424 | Plumas al viento | Feathered Frenzy | c | cont012 | apuntando |
-| 426 | Juntos y revueltos | Follow Your Face | c | cont019 | apuntando |
-| 427 | Disparejos | Strategy Steps | a | cont005 | vertical (botones) |
-| 428 | ¡Puños fuera! | Tropical Punch | b | cont108 | de lado (2 manos) |
-| 430 | Evade al zombi | Zombie Tag | b | cont101 | de lado (2 manos) |
-| 431 | Buscaperlas | Pearl Plunder | b | cont121 | de lado (2 manos) |
-| 432 | Pillos con martillos | Hammer Heads | b | cont108 | de lado (2 manos) |
-| 433 | Bolas choconas | Crash Balls | b | cont114 | de lado (2 manos) |
-| 434 | Columpio de la selva | Rope Sling | c | cont052 | vertical con movimiento |
-| 436 | Lucha intergaláctica | Space Brawl | b | cont117 | de lado (2 manos) |
-| 437 | Descenso tormentoso | Dicey Descent | a | cont107 | de lado (2 manos) |
-| 438 | Carrera intergaláctica | Cosmic Capers | b | cont119 | de lado (2 manos) |
-| 439 | Canción de cuna | Cry Babies | c | cont106 | de lado (2 manos) |
-| 440 | Rebaño revoltoso | Ram Jam | c | cont101 | de lado (2 manos) |
-| 441 | Arrebato de estrellato | Spotlight Fight | b | cont101 | de lado (2 manos) |
-| 442 | Domina las dominadas | Chin-Up Champ | a | cont003 | vertical (botones) |
-| 443 | Vías de la suerte | Risky Railroad | a | cont005 | vertical (botones) |
-| 445 | Carritos y globitos | Balloon Buggies | b | cont118 | de lado (2 manos) |
-| 446 | Retaguardia | Back Attack | b | cont108 | de lado (2 manos) |
+- **No hay final por número de turnos.** En `0x802f93f0`, estado 5, el contador de ronda en `+0x1ec` se incrementa hasta 99 y se queda en 99. El juego continúa. Al terminar los movimientos, el estado `0x0e` consulta `0x80301ff0` (fin, byte `+0xe8` del gestor). Si sigue la partida, vuelve al estado 5 o al 7 para un minijuego de casilla. `0x802ff3e0` activa el fin cuando `0x80329040` lo indica para la ficha, sin comparar el número de ronda.
+- **Historial.** Al volver de un evento se conserva el número de ronda. Desde la ronda 99 se reutiliza la última posición del historial de cada asiento. [Prueba del contador y de los cierres en PowerPC](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final).
+- **Orden y dados.** `0x802f9a60` obtiene el puesto por asiento del DOL `0x8000ff10` y `0x803029c0` fija el orden y el dado extra. `0x80327cc0` guarda puesto y dado en la ficha (`+0x2e0`, `+0x2e4`). El primer puesto recibe oro de 1 a 6, el segundo plata de 1 a 3, el tercero bronce de 1 a 2 y el cuarto solo el dado normal de 1 a 6. `0x80331a00` omite el dado ausente. `0x80333300` obtiene una cara con el generador global (DOL 0x8006b3f0) módulo 6 y `0x80333660` la traduce al valor del dado. En el estado 2 de `0x80330890`, el humano tira con una nueva pulsación de A (`0x800`) o cuando la magnitud de la aceleración leída por `0x80066d60` alcanza 3,0. La CPU espera hasta superar `SecToFrames(0.7)`. A 60 Hz, si controla la ficha desde el principio de la espera, tira en la [evaluación 43 de ese estado](MAPA.md#72-cómo-comprobar-el-relevo-en-el-siguiente-turno). Dos resultados iguales y no nulos en una tirada normal permiten un dado normal más. Se conserva la suma y se desactivan los dobles para esa tirada adicional.
+- **Casillas.** El lector `0x80329a40` traduce el atributo `ms_type` antes de guardar el tipo en `nodo+0x40`. La ruta principal tiene 72 casillas numeradas, **35 normales**, 12 de avance (+4, +5 o +6, cuatro de cada), tres de retroceso (−4), seis de minijuego, cuatro de evento, dos de dinosaurio, cuatro de tornado, dos de caída al volcán y cuatro de ovni. La cueva tiene ocho, cinco normales, dos de +4 y una de salida. Se excluyen la partida y los nodos de paso. Los tipos de origen 10 y 11 se convierten en tipos internos 9 y 10. El tipo interno 11 corresponde al efecto temporal de −4.
+- **Distancia desde la cueva.** El historial usa la referencia al volcán mientras la ficha está en un nodo con la bandera 0x20000. Al regresar de un minijuego se recuperan ambos nodos. [Comprobación en Dolphin y direcciones](MAPA.md#51-tablero-en-memoria-y-traspaso-a-instrucciones).
+- **Eventos.** `0x802fb280` registra los manejadores. `0x80307cf0` filtra por fase, tipo y máscara y llama al método virtual `+0x0c`. Avance y retroceso usan `0x8030bb80`. El tipo 4 distingue las estatuas (`0x8031b110`), el cambio temporal del camino (`0x803171c0`) y la salida de la cueva (`0x8031ce20`). `0x8032dc40` sustituye el tipo de las casillas especiales afectadas y `0x80317820` aplica −4. `0x80300f20` cuenta los fines de turno hasta restaurar el camino. Los tipos 5, 6, 7 y 8 activan respectivamente dinosaurio (`0x8030e470`), tornado (`0x8031e940`, excluye rivales en la cueva y en la partida), caída al volcán (`0x8031d4a0`) y ovni (`0x80320a10`).
+- **Minijuegos de casilla.** `0x80300750` comprueba empate y victoria de quien inició el reto. Si gana el duelo avanza siete y el rival retrocede siete. Si gana en solitario contra tres avanza diez. Perder o empatar no da desplazamiento.
+- **Obstáculos.** Muro desde 4 (`0x80315400`), cruce del volcán desde 3 (`0x8033dc30`). Este cruce con tirada es distinto de caer en una casilla de tipo 7. La bola de pinchos (`0x80318a70`, `0x803010a0`) empieza en 5, baja a 4, 3 y 2 tras fallos y se mantiene en 2 hasta superarla. La puerta final exige una suma de al menos 6 (`0x803137c0`, comparación en `0x80313f60`). Al llegar se prueba con un dado normal. Al comenzar un turno ya en la puerta, `0x803290d0` detecta la marca `0x400` y se permite sumar el dado extra. El éxito llama a `0x80329030` y marca `ficha+0x326`.
 
-### 1 contra 1 · casilla de duelo (11)
+- **Liana.** `0x802fb620` registra la marca `0x200000` y `0x80336200` muestra la instrucción `m001_120e` cuando corresponde. `0x80334ed0` pide a `0x80327fb0` un solo dado normal sin bonificación. Al terminar, guarda el resultado de `0x80332380` en el evento +0x28. Sigue el primer enlace una vez y luego una vez por punto del dado. Conserva los pasos pendientes de la ficha (+0x300), los pone a cero durante el salto y los repone con `0x80328de0` tras colocarla en destino.
+- **Camino de cajas.** En la travesía con elección, `0x80339fb0` llama a `0x8033b460`. La instrucción `m001_130e` indica apuntar y pulsar A. `0x8037bfe0` asigna al selector el canal del asiento y registra dos opciones. `0x8037c650` marca la primera y confirma, `0x8037c660` confirma la segunda. Tras la salida del selector se copia la elección a evento+0x4c. Recién entonces `0x8033a0e0` sortea el lado peligroso entre dos y `0x8033a0ec` el paso entre tres. Si coinciden lado y paso y existe el objeto de caída, se borran los pasos pendientes. La rama sin elección omite esos dos sorteos.
 
-| mg | Nombre (mess_sp) | English | Subcat. | Pose (contNNN) | Cómo se sostiene |
-|---|---|---|---|---|---|
-| 100 | Cuenta de pasajeros | Commuter Count | — | cont001 | vertical (botones) |
-| 101 | Tala con maña | Timber Topple | — | cont042 | vertical con movimiento |
-| 102 | A toda pizza | Delivery Duel | — | cont118 | de lado (2 manos) |
-| 104 | Atajo para abajo | Roll to the Goal | — | cont102 | de lado (2 manos) |
-| 106 | Sintonía sincronizada | Channel Changers | — | cont012 | apuntando |
-| 107 | Plaza de rebotes | Spring Time | — | cont105 | de lado (2 manos) |
-| 108 | Como borregos | Jangle Wranglers | — | cont121 | de lado (2 manos) |
-| 109 | Duelo en vuelo | Poppin' Pilots | — | cont114 | de lado (2 manos) |
-| 110 | Carrera a la bandera | Flag Footrace | — | cont053 | vertical con movimiento |
-| 111 | Pistoleros | Pop-Up Bandits | — | cont012 | apuntando |
-| 112 | Memoria tutifruti | Fruit Focus | — | cont019 | apuntando |
+El lector común del puntero consulta la posición en `0x803479e0` y el flanco de botones en
+`0x80347a14`. `0x80347b58` aplica la máscara de +0x1fc, inicializada a `0x800` (A) en
+`0x80345870`. Falta contrastar en ejecución el salto y la confirmación de cada opción.
+Para el cambio de humano a CPU durante la elección, ver [MAPA §7.1](MAPA.md#71-contrato-para-un-abandono-confirmado).
 
-### 1 contra 3 · casilla 1 contra 3 (5)
+Los tres primeros niveles de CPU están disponibles al comenzar. Las condiciones para Experto,
+Maestro y los dos extras están en [MAPA, anexo B §§3.3–3.4](MAPA.md).
 
-| mg | Nombre (mess_sp) | English | Subcat. | Pose (contNNN) | Cómo se sostiene |
-|---|---|---|---|---|---|
-| 300 | Frutas voladoras | Flying Fruit | — | cont002, cont011 | vertical (botones) / apuntando |
-| 301 | Troncazos | Lumber Whacks | — | cont042, cont043 | vertical con movimiento |
-| 302 | Hombre al agua | Splash Bash | — | cont116, cont102 | de lado (2 manos) |
-| 303 | Aeróbics idénticos | Poserobics | — | cont004, cont004 | vertical (botones) |
-| 304 | Las escondidas | Hide-and-Peek | — | cont012, cont010 | apuntando |
+## 4. Comprobación por minijuego y rol
 
-## 4b. Controles exactos por minijuego (isla-ctrl)
-La tabla (pose, botones y movimiento de cada minijuego y rol) se genera del disco con `pipeline/isla/input/tabla-controles.mjs` (inst.rel + textos `MGnnn_cont` + texturas `layout/inst/contNNN`) y, por ser derivada del juego, vive fuera de git (`~/wsr-assets-isla/input/minijuegos.json`, y en el Pro bajo `assets/isla/input/`); el sitio la baja con la sesión (`web/app/isla/input/tabla.js`). Resumen [Visto]: 24 minijuegos de lado, 12 apuntando y el resto de pie; ninguno usa A con 1 o 2; el B de las pantallas de apuntar (cont012/016/018) es del modo Tramposo.
-**Cruceta de lado:** el Wii Remote sostenido de lado (punta a la izquierda) gira la cruceta 90°: la flecha ARRIBA de la pantalla es el bit DERECHA del mando, ABAJO = IZQUIERDA, IZQUIERDA = ARRIBA, DERECHA = ABAJO. Coincide con el mapa de mandos del propio wiiparty-recomp (`engine/src/input/padmap.cpp`, `turned[]`). `CRUZ_LADO` en `web/app/isla/input/entrada.js`.
+La lista con las direcciones y los controles se genera fuera de Git. Desde la raíz del proyecto,
+con los datos locales de SUPE01 y la ficha de controles ya generada, ejecutar
+
+```sh
+mkdir -p ~/WiiPartyRE/re-isla
+python3 -B pipeline/isla/estudio/catalogo.py > ~/WiiPartyRE/re-isla/catalogo.json
+```
+
+Si falta la ficha, `node pipeline/isla/input/tabla-controles.mjs` escribe el JSON por la salida
+estándar. Guardarlo fuera del repositorio. El verificador admite como argumentos la raíz
+del material y la ruta a ese JSON. Por defecto busca `~/WiiPartyRE` y
+`~/wsr-assets-isla/input/minijuegos.json`. Solo lee archivos y escribe en la salida estándar.
+
+Cada entrada local incluye el nombre, los roles, la dirección exacta de la fila, la subcategoría
+y la confirmación de elegibilidad. El verificador compara los IDs y tipos con el DOL y
+los 62 pares de rol y pantalla de instrucciones con `inst.rel`, en el orden del original.
+También comprueba las tres subcategorías y cuenta las llamadas directas a los accesores
+de mando del DOL en cada REL. Las referencias incluyen pausa y resultados.
+Una referencia aislada a DPD no demuestra que el minijuego pida apuntar.
+
+La postura y los botones por rol se contrastan con las filas de 24 bytes de `inst.rel` desde
+0x769b0, las texturas de instrucciones y los identificadores `MGnnn_cont`. Para estudiar una
+diferencia, comparar las llamadas adicionales con la base común del [anexo D §A.3](MAPA.md).
+El juego puede consultar muestras crudas de KPAD o acceder al estado indirectamente. La
+confirmación en código de cada fila se refiere al sorteo. La prueba física de los controles
+es independiente.
+
+De los 57 minijuegos, 24 usan el mando de lado, 12 requieren apuntar y 22 tienen al menos un rol vertical. Un minijuego combina dos posturas según el rol. En total se contrastaron 62 fichas de control.
+
+**Cruceta de lado.** El Wii Remote sostenido de lado (punta a la izquierda) gira la cruceta 90°. La flecha ARRIBA de la pantalla es el bit DERECHA del mando, ABAJO = IZQUIERDA, IZQUIERDA = ARRIBA, DERECHA = ABAJO. Coincide con el mapa de mandos del propio wiiparty-recomp (`engine/src/input/padmap.cpp`, `turned[]`). `CRUZ_LADO` en `web/app/isla/input/entrada.js`.

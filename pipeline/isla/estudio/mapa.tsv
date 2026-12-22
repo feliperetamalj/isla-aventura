@@ -9,10 +9,10 @@
 0x80007750	Game_GetMgType	isla-re: [Leído] *0x80235d90
 0x80007a90	Mg_Candidates	isla-re: [Leído] (vector*, tipo): filas de 0x801dd0e0 con ese tipo y +0x19≠0, menos solo-modo-5/7
 0x8000a020	MgHistory_Add	isla-re: [Leído] (mg, tipo, 1): historial por tipo en la imagen del guardado
-0x8000a3c0	Mg_PlayCount	isla-re: [Leído] veces jugado: 0x802408c0[fila]
+0x8000a3c0	Mg_IsRegistered	isla-re: [Leído] marca de registro: 0x802408c0[fila]
 0x8000dd70	Players_CountHumans	isla-re: [Leído] cuenta IsCpu==0 en 0x8024238c
-0x8000e760	Save_Checksum	isla-re: [Leído] suma de 0x418f palabras; (p,1) la guarda en +0x1063c
-0x8000e880	Save_Checksum	es: [Leído] suma u32 [0,0x418F) == palabra 0x418F
+0x8000e760	Save_Checksum	isla-re: [Leído] suma de 0x418e palabras; (p,1) la guarda en +0x1063c
+0x8000e880	Save_VerifyChecksum	es: [Leído] suma u32 [0,0x418E) == palabra 0x418F
 0x8000fc20	Player_PadIndex	entrada-sonido: [Leído] ((s32*)0x80231980)[p*12]
 0x8000fc60	Player_SetCpu	isla-re: [Leído] *(u8*)(0x8023198c+0x30i)
 0x8000fc80	Player_GetTeam	isla-re: [Leído] *(0x80231984+0x30i), <0 = no juega
@@ -780,6 +780,10 @@
 0x80175300	ES_GetTitleId	es: [Firma] ioctlv 0x20
 0x801753a0	ES_GetConsumption	es: [Inferido] ioctlv 0x16
 0x80175470	IPCInit	es: [Firma]
+0x80175510	IPCReadReg	es: [Leído] lectura en 0xcd000000 + 4 por índice
+0x80175520	IPCWriteReg	es: [Leído] escritura en 0xcd000000 + 4 por índice
+0x80175590	IPC_HandleReply	es: [Leído] registro 2, retorno indirecto de petición +0x20 o despertar de cola +0x2c
+0x801757f0	IPC_HandleInterrupt	es: [Leído] consulta el registro 1 y llama a 0x80175590 en 0x80175828
 0x80175af0	__ios_Ipc2	es: [Leído] embudo de todas las peticiones IOS
 0x80175d60	IOS_OpenAsync	es: [Leído] cmd 1
 0x80175e80	IOS_Open	es: [Leído] cmd 1
@@ -892,3 +896,11 @@
 0x80198270	IUSB_OpenDevice	es: [Leído+Cadena] /dev/usb/%s/%x/%x
 0x800075e0	Cpu_SetLevel	isla-re: [Leído] *0x802f5d50 = nivel global de la CPU (0–4)
 0x800075f0	Cpu_GetLevel	isla-re: [Leído] devuelve *0x802f5d50 (o 0 si todos humanos en modos con col.6 = 0)
+0x8000a370	Mg_Register	isla-re: [Leído] marca el minijuego al volver a inst
+0x8000dd50	Players_SetHumanCount	isla-re: [Leído] caché u8 en 0x8024238c
+0x8000e9a0	Save_FindOrCreateMii	isla-re: [Leído] clave de ocho bytes, 106 registros
+0x800100d0	Player_SetMii	isla-re: [Leído] jugador +0x10 y +0x14
+0x80011970	Save_Init	isla-re: [Leído] versión u16 BE 0x1640
+0x800476a0	Game_GetLocale	isla-re: [Leído] SCGetLanguage y VIGetTvFormat
+0x8006c4e0	Game_GetMiiInfo	isla-re: [Leído] resuelve fuente e índice
+0x80143290	CalcCRC32	isla-re: [Leído] CRC del traspaso del tablero

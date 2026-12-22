@@ -1,6 +1,6 @@
 # Isla Aventura · MAPA del código (SUPE01)
 
-Dueña: **isla-re**. Se publica por tandas; cada tanda se avisa a isla-opus e isla-vm. Bitácora: `isla-re-BITACORA.md`.
+El cuerpo principal describe la integración con la recompilación estática. Los anexos conservan el estudio previo del SDK. Las propuestas de emulación para la VM propia son históricas.
 Marcas: **[Leído]** C o asm leído y calza · **[Cadena]** por texto del SDK/juego · **[Firma]** base de firmas de Dolphin
 (`Sys/totaldb.dsy`, mismo hash que Dolphin) · **[Observado]** visto en Dolphin · **[Inferido]** conclusión sin seguir todo.
 Direcciones de REL = las de Ghidra (REL cargado en **0x802f8820**, código desde 0x802f8900); en RAM el REL cae donde lo
@@ -8,7 +8,7 @@ ponga el montón: usar **módulo + desplazamiento** (`mr001@0x80355430` = `mr001
 
 ## 0. Fuentes y herramientas
 - `main.dol` de SUPE01 = el de **wiiparty-recomp** (sha256 `f8f46694…`): sus 6115 límites de función y ~40 símbolos
-  (`games/wiiparty/analysis/`) valen tal cual. El recomp emula el hardware (no engancha el SDK); no trae nombres del SDK.
+  (`games/wiiparty/analysis/`) valen tal cual. Los límites de esa lista no incluyen todas las rutinas. Por ejemplo, 0x8000e760 y 0x8000e880 se verificaron con el desensamblado del DOL.
 - Ghidra 12.2 en el Asus (`~/ghidra`, GameCubeLoader 1.3.2, JDK 25). `pipeline/isla/estudio/ghidra.sh <dol|mr001|menu|mgNNN>`
   → `~/WiiPartyRE/ghidra/out/asus/<m>/{all.c,funcs.tsv,strxref.txt}` (fuera de git). Nombres aplicados antes del
   análisis: `firmas_dsy.py` + `nombres.py` + `mapa.tsv` (confirmados) → `ApplyNames.java`.
@@ -21,7 +21,7 @@ ponga el montón: usar **módulo + desplazamiento** (`mr001@0x80355430` = `mr001
 | `.text` | 0x80004000–0x80006720 (init) · **0x800070e0–0x801dd000** | cabecera DOL |
 | `.data`/`.rodata` | 0x80006720–0x800070e0 · 0x801dd000–0x80231940 | cabecera DOL |
 | `.sdata` / `.sdata2` | 0x802f5440–0x802f5d40 (r13 = **0x802fd440**) · 0x802f6900–0x802f87e0 (r2 = **0x802fe900**) | `__init_registers` 0x80004210 |
-| **`.bss`** | **0x80231980 – 0x802f8808** (0xc6e88; incluye `.sbss`) | cabecera DOL. **Todo el estado que sobrevive a los cambios de escena vive aquí** (§5) |
+| **`.bss`** | **0x80231980 – 0x802f8808** (0xc6e88; incluye `.sbss`) | cabecera DOL. Incluye la copia de transición del tablero (§5) |
 | Código del juego + nw4r | 0x80004000 – ~0x80135000 | [Firma] el SDK empieza en 0x80135220 |
 | RVL SDK | ~0x80135000 – 0x801c6000 (os 0x80135, exi 0x80143, si 0x80145, vi 0x80147, mtx 0x8014b, gx 0x8014d–0x80155, dvd 0x80155, ai/ax/dsp 0x8015e–0x8016a, nand 0x8016a, sc 0x8016e, arc 0x80174, ipc 0x80175, fs 0x80177, wpad 0x8017b, wud 0x8018b, kpad 0x80193, usb 0x80197, bte …0x801c6) | [Firma] rangos de los aciertos por biblioteca |
 | Runtime / MSL | 0x801c7000 – 0x801d8000 | [Firma] |
@@ -57,7 +57,7 @@ ponga el montón: usar **módulo + desplazamiento** (`mr001@0x80355430` = `mr001
 | `ARCFastOpen` | 0x801747c0 | [Firma] | |
 | `memcpy / memset` | 0x800043c4 / 0x80004714 | [Leído] | |
 | `operator new / delete` | 0x801c79a4 / 0x801c7a8c | [Leído] | |
-Lista completa por firma (sin revisar a mano): `~/WiiPartyRE/ghidra/out/isla-re/nombres.tsv` (900 nombres).
+La lista local combinada queda en `~/WiiPartyRE/ghidra/out/isla-re/nombres.tsv`. Las coincidencias de firma requieren revisión.
 
 ## 3. Bucle principal [Leído: `main` 0x800070e0]
 ```
@@ -70,13 +70,51 @@ main: 0x8003f340(); 0x80065cf0(); new(0x328)→0x80049500 (montones); 0x8006b780
 ```
 Detalle por cuadro (KPAD, GX, VI, doble búfer, fin de cuadro): anexo C §3. `SetFrameDivisor(d)`: 1 → 60 cuadros/s, 2 → 30.
 
+### 3.1 Generador y comparación de muestras
+
+[Leído] `Rand_U32` (0x8006b3f0) comparte una semilla u32 en 0x802f5e78.
+Si vale cero, toma `OSGetTick() XOR 0xd826bc89`. Para contar avances entre dos
+lecturas, dividir la semilla sin signo por 0x1f31d, con cociente q y resto r.
+El siguiente valor es `(q × 0xb14 − r × 0x41a7) módulo 2³²` (escritura en
+0x8006b44c). Si se parte de cero también hace falta el tick de inicialización.
+
+[Observado] Desde el mismo estado inicial de mg421 en el intérprete de Dolphin,
+se compararon dos ejecuciones por punto de captura, con 120 muestras por
+ejecución y numeración desde cero. En cada par solo difirió la semilla entre
+las cinco regiones leídas. Los bloques de asientos y de minijuego/tipo coincidieron.
+
+| Punto de captura | Primer avance de 8 pasos en ambas | Avance de 2 pasos, primera y segunda ejecución | Muestras distintas | Vuelven a coincidir |
+| --- | --- | --- | --- | --- |
+| `VISetNextFrameBuffer` (0x80148940) | 2 | 63 y 61 | 61–62 | 63 |
+| `SceneStack_Update` (0x80028d90) | 3 | 60 y 64 | 60–63 | 64 |
+
+Los índices cuentan llamadas a cada función. En la primera, r3 apunta al búfer
+que se presentará. En la segunda, el juego aún debe ejecutar las tareas del
+cuadro y el menú HOME puede inhibir el cálculo. Cambiar de punto de captura
+no eliminó el desfase. Para investigar su origen hay que comparar las llamadas
+al generador junto con el turno de cálculo y la entrada aplicada. Estas
+mediciones no prueban determinismo ni desincronización entre motores web.
+
 ## 4. Pila de escenas y carga de REL [Leído]
 - Pila = `std::deque<string>` en **0x802424d0** (`+4` tamaño; bloques de 0x55 cadenas de 12 bytes). Escena cargada actual:
   **`*0x802f5d9c`** = `{ +0 objeto REL, +4 nombre (string 12 B), +0x10 siguiente }`; lista de escenas `*0x802f5d98`;
   `*0x802f5da0` (u8) = «recargar aunque el nombre sea el mismo».
+- **Lectura del nombre** en 0x80028d90. Si N = `ptr(0x802f5d9c)` es nulo, el cambio está en curso.
+  Si el bit alto de `u8(N+4)` está limpio, la longitud está en sus siete bits bajos y el texto
+  comienza en N+5. Si está activo, usar la longitud u32 de N+8 y el puntero de N+0xc.
+  Comprobar límites de memoria y longitud antes de leer. Para la sección 6 del REL activo
+  usar `ptr(ptr(N)+0x10)`. [Observado] Las capturas de menú y práctica dieron los nombres
+  esperados en formato corto y pilas de 1 y 4 escenas. En ambas el modo era 0 y el selector
+  de idioma interno era 3. El modo aislado no distingue menú, instrucciones y tablero.
+- **Destino solicitado.** En 0x80028d90, con D = 0x802424d0, leer palabras u32 BE.
+  Si la pila tiene elementos y la capacidad en D+0x14 es positiva, calcular
+  `j = u32(D) + u32(D+4) − 1` y `k = (u32(D+0xc) + floor(j/85)) % u32(D+0x14)`.
+  La cadena del tope comienza en `ptr(ptr(D+8) + 4×k) + 12×(j % 85)`. Decodificarla
+  como la cadena de N+4. El tope permite anticipar la transición. Para cambiar los
+  controles, esperar al enlace que se comprueba en §6.1.
 - `SceneStack_Replace(nombre)` **0x80029190** (saca el tope si hay y empuja) · `SceneStack_Push(nombre)` **0x80029270** ·
   `SceneStack_Pop(n)` **0x80029330** · `SceneStack_Restart()` 0x800293c0 (pone `*0x802f5da0 = 1`).
-- `SceneStack_Update()` **0x80028d90**, una vez por cuadro desde `main`: si el tope cambió, **descarga la escena actual**
+- `main` llama a `SceneStack_Update()` **0x80028d90** en cada iteración con el cálculo habilitado. Si el tope cambió, **descarga la escena actual**
   (epilog + OSUnlink + libera módulo y bss, `0x800368a0`, `0x8001aaa0`) y en el cuadro siguiente **carga la nueva**:
   ruta `"/rel/" + nombre + ".rel"` (0x802f5518 + 0x802f5520), objeto REL 0x14 B con 0x8002b660, `Rel_LinkAndProlog`
   0x8002b580, y 0x8006b820. **Solo hay un REL cargado a la vez**: el tablero (`mr001`) se descarga durante el minijuego.
@@ -111,22 +149,111 @@ Detalle por cuadro (KPAD, GX, VI, doble búfer, fin de cuadro): anexo C §3. `Se
   se escribe a NAND (0x14000 B, vía `/tmp/wiiparty.bin`) desde el marco común de los REL (mr001@0x8035f190). Dentro:
   `+0x04` **modo** (0x80231d6c; 0 = Isla Aventura; get 0x80007530, set 0x80007520), `+0x08` 0x80231d70,
   `+0x0c` **cantidad de jugadores** (s8 0x80231d74), `+0x0d/+0x0e/+0x0f/+0x10` (0x80231d75…78),
-  **minijuego actual** 0x80235d8c (get 0x80007730, set 0x80007720), **tipo del minijuego** 0x80235d90 (0 = 4 jugadores,
+  **minijuego actual** 0x80235d8c (get 0x80007730, set 0x80007720), **tipo del minijuego** 0x80235d90 (tipo solicitado, ver §7. Tipos base 0 = 4 jugadores,
   1 = 2 c/ 2, 2 = 1 c/ 3, 3 = 1 c/ 1; get 0x80007750, set 0x80007740), historial de recién jugados por tipo en
-  `+0xe908…` (0x8000a020), veces jugado por minijuego 0x802408c0[fila de la tabla] (0x8000a3c0), contador 0x80240924
+  `+0xe908…` (0x8000a020), marca de minijuego registrado 0x802408c0[fila de la tabla] (0x8000a3c0), contador 0x80240924
   (0x8000a410/0x8000a430), humanos 0x8024238c (0x8000dd70 los cuenta con `+0x0c`).
 - Banderas globales **`*0x802f5d4c`** (u32): bit 0 = escena lista para seguir (el menú/tablero esperan con `Thread_WaitFrame`),
-  0x10/0x20 = salir/volver a empezar desde la pausa, 0x40 = fase final de Isla (5/6 → 0/1 al pedir minijuego),
+  0x10 = volver a empezar y 0x20 = salir desde la pausa (anexo B §3.4).
+  El bit 0x40 interviene en la conversión de tipos 5/6 a 0/1 para el sorteo,
   0x100 = viene del tablero a un minijuego (mr001 lo pone antes de empujar `inst`), 0x400, 0x2000, 0x8000000.
-- **Pendiente**: dónde queda la posición de cada ficha, el turno y la ronda mientras `mr001` está descargado (no está en la
-  memoria del REL). Candidatos: dentro de la imagen del guardado (0x802421e0…0x80242210: arreglos de 7 B por jugador,
-  accesores 0x8000c640/c660/c6a0/c6c0/db50…dc30) o un objeto del montón persistente. Se confirma con un volcado de
-  Dolphin antes/después de un minijuego (pedido a isla-dolphin).
+
+### 5.1 Tablero en memoria y traspaso a instrucciones
+
+[Leído] En `mr001@0x802f8aa0`, la escena S queda en la sección 6 (BSS del REL) +0x14
+(símbolo de Ghidra 0x803eb494). Leer el puntero desde la BSS enlazada. La tarea T es
+`ptr(S+0x1c8)`, de 0x8a0 bytes. El constructor 0x803b8d70 también deja T+0x1b8 en BSS+0x24.
+Usar enteros big-endian de 32 bits para los punteros y comprobar que la escena siga cargada.
+
+- Con el tablero activo, B = `ptr(T+0x1d4)`, G = `ptr(B+0x98)`. El contador en B+0xec y el índice
+  en G+0x1cc pueden diferir mientras cambia el turno. `0x80325980` busca el asiento en
+  G+0x1d0+4×índice y devuelve la ficha F de `ptr(G+0x1c0)` en esa posición. Devuelve cero si
+  el índice está fuera de 0…3 o el asiento no está en el arreglo.
+- F+0x2dc identifica el asiento. `0x80327cc0` escribe el puesto del minijuego en F+0x2e0 y el tipo
+  de dado extra en F+0x2e4. `0x80328ef0 → 0x8032cdf0` lee el ID de casilla en `u8(ptr(F+0x2e8)+0x38)`.
+- Al salir, `0x802f9260 → 0x802f9ba0 → 0x803b8dd0(0)` exige T+0x89a a cero, requiere 0x100 y descarta 0x10 en
+  las banderas de 0x802f5d4c. Activa 0x400. `0x803b8fd0` copia 0x6b0 bytes desde T+0x1e8.
+  `0x803b8f60` guarda longitud y CRC-32 (DOL 0x80143290) en 0x80231d79 y 0x80231d7d.
+  El bloque empieza en **P = 0x80231d81**. Estos tres campos están desalineados, usar lecturas
+  big-endian que acepten cualquier desplazamiento. Al regreso, `0x802f8d10 → 0x803b8e80`
+  consume 0x400 y `0x803b9060` restaura el bloque. Los punteros del REL anterior ya caducaron.
+
+| Campo durante el cambio de escena | Desplazamiento desde P | Evidencia en mr001 |
+|---|---|---|
+| Ronda, s32 | +4 | 0x802f93f0, estado 5, se satura en 99 |
+| Índice del turno, s32 | +8 | 0x80302770 lee B+0xec |
+| Retorno de evento, u8 | +0xc | 0x802f93f0, estado 14 |
+| Casilla, palabra por asiento i | +0x30 + 0x1a0×i | 0x802fd290, serializada en 0x802f9ba0 |
+| Nodo de referencia, palabra por asiento i | +0x34 + 0x1a0×i | 0x802fd2d0 → 0x80328f10 lee el nodo de F+0x2f0 |
+| Byte de la ficha F+0x33d | +0x38 + 0x1a0×i | 0x802fd310 → 0x803290c0, significado pendiente |
+| Puesto usado para el dado extra | +0x3c + 0x1a0×i | 0x802f9a60 conserva el puesto al volver de un evento |
+| Historial por ronda r y asiento i | +0x40 + 4×r + 0x1a0×i | 0x802f9ea0 |
+
+[Leído] Al cierre ordinario de ronda, `0x802f9ea0(T,0)` registra en
+`T+0x228 + 4×r + 0x1a0×i` el valor devuelto por 0x802fcca0. Esa función suma uno
+a la distancia recorrida hasta el destino. Si la casilla tiene la bandera 0x20000,
+toma el nodo de F+0x2f0. En los demás
+casos parte de F+0x2e8. 0x8032c5e0 busca el destino con bandera 0x400 y 0x8032c460
+sigue la primera salida de cada nodo, saltando los intermedios de tipo 9.
+Al cerrar con victoria, `0x802f9ea0(T,1)` consulta el orden hasta B+0xec con
+`0x802fcd70` y la ficha ganadora con `0x802fce00`. Registra la distancia de
+quienes ya jugaron, cero para quien ganó y −1 para los asientos que aún no
+jugaron esa ronda. Para la casilla actual de una ficha en el tablero, usar F+0x2e8.
+
+[Leído] Al caer en el volcán, `0x8031d4a0 → 0x80327da0` guarda la referencia.
+Al volver del minijuego, `0x802f8d10` pasa los dos índices a `0x802fceb0` y
+`0x802fcec0`, que los dejan en B+0x74 y B+0x84 con paso de cuatro bytes por
+asiento. Con B+0x70 a cero, `0x802fd390` busca ambos nodos con `0x8032afb0`
+y los asigna mediante `0x80327d30` y `0x80327da0`. Los índices en B sirven
+para inicializar las fichas y pueden quedar atrasados durante el turno.
+Con `ptr(B+0x98)` válido, `0x802fced0 → 0x803290b0` repone el byte F+0x33d.
+La comprobación de la puerta en `0x803290d0` usa el byte contiguo F+0x33e.
+
+[Observado en Dolphin con cuatro CPU forzadas] En dos capturas de la ronda 4,
+J4 estaba en el nodo 124 de la cueva (tipo 9, bandera 0x20000 activa) y su
+referencia seguía en el 19 del volcán. Los índices en B aún eran los de la
+inicialización anterior. Desde el 124 la primera salida de cada nodo llevó a
+un nodo sin salidas antes de alcanzar la meta. Desde el 19 el cálculo dio 47,
+justo el valor registrado en el historial de la ronda 4. En tres capturas de
+Buscaperlas en la ronda 5 y en la vuelta a instrucciones, P conservaba ambos
+índices distintos y el CRC era válido. De regreso en el tablero, en estado 14,
+la ficha de J4 y los dos campos de B coincidían con P. El byte F+0x33d
+conservaba el valor 1 y el registro de minijuegos ya incluía mg431.
+En el turno siguiente de J4 la ficha pasó al nodo 123 de tipo 0. La referencia
+siguió en el 19. Al comenzar la ronda 6, tanto el historial del tablero como
+el traspaso a Descenso tormentoso indicaban otra vez 47 para la ronda 5.
+
+[Control aislado en PowerPC] Con una copia de esa captura, `0x802fcca0`
+reprodujo los cuatro valores de la ronda 4. Al sustituir la referencia de J4
+por la posición de cada una de las otras tres fichas, su distancia pasó a
+coincidir con la de esa ficha en los tres casos. Asignar la referencia al volcán
+a las fichas de la ruta principal dejó intactas sus distancias.
+
+[Observado en Dolphin] En la presentación del tablero y al anunciar la primera ronda,
+las dos rutas para localizar T dieron el mismo puntero. Desde B y G se pudieron recorrer
+las cuatro fichas, con su asiento correcto y en la salida. El estado de la tarea pasó de
+2 a 6 y el contador de ronda de 0 a 1. Estos estados corresponden al inicio de la partida.
+No se ha comprobado una reanudación desde NAND.
+
+[Observado en Dolphin con cuatro CPU forzadas] En el estado 8, al entrar en
+`SetCurrentMg` desde `mr001@0x803559b0`, r3 ya indicaba mg418 y 0x80235d8c aún
+contenía mg406. T indicaba la ronda 2 y P conservaba la ronda 1 con CRC válido. B+0xec
+había vuelto a cero y G+0x1cc seguía en 3. El recorrido de los nodos reprodujo las
+cuatro distancias del historial de la ronda 1. Al entrar en `OSLink` (0x8013ce00)
+para `inst`, el tope de la pila ya era `inst`, el ID en 0x80235d8c era mg418 y tanto N como la cabeza de módulos
+eran nulos. P ya indicaba ronda 2, con longitud y CRC válidos. Las cuatro casillas,
+los cuatro puestos y las cuatro entradas de historial coincidieron con los valores
+del tablero. La única marca de minijuego activa en RAM era la de mg406. Un CRC
+válido acredita la integridad de P. Para saber a qué ronda corresponde, leer P+4
+y verificar también en qué fase está la escena.
 
 ## 6. Flujo de Isla Aventura [Leído salvo que diga otra cosa]
 1. Arranque: pila `menu, loading, boot` → `boot` → `loading` → `menu` (REL `menu`).
-2. El menú fija jugadores (`+0x0c` CPU por asiento: interruptores mn 0x80378640… = `IsCpu = !IsCpu`), modo 0 y empuja
-   `mr001` (detalle del menú de reglas: tanda 3).
+2. En `menu@0x8031ab10` se elige el modo con 0x80007520. Para Isla, modo 0.
+   `menu@0x802fd830(n)` pone CPU en los asientos i ≥ n. `0x802fe0c0` fija el total (0x80007560)
+   y los humanos (0x8000dd50), busca el REL por modo en 0x80389880 y pasa su nombre a 0x802fdc40.
+   `0x8032d5f0` guarda el nivel elegido con 0x80007700. `0x802fdc40` lo lee de 0x80231d78
+   y lo copia a 0x802f5d50 vía 0x800075e0. `0x802f8a40` empuja la escena con 0x80029270.
 3. **Tablero `mr001`** (módulo 4). Secuencia de minijuego `mr001@0x80355430`:
    - Elegir: `mr001@0x80353cd0(this, tipo, …, forzado)` → candidatos del tipo con `0x80007a90` (tabla del DOL
      0x801dd0e0, 88 filas de 32 B; excluye los de solo-modo-5 0x80208078 y solo-modo-7 0x80208098) → filtro por historial
@@ -143,20 +270,683 @@ Detalle por cuadro (KPAD, GX, VI, doble búfer, fin de cuadro): anexo C §3. `Se
    `SceneStack_Pop(1)`, `Players_Pop` y limpia 0x8000a7f0/0x8000a820; `inst@0x802f8d50` saca 1 (o 2 si salieron desde la
    pausa, bit 0x20). Luego se recarga `mr001`. Nombre de archivo del minijuego para textos: `"MG%03d"` (0x80007e30).
 
-## 7. Para el en línea [Leído]
-- **La CPU toma el asiento**: el original ya lo hace. Pausa → «Juego automático» (`pause003`, `at_play000`): el jugador pasa a
-  «Consola» con un nivel (`at_play010…014` Novato…Maestro). Si se corta el control, la pausa ofrece el juego automático
-  (`at_play016`; `mr001@0x80398f80` pone `IsCpu = 1` con 0x8000fc60). Regla del original: **«Un jugador no puede pasar a
-  ser controlado por la consola durante su turno»** (`at_play017`).
-- Para el sitio: escribir **`*(u8*)(0x8023198c + 0x30·i) = 1`** (y el nivel en `0x80231988 + 0x30·i`) en un cuadro
-  acordado, fuera del turno de ese jugador, como lo haría la pausa del juego. **El nivel** (`+0x08`, 0–99) lo reescribe
-  `inst` antes de cada minijuego como **`*0x802f5d50 × 20`** (nivel global de la CPU 0–4 = Novato…Maestro; set 0x800075e0,
-  `0x800075f0` lo devuelve, o 0 si todos son humanos según la tabla de modos 0x801ddbe0 col. 6): basta con `IsCpu = 1`.
-- Punto seguro para pausar: el propio menú de pausa del tablero (texto «no podrás retomar el juego desde este punto»:
-  no hay guardado a mitad de partida). Entre turnos del tablero el juego espera con `Thread_WaitFrame`; el punto exacto
-  (fin de turno) va en la tanda 3.
+### 6.1 Identificar el REL activo y la postura de cada asiento
+
+[Observado en tres ejecuciones nativas en inglés de 45 000 cuadros, dos estáticas y una dinámica] El registro de módulos muestra
+`mr001 → inst → mg446 → inst → mr001 → inst → mg304`, omitiendo las transiciones sin
+módulo. En las seis cargas de tablero se leyeron además 12 bytes de `mr011` sin que
+apareciera enlazado. [Inferencia] Según la posición de ambos archivos en el FST, redondear
+la longitud de lectura de `mr001` a 32 bytes alcanza exactamente esos 12 bytes del archivo
+siguiente. Para decidir qué código cargar y qué controles mostrar, distinguir las lecturas
+del disco virtual de los enlaces efectivos.
+
+**Referencia en español.** [Observado] Con `language es`, las dos entradas a
+minijuegos fueron `mg438` y `mg446`. El registro de módulos muestra la tercera
+carga de `mr001` después de la muestra 45 000. En las tres cargas se volvieron
+a leer 12 bytes de `mr011` sin enlazarlo. Los totales difirieron de los de la
+serie inglesa desde la primera muestra. Comprobar el idioma del perfil antes
+de comparar dos motores y mantener separadas las referencias.
+
+**Cómo comparar las ejecuciones.** En `game.log`, emparejar por el número que sigue a
+`determinism retrace` y leer el valor que sigue a `total`. Exigir las 375 muestras de 120
+en 120 hasta 45 000, sin repeticiones. En las tres ejecuciones coincidieron el tiempo virtual,
+el total y los 88 bloques de cada muestra (`chunks` y `chunkz`, 44 cada uno). Los tres archivos
+auxiliares `hashes.txt` originales repetían solo los rótulos de las columnas. El ancho
+de la hora del registro varía. `pipeline/isla/recomp/correr.sh` ahora extrae el número y
+los 16 dígitos hexadecimales por expresión regular en `huellas.txt`. Las 375 parejas de
+la referencia española corregida coincidieron con las de su registro original. El cálculo de
+`engine/src/core/determinism.cpp` omite las páginas de 4 KiB marcadas por escrituras del DSP.
+Esta comparación no verifica el sonido, la imagen ni los cuadros entre muestras.
+
+**Lectura desde JavaScript.** La interfaz `wp_huella` devuelve el total en dos mitades.
+WebAssembly entrega cada `i32` a JavaScript con signo. Convertir **ambas** a enteros sin
+signo antes de unirlas. Leerlas en el mismo punto de pausa, sin avanzar la simulación.
+
+```js
+const alta = BigInt(M._wp_huella(1) >>> 0)
+const baja = BigInt(M._wp_huella(0) >>> 0)
+const total = ((alta << 32n) | baja).toString(16).padStart(16, '0')
+```
+
+[Prueba de conversión] Se separaron los 375 totales nativos y se pasaron las dos mitades
+por `WebAssembly.Global` de tipo `i32`. Se recuperaron los 375 originales. Sin la conversión
+sin signo fallaron 272. Si la mitad baja es negativa, la extensión de signo al aplicar OR
+oculta cualquier diferencia en la mitad alta. En la serie española se recuperaron
+también las 375 muestras y fallaron 289 al omitir la conversión en ambas mitades.
+Probar también que las parejas (1, −1) y
+(2, −1) se distingan. Sigue pendiente comparar el juego ejecutado en los tres motores.
+
+**Reanudación tras varias interrupciones en un mismo sondeo.** [Medido en nativo,
+pila única con los parches 1 a 3 y `WP_FRAME_STEP=1`] Con la entrada de referencia
+en español, las dos ejecuciones coincidieron hasta la séptima muestra y se detuvieron
+en el menú antes de la octava. Para reproducir la primera dirección de retorno errónea,
+observar `g_poll_resume` al entrar en `poll_interrupts` y el tercer argumento de
+`save_interrupted` en cada entrega.
+
+En el retrazado 854 del runtime, el hilo esperaba en 0x8013fc20 dentro de 0x8013fad0.
+Durante la interrupción de IPC, 0x801757f0 llamó a 0x80175590 y esta a
+`DCInvalidateRange`. Su sondeo anidado escribió 0x8013795c antes de comprobar
+`g_in_interrupt`. La siguiente entrega del mismo sondeo guardó esa dirección interna
+con los registros del hilo que esperaba en 0x8013fc20. Más tarde, la continuación
+de IPC en 0x801756fc terminó con LR cero. Los contadores del runtime y de VI del
+juego avanzan por separado. En una ejecución de control, omitir solo las escrituras
+anidadas de `DCInvalidateRange` dejó el mismo fallo en el retrazado 873 del runtime
+(853 en el juego). El bucle de vectores de IPC también tiene un sondeo en 0x801756c4.
+
+[Control con depurador] Desde el retrazado 845 se conservó el tercer argumento
+de cada `save_interrupted` y se repuso en `g_poll_resume` al entrar en
+`restore_interrupted`. Con dos partidas temporales independientes se corrigieron
+787 direcciones por ejecución hasta el retrazado 1200. Coincidieron las diez
+muestras entre ambas ejecuciones y las siete disponibles de la ejecución sin
+corregir.
+
+[Resultado comunicado por el equipo del motor] Con los parches 1 a 5 y otra
+grabación de entrada, el motor nativo completó 17 000 retrazados. Coincidieron
+221 de 221 muestras entre ejecuciones. Al volver atrás y repetir desde los cuadros
+1200 y 6000 coincidieron 120 de 120 y 240 de 240 huellas, respectivamente.
+El parche 5 guarda también las entradas y la posición de lectura de la grabación.
+En WebAssembly con Node/V8, las 50 muestras de 3000 cuadros coincidieron
+con el nativo. Al repetir 120 cuadros en WebAssembly coincidieron las 120
+huellas. Falta comparar Chrome y WebKit con la misma grabación.
+Queda repetir el caso en español sin depurador en nativo y WebAssembly y verificar
+que cada entrega de un sondeo usa la dirección exterior.
+
+**Carga dinámica y controles.** En `engine/src/core/modules.cpp`, `find_descriptor` usa la
+primera firma coincidente. Con el parche 0006, el índice incluye todos los descriptores aunque
+`WP_MODULES` limite los binarios compilados. En los índices nativo y WebAssembly examinados,
+los 57 nombres de Isla resuelven a 56 binarios. Tres búsquedas cambian de nombre y dos de
+los destinos quedan fuera de los 57. En cada pareja los REL son idénticos byte por byte.
+Para comprobar un paquete, resolver cada juego contra el índice que se va a distribuir y
+verificar que exista el archivo del descriptor elegido. Mantener el ID solicitado para la
+ficha de control, el rol y los logros.
+
+La biblioteca de `mr001` se abrió una vez en la ejecución dinámica y el juego entró dos veces
+al tablero. `load_module` conserva el descriptor por nombre. Además, `watch_modules` consulta
+la lista como máximo una vez cada 100 ms del reloj del anfitrión y conserva la última coincidencia
+por ID. Puede omitir la transición sin módulo o anunciar otro nombre en un duelo. Para fechar
+el cambio de escena, usar la comprobación siguiente en cada cuadro.
+
+**Desde el runtime, sin modificar el juego.** En el límite de cuadro, leer N y el nombre
+de §4. El objeto O es `ptr(N)` y la cabecera del módulo M es `ptr(O+0xc)`. Confirmar que M
+pertenece a la lista de módulos enlazados cuya cabeza está en 0x800030c8 y cuyo siguiente
+está en M+4. Validar los punteros antes de seguirlos y limitar el recorrido a 64 entradas,
+como en `engine/src/core/modules.cpp`. Si falta N, O o M, o el módulo todavía no figura
+en la lista, esperar a que se estabilice. No conservar punteros entre cuadros.
+
+[Observado en Dolphin] Durante la carga de mg426 en la segunda ronda, el tope de
+la pila ya decía `mg426`, el ID solicitado era 426 y el bloque de traspaso tenía
+longitud y CRC válidos. Tanto N como la cabeza de módulos eran nulos. En las
+seis capturas siguientes coincidieron el nombre activo y el ID solicitado.
+El módulo enlazado era el 81. Al terminar se enlazaron `inst` y después `mr001`.
+En el tablero, 0x80235d8c todavía indicaba 426 incluso durante el cuarto turno
+de la ronda. Usar solo ese número activaría la postura del minijuego antes de la
+carga y la mantendría después del regreso.
+
+En la tercera ronda se observó otra etapa de la carga. El tope de la pila decía
+`inst`, el módulo 106 ya figuraba en la lista y el ID solicitado era 415, pero N
+aún era nulo. En las dos capturas siguientes, N y el tope indicaban `mg415` y el
+módulo activo era el 72. La lista por sí sola tampoco confirma la escena activa.
+
+1. Para una escena con nombre `mg` y tres dígitos, comprobar que el número coincide con
+   `u32(0x80235d8c)`. Ese es el minijuego activo. El ID del encabezado REL es otro número.
+   `wp::loaded_module_names()` toma la primera coincidencia de ID. Hay alias, incluso entre
+   un duelo y un juego de cuatro. La dirección de carga también se reutiliza.
+2. En `inst` el mismo campo identifica el juego anunciado. Permite adelantar la postura
+   durante las instrucciones. Distinguir este aviso del enlace efectivo de `mgNNN`.
+   Volver al control de tablero al salir de esa secuencia. Un ID retenido en memoria no
+   demuestra que el minijuego siga cargado.
+3. Para cada índice i de 0 a 3, leer el canal y el grupo como s32 BE en
+   `0x80231980 + 0x30×i` y cuatro bytes más adelante. El grupo se valida en
+   `mr001@0x80354f20` y se escribe con 0x8000fca0 tras guardar la configuración anterior.
+   `inst@0x803046c0` separa al solitario del trío. `inst@0x80307ac0` consulta la postura por
+   ID y rol. **El grupo y el rol de la ficha usan numeraciones distintas.**
+
+| Tipo solicitado en 0x80235d90 | Validación del grupo | Rol para la ficha del mando |
+|---|---|---|
+| 0 o 5, cuatro jugadores | Una persona por grupo de 0 a 3 | 0 para las cuatro |
+| 2, uno contra tres | Un asiento en grupo 0 y tres en grupo 1 | 0 para el solitario, 2 para el trío |
+| 3, duelo | Un asiento en grupo 0, otro en 1 y dos con grupo negativo | 0 para los dos activos, sin rol para quienes miran |
+
+[Observado en Dolphin] Se contrastaron cuatro pares de estados, uno en instrucciones y
+otro dentro de cada minijuego. En los ocho estados la cabecera del REL activo coincidió
+con la cabeza de la lista de módulos, el tipo solicitado fue 5 y los cuatro grupos eran
+distintos. El ID anunciado en cada par coincidió con el nombre de la escena de juego.
+La longitud y el CRC del bloque de §5.1 fueron válidos en los ocho estados. Uno de los
+sorteos fue natural y tres se fijaron para la prueba. Falta comprobar el reparto en
+duelos y uno contra tres en ejecución.
+
+[Integración propuesta] Emitir desde la interfaz del runtime únicamente el cambio confirmado de
+escena, ID y roles por asiento. Distinguir el estado de espectador del rol 0. Resolver la ficha
+del mando mediante `fijarMinijuego(mg, rol)` por asiento. Si la entrada mantiene una única
+postura global, la última actualización pisa a las demás. La prueba de regresión es una partida
+con un solitario de pie y tres personas apuntando. Comprobar también el relevo de una persona
+distinta de J1, la salida a tablero y la restauración tras rollback.
+
+### 6.2 Capturas de ruleta, retos y puerta final
+
+[Leído en el REL y contrastado con cuatro estados y un volcado. Pendiente de ejecución.]
+Usar una copia desechable de la partida y un perfil de prueba aislado. Anotar cada intervención
+en la captura. Recalcular A, inicio de `mr001.text`, tras cada enlace. Todos los puntos siguientes
+detienen la CPU **antes** de ejecutar la instrucción indicada.
+
+**Ruleta de fase final.** Empezar antes del sorteo de una ronda ordinaria posterior a la primera.
+En `A+0xcf0` (0x802f95f0), poner r3 a cero una vez. Es el retorno de `0x802fd230`, que salta
+sin cambiar LR a `0x80308910` para consultar el byte `ptr(B+0x9c)+0x11d`. Así se simula la
+consulta con el obstáculo superado durante esa selección. El juego conserva la elección del
+último por `0x80302050`. `0x803539f0` activa la elección y `0x80353cd0` prepara tres opciones.
+Comprobar en `0x803554b4` que el byte `r30+0x306` sea cero y en `0x8035558c` que `r30+0x308`
+sea distinto de cero. La llamada de `0x803557d0` construye la ruleta en `0x803596a0`.
+El tipo de reto de una casilla por sí solo no activa esa rama.
+
+En las tres capturas de la presentación de ronda 1, `u32(T+0x1bc)` era 6, antes del sorteo.
+Para ensayar desde ahí, además de intervenir en `A+0xcf0`, dejar avanzar los mensajes y
+parar en `A+0xde4` (0x802f96e4). Solo si r18 = 5, r17 ≠ 0 y r0 = 1, poner r0 a 2 para omitir
+la espera exclusiva de la primera ronda. El contador de ronda queda intacto. Esto permite
+probar la interfaz, pero no acredita la transición natural a fase final. Las dos capturas
+de ronda 2 ya estaban en estado 8, después de esa decisión.
+
+**Preparación de una ficha.** Al volver de un minijuego de ronda, detenerse en `A+0x4a90`
+(0x802fd390) con LR en `A+0x11e4`, r4 y r5 a cero. B está en r3. Exigir `u8(B+0x70) = 0`
+y `u32(B+0xec) = 0`. Tomar el primer asiento `i = u32(ptr(B+0x98)+0x1d0)` y comprobar
+que esté entre 0 y 3 y tenga puesto 0 en F+0x2e0. Escribir el mismo ID de nodo inicial en
+`B+0x74+4×i` y `B+0x84+4×i` como dos palabras big-endian. Esto prepara una ficha
+en la ruta principal. Para reproducir una caída en la cueva, conservar la referencia
+al volcán en el segundo campo (§5.1). Dejar intactos P y su CRC.
+`0x8032afb0` busca por el byte de ID del nodo. `0x80327d30` reconstruye la posición y el
+siguiente enlace, `0x80327da0` restaura la referencia de F+0x2f0 y `0x803290d0` comprueba
+la marca de puerta. Descartar la prueba si el ID leído en `ptr(F+0x2e8)+0x38` no coincide.
+
+**Tirada visible.** Para los dos dados de esa ficha, parar en `A+0x3ac28` (0x80333528).
+Leer el tipo en `u32(r30+0x15c)` y fijar r0 una vez por dado. El juego ya consumió el
+número aleatorio y va a guardar el índice de cara en `r30+0x162`. Ese índice determina la
+orientación y el valor que `0x8033381c` guarda en el byte +0x1c0. Quitar el punto al completar
+la pareja. Empezar cada caso desde una copia independiente, con el camino normal activo.
+
+- **Uno contra tres y duelo.** Usar como origen respectivamente el ID decimal 71 o 27.
+  Elegir r0 = 0 en el dado normal (tipo 0) y r0 = 4 en el de oro (tipo 1). Se espera 2 + 1,
+  sin dobles. `0x8032d420` filtra los destinos activos por el byte +0x5c de cada nodo.
+  `0x80328360` descuenta un paso por nodo salvo los de tipo 9. Tras tres pasos
+  los destinos previstos son los ID 3 y 30 respectivamente. Ambos tienen tipo interno 3.
+  `0x80302980 → 0x8032c770` distingue el atributo del reto y devuelve 2 o 3. Para capturar
+  un duelo completo, incluir un participante humano o rechazar la opción de saltarlo.
+- **Puerta final.** Usar el ID decimal 96, único nodo con la marca 0x400 en el recorrido
+  examinado. Esperar `u8(F+0x33e) = 1`. Elegir r0 = 5 en el normal y r0 = 4 en el de oro.
+  Debe verse 6 + 1. En `A+0x1b660` (0x80313f60) observar r22 antes de comparar con 6.
+  Seguir `0x80329030`, el byte de victoria F+0x326 y el fin de partida en B+0xe8.
+  Cambiar únicamente r22 invalidaría la comparación visual de los dados.
+
+**Confirmación del ganador.** [Leído] Con `mr001` enlazado (módulo 4), detenerse en
+`A+0x708c` (0x802ff98c). En ese punto r28 contiene B y r29 contiene F. Tras consultar
+F+0x326 con 0x80329040, 0x802ff984 escribe el byte 1 en B+0xe8 y 0x802ff988 guarda
+el puntero F en B+0x11c. Una vigilancia de la primera escritura se dispara antes de
+que el puntero esté disponible.
+
+[Propuesta] En un cuadro confirmado, exigir `u8(B+0xe8) = 1` y buscar `ptr(B+0x11c)`
+entre las cuatro fichas de §5.1. Para la coincidencia en el índice i, comprobar
+`u32(F+0x2dc) = i` y `u8(F+0x326) = 1`. Emitir el resultado una sola vez por partida.
+Descartar las referencias al descargar el módulo. Para contrastar el resultado con los
+desbloqueos, 0x802febe0 carga esa misma ficha y 0x80327c90 obtiene el asiento.
+Al volver de 0x8000dd10 en `A+0x62f0` (0x802febf0), comprobar que el byte temporal
+en `0x802f5d48+i` vale 1 (anexo B §3.4). La victoria por sí sola no acredita un desbloqueo.
+
+[Observado] En cinco capturas de las rondas 1 y 2, tanto el byte como el puntero y
+las cuatro marcas estaban a cero. En el primer turno tras mg406, leer una palabra
+big-endian en B+0xe8 daba 2 por el contenido de B+0xeb. Esa lectura daría un falso
+positivo al comprobar si la palabra es distinta de cero. 0x802fa180 y 0x802fa18c
+inicializan por separado los bytes de victoria y de evento. Falta contrastar el caso
+positivo al pasar la puerta.
+
+**Prueba aislada del cierre de ronda.** Usar la instalación de §7.2 y una captura
+propia de MEM1 durante un turno ordinario, con T en estado 14, sin pausa,
+victoria ni evento. El comprobador trabaja sobre una copia en memoria.
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py --rondas "$MEM1"
+```
+
+- En `0x802f94b8–0x802f94dc`, con r16 = T y r24 = 99 como en 0x802f9444,
+  comprobar cada contador de 0 a 99 con y sin retorno de evento. T+0x1f4
+  activo conserva el valor. En caso contrario se suma uno hasta el tope.
+- Para las rondas 5 y 99, combinar cada turno con ambos valores de victoria y
+  evento. Simular la marca de la ficha mediante 0x80329030 y ejecutar desde
+  0x802ff970 hasta 0x802ff98c o 0x802ff990. Comprobar B+0xe8 y B+0x11c.
+- Retomar en 0x802f9864 y parar antes de la espera en 0x802f9984. Con victoria
+  se pasa a 19 aunque esté activo el evento. En otro caso, el evento lleva a
+  7 sin escribir el historial y el cierre ordinario lleva a 5. Comparar los
+  0x6b0 bytes de traspaso de §5.1. La ronda 99 de J4 ocupa exactamente la
+  última palabra (+0x6ac). Otra ronda en el tope reutiliza la misma posición.
+- Para cada victoria, vaciar las marcas temporales con 0x8000dd30 y ejecutar
+  0x802febe0–0x802febf0 con r30 = B. Exigir una sola marca en el asiento
+  ganador. La prueba omite la tirada de la puerta, las animaciones y la
+  escritura en NAND.
+
+[Medido en las ramas aisladas] En cada una de dos capturas de la ronda 5
+pasaron 200 casos del contador y 32 cierres. En los 16 cierres con victoria
+coincidieron la ficha, el asiento y la marca temporal. El orden de turno
+difería del orden de los asientos. En ocho cierres se forzaron a la vez
+victoria y evento para comprobar la prioridad de las ramas.
+
+## 7. Pausa y sustitución en línea
+
+**Distinguir la escena del modo.** El modo en 0x80231d6c puede seguir en cero durante todo el
+recorrido de §6. Consultar la escena cargada de §4 y tratar un puntero nulo como transición.
+El tipo en 0x80235d90 puede conservar el valor de solicitud 5 durante un minijuego de cuatro
+[Observado]. Para la categoría usar la fila del ID en 0x80235d8c. El bit 0x40 por sí solo
+tampoco identifica la fase final.
+
+**Dónde detenerse.** [Leído] Hay dos llamadas a `mr001@0x80300f20`, ambas después de
+0x803010a0. Estos puntos de retorno preceden al incremento de B+0xec.
+
+| Camino | Llamada | Retorno en Ghidra | Retorno desde el inicio de .text |
+|---|---|---|---|
+| Turno ordinario, 0x802ff3e0 | 0x802ffbac | 0x802ffbb0 | +0x72b0 |
+| Tras un minijuego de casilla, 0x80300750 | 0x80300d84 | 0x80300d88 | +0x8488 |
+
+[Propuesta] En modo 0 y escena `mr001`, detectar ese retorno con `u8(B+0xe8)`
+a cero (sin ganador). 0x80301ff0 lee un solo byte. Si la sonda devuelve cuatro
+bytes desde ahí, tomar el primero para no incluir el evento de B+0xe9.
+Para un turno intermedio, B+0xec es aún el índice saliente, de 0 a 2.
+El juego cambia de ficha con 0x80325ad0 o 0x80325970. Para cerrar la ronda, esperar la transición
+14 → 5 de 0x802f93f0, después de que 0x80301ff0 y 0x80302000 hayan descartado victoria y evento.
+La llamada concreta en 0x802f98c4
+escribe 5 en T+0x1bc mediante 0x803b8dc0 y el bucle cede en `Thread_WaitFrame`.
+El retorno es 0x802f98c8 (.text+0xfc8). El estado 5 aislado también aparece al empezar.
+Señalar el evento una sola vez al runtime.
+La pausa de red debe detener el avance en el mismo límite de cuadro confirmado en todos los
+clientes. Falta comprobar que ese límite preceda a la primera entrada del turno siguiente.
+
+**Cómo distinguir un evento de casilla de un cambio de turno.** [Leído] El byte
+B+0xe9 se activa en 0x802ffac4. Si 0x8032c770 devuelve 3 y 0x802ffd50 devuelve
+cero, 0x802ffb40 lo borra y el turno sigue por el camino ordinario. En las ramas
+que salen antes, la tarea consulta ese byte con 0x80302000 en 0x802f9894 tras
+descartar la victoria. Si sigue activo, pasa al estado 7 y vuelve a consultarlo
+en 0x802f9560. Allí copia la condición a T+0x1f4 (0x802f956c o 0x802f9588).
+
+Al entrar al estado 14, 0x802f983c lee T+0x1f4. Si está activo, 0x802f9848
+lo borra **antes** de llamar a 0x80300750 en 0x802f9854. A continuación,
+0x802f9860 llama a 0x802ff3e0. Para clasificar el recorrido, registrar la rama
+al entrar o distinguir los dos retornos de la tabla. Al cambiar la ficha,
+T+0x1f4 ya puede valer cero en ambos caminos. Ninguna de las dos banderas
+basta para ordenar una pausa.
+
+**Lectura al final del cuadro.** [Leído] En un turno intermedio, 0x802ffbb8 o
+0x80300d90 escribe el nuevo índice en B+0xec. La ruta ordinaria incrementa G+0x1cc
+en 0x80325ad0. Al volver de una casilla, 0x80300da0 llama a 0x80325970 con el nuevo
+índice en r4. Ambos caminos llaman a 0x80302ba0 desde 0x802ffcd8 y 0x80300eb4,
+respectivamente, antes de `Fade_In`. Las reubicaciones de `.text+0xa3b0` y
+`.text+0xa3c0` apuntan a `Thread_WaitFrame` (DOL 0x8006a940). Entre ambas cesiones
+solo se actualiza la cámara con 0x80020a70. El último turno salta esta rama.
+
+[Observado en Dolphin] En la ronda 2 con cuatro CPU, la sonda de
+[`turno.py`](../../pipeline/isla/dolphin/turno.py) registró dos paradas en
+`.text+0x72b0` y diez muestras de `SceneStack_Update` después de cada una.
+En el primer turno B+0xec y G+0x1cc pasaron juntos de 0 a 1 y en el segundo
+de 1 a 2. En ambos casos el nuevo índice ya estaba en la primera muestra y
+se mantuvo en las nueve siguientes. En las 22 lecturas T+0x1bc valía 14,
+sin ganador ni suspensión. La máscara de BSS+0x4714 cambió en la tercera
+muestra del primer turno y permaneció igual en el segundo. Esperar un cambio
+de máscara omitiría el segundo relevo.
+
+**Momento de la lectura.** [Leído] En `main`, 0x8000717c lee los mandos antes
+de que 0x80007194 llame a `SceneStack_Update` y 0x8000719c a `Task_RunAll`.
+Para comprobar el cambio antes del próximo muestreo de mando, observar el
+retorno de `Task_RunAll` en **0x800071a0** del cuadro saliente. La traza
+compara una parada dentro del turno con la siguiente actualización de escena.
+No incluye dos finales de cuadro consecutivos alrededor del cambio, la pila
+guardada ni la primera entrada de un jugador humano.
+
+**Límite de la recompilación.** [Leído] La versión de una sola pila conserva
+el retorno de `main` en 0x800071a0. En el [parche del runtime](../../pipeline/isla/recomp/estado/2-runtime-una-pila-y-estado.patch),
+`poll_interrupts` solicita la detención al llegar el retrazado vertical y
+`pause_at_poll` devuelve el control a `run_frame` en un sondeo posterior fuera
+de la interrupción. Esa salida puede ocurrir en otra parte del cálculo. Si la
+tarea T sigue activa, su contexto guardado puede ser el de la espera anterior.
+Observar el cambio en 0x800071a0, cuando `Task_RunAll` ya ha puesto a cero la
+tarea actual en 0x802f5e70. Si se comunica el evento al terminar `run_frame`,
+conservarlo con el cuadro de simulación y restaurarlo en el rollback.
+
+Para asociar una huella al cuadro, registrar el contador de retrazados al entrar y salir
+de `run_frame` y comprobar que sube en uno. En la ruta de una sola pila del parche 2,
+`poll_interrupts` incrementa el contador antes de la interrupción de vídeo. Si el
+replanificador carga otro contexto durante `dispatch_external`, `unwind_to` salta al
+bucle exterior y puede omitir la presentación, la muestra de `determinism::retrace` y
+`netplay::frame_done`. Usar los índices explícitos de las muestras. En dos registros
+nativos de esta ruta con intervalo 60, la primera muestra disponible fue la 120.
+Coincidieron hasta la 540 inclusive y difirieron en la 600. La ausencia de la muestra
+60 por sí sola no identifica la causa.
+El [parche 3](../../pipeline/isla/recomp/estado/3-sondeo-intervalo.patch) mueve
+la presentación, la muestra y el aviso a la red antes de la interrupción de vídeo
+en la ruta de una pila. También repone el intervalo aunque todavía no haya retrazado.
+La huella se toma antes de que el manejador de vídeo pueda cambiar de hilo.
+
+[Propuesta pendiente de prueba en red] Si solo se dispone de lecturas por cuadro, buscar en dos
+cuadros consecutivos de la misma tarea y tablero el cambio B+0xec de k a k+1 con k en
+0…2, estado 14 en T+0x1bc y sin ganador. En el segundo cuadro exigir G+0x1cc igual
+a k+1 y una ficha válida según §5.1. Emitir una vez por transición. Descartar el historial
+al cambiar de escena y restaurarlo junto al cuadro si hay rollback. Un índice estable,
+un salto al recargar el tablero o el reinicio a cero no acreditan un relevo. Para validar
+el detector, comparar el primer cuadro que cumple estas condiciones con la primera cesión
+en 0x80302cb0 en ambos caminos y con la primera lectura de entrada del turno nuevo.
+
+**Cómo reconocer la primera espera sin interrumpir el juego.** [Leído] Al terminar
+el cálculo del cuadro, con `mr001` activo, leer la tarea T de §5.1. La escena S
+tiene su propia pila. `Thread_WaitFrame` guarda el retorno de su llamador en
+0x8006a948 y llama a `setjmp(T+0x30)` en 0x8006a954. El DOL guarda LR y r1 en
+0x801c8a24 y 0x801c8a2c. La recompilación de una sola pila conserva ambos campos
+mediante `save_jump` y `store_jump` de `engine/src/core/threads.cpp`.
+
+1. Exigir `u32(T+0x30) == 0x8006a958`. Leer `W = ptr(T+0x38)`, el r1 guardado.
+   Validar alineación de ocho bytes y cada lectura de la pila dentro de la memoria
+   del juego y del intervalo `[ptr(T+0x18), ptr(T+0x24))` que establece 0x80069af0.
+   Comprobar `ptr(W) == W+0x10` y `ptr(W+0x10) == W+0x40`. Son los marcos de
+   0x8006a940 y 0x80302ba0.
+2. Comparar los retornos como desplazamientos en la sección 1 de `mr001`. En
+   Dolphin, restar la base de código enlazada, `u32(ptr(M+0x10)+8) & ~1`, con
+   M de §6.1. En la versión de una sola pila revisada, el emisor escribe LR como
+   `0x01000000 + desplazamiento`. Comprobar el prefijo de sección y la escena
+   antes de restarlo. Estos identificadores no se desreferencian. El retorno
+   del DOL del paso 1 es igual en ambos entornos.
+3. En W+0x14 exigir **+0xa3b4** para la primera espera. **+0xa3c4** identifica
+   la segunda. En W+0x44 comprobar quién llamó a 0x80302ba0. El retorno **+0x125c**
+   corresponde a la preparación del tablero en 0x802f9b58 y debe excluirse.
+   Para comprobar la cadena completa, usar la fila que corresponda.
+
+| Camino | Retorno en W+0x44 | Puntero guardado en W+0x40 | Retorno al bucle de T |
+| --- | --- | --- | --- |
+| Ordinario | +0x73dc | W+0x190 | +0xf64 en W+0x194 |
+| Tras una casilla | +0x85b8 | W+0xc0 | +0xf58 en W+0xc4 |
+
+[Observado] En cinco capturas de las dos primeras rondas, las diez pilas de S
+y T respetaron sus límites. Las dos tareas esperaban en 0x8006a958. El retorno
+de S fue +0xbf6d0 en las cinco. El de T fue +0xc40 en tres capturas del estado 6
+y +0x1088 en dos del estado 8. Las tres llamadas anteriores a esos retornos
+se reubican a `Thread_WaitFrame`. Ninguna de estas cinco capturas de pila corresponde a un relevo.
+El detector debe cotejarse con el cambio de índice descrito arriba y con la
+entrada del turno siguiente antes de habilitar la pausa en línea.
+
+**Control negativo de la pausa.** [Observado] En seis capturas espaciadas de los
+cuatro turnos posteriores a mg406, T estaba en 14 y la tarea actual en 0x802f5e70
+era nula. La pila de T contenía los retornos +0x7040 y +0xf64. El primero corresponde
+a la espera de 0x802ff3e0 tras iniciar la ficha con 0x803259e0. En una captura de
+cada asiento, el dado ya estaba en estado 3. Comparar solo los índices de dos de
+estos turnos consecutivos daría un relevo tardío. Excluir +0x7040 aunque los dos
+índices hayan avanzado juntos. Al perder un cuadro de cálculo, descartar el par.
+
+**Abandono.** [Leído] La pausa nativa (`at_play016/017`, `mr001@0x80398f80`) usa
+`0x8000fc60(i,1)` para ceder a la CPU un asiento habilitado de J2 a J4. Esa función solo escribe
+el byte en `0x8023198c + 0x30×i`. Conserva el Mii y el canal. El nivel individual en
+`0x80231988 + 0x30×i` lo vuelve a calcular `inst` (§6). La cantidad de humanos en 0x8024238c
+queda en caché. 0x8000dd70 y 0x800075f0 solo cuentan de nuevo si vale cero. Si coincide con
+el total, el nivel efectivo en Isla es 0. Cambiar la cuenta también afecta a los desbloqueos.
+Para reproducir el camino nativo, conservar esa distinción y verificar el nivel efectivo
+al pasar por instrucciones. §7.2 prueba la decisión del dado de forma aislada.
+Queda por validar el relevo en una partida en línea y durante un minijuego.
+
+### 7.1 Contrato para un abandono confirmado
+
+[Leído] El menú inicializa 0x8024238c con 0x8000dd50. En el tablero la pausa automática
+`0x80398f80` recorre los índices desde cero hasta ese límite y cambia el byte de CPU con
+0x8000fc60. No llama al setter de la cuenta. En el reinicio, 0x803b7f80 y 0x803b8a30
+reconstruyen el reparto comparando el índice con esa misma cuenta. Si abandona J2 en una
+partida de cuatro personas, reducir el límite a tres dejaría a J4 fuera del recorrido.
+
+**Qué permite la pausa original.** [Leído] `mr001@0x80365ba0` limita la máscara a
+`0x0e` y escribe un u32 en BSS+0x4714 (Ghidra 0x803efb94). El bit i corresponde al
+asiento i, contando desde cero. Al preparar el turno, 0x80302ba0 llama a 0x802fce60
+con el asiento de la ficha activa (F+0x2dc) y excluye también su bit. Esto ocurre
+**después** de las dos cesiones de §7. En el corte de cuadro hay que comprobar la
+ficha entrante porque la máscara aún puede ser la del cierre del turno anterior.
+
+- 0x80364db0 comprueba la disponibilidad del menú, incluidos el límite de humanos
+  y la intersección de la máscara con los asientos configurados. 0x803985a0 guarda
+  el byte de CPU de cada asiento al abrir el diálogo. J1 queda fuera de la selección.
+  Hacer que J1 abandone y siga jugando una CPU es una extensión del sitio que
+  requiere una prueba propia, incluida la reanudación con los demás mandos.
+- 0x80398f80 puede restaurar el byte que recibió al abrir el diálogo (llamada en
+  0x8039932c). Además, al volver al menú de pausa, 0x80364db0 puede devolver
+  temporalmente el control humano a quien abrió la pausa y reponer la CPU al
+  continuar (0x80365170 y 0x803653a0). En cambio, `Players_Pop` (0x800104d0)
+  restaura solo canal, grupo y nivel. Deja intacto el byte de control en +0x0c.
+- Al abrir la pausa, 0x80364db0 llama a 0x8006a800(1) y al salir llama a
+  0x8006a800(0). Esta función pasa la máscara 2 a 0x8006a820, que actualiza los
+  hilos y el u16 de 0x802f5e74 (escritura en 0x8006a8e8). Usar ese bit como
+  veto. Por sí solo no identifica el diálogo ni acredita un cambio de turno.
+
+[Observado] En presentación y en las dos capturas de inicio de ronda 1, la máscara
+permitía J2 a J4 y el bit de suspensión estaba a cero. Falta observar la pausa abierta.
+
+[Observado en una prueba forzada] Al comparar el comienzo de la primera ronda con
+cuatro humanos y la variante con cuatro CPU de `flujo.py cpus`, solo cambiaron los
+campos de nivel y control de los cuatro registros. El límite siguió en cuatro y el
+nivel global en cero. El 40 de cada asiento lo escribe la herramienta. Para probar
+el abandono nativo hay que repetir con la escritura de control sola.
+
+[Propuesta para la red] Mantener separados el número de conexiones de la sala y el límite
+original del juego. Aplicar el abandono confirmado una vez por asiento y cuadro. Para
+un asiento inactivo usar los cortes de §7. Si quien abandona debe tirar, ver la
+espera de entrada que se describe a continuación. Si
+`u16be(0x802f5e74) & 2` está activo, aplazar el evento hasta otro corte válido.
+
+1. Validar el índice 0…3 y que el asiento siga siendo humano. Si la cuenta vale cero,
+   llamar a `0x8000dd70()` **antes** de la sustitución. Su equivalente es contar los cuatro
+   bytes de CPU iguales a cero y guardar esa cuenta inicial en 0x8024238c. Si ya está
+   inicializada, conservarla.
+2. Usar `0x8000fc60(i,1)` o su única escritura u8 en `0x8023198c + 0x30×i`. Conservar el
+   resto de la ficha, la cuenta y el nivel global. Si la partida empezó con cuatro humanos,
+   el nivel efectivo 0 es coherente con 0x800075f0. Recalcular la cuenta después de la
+   sustitución cambiaría las condiciones de desbloqueo.
+3. Registrar el abandono en la secuencia de entradas. Si se restaura un cuadro anterior,
+   reproducir el evento al volver a ese cuadro. Si se reinicia la partida y la sala conserva
+   la baja, comprobar el reparto reconstruido antes de retomar. Evitar una segunda escritura
+   si el asiento ya quedó como CPU.
+
+**Si el cambio queda pendiente.** `crearRollbackIsla` guarda el estado al inicio
+del cuadro y llama a `sim.cpu(i)` una sola vez, en el cuadro del evento. Después
+envía `null` al canal. Si el corte seguro llega más tarde, conservar los asientos
+pendientes tanto en `guardar/restaurar` como en `exportar/importar`. Una máscara de
+cuatro bits basta. Comprobarla por separado si queda fuera de la memoria que cubre la
+huella. Borrar el bit al aplicar el relevo.
+
+[Medido en Node con el adaptador simulado] Se programó la baja de J2 en el cuadro 3,
+una captura al inicio del 5 y un corte seguro en el 7. Se repitió desde la captura
+por una entrada tardía en el 6 y se resincronizó otro cliente con el estado posterior
+al 4. Al guardar la máscara, ambos aplicaron el cambio una vez. Al omitirla, ambos
+lo perdieron. Mover la baja al 5 ocultó el error porque el evento se volvió a ejecutar.
+
+**Escrituras reversibles.** [Medido en nativo con memoria sintética y `WP_PAGE_LOG`]
+Usar el código del juego o `wp::wr8` para ambas escrituras. La cuenta y las fichas
+ocupan páginas distintas de 4 KiB. Con cuatro asientos y la cuenta inicialmente
+vacía o en cuatro, se recuperó el estado original en 8 de 8 casos tras deshacer dos
+marcas sucesivas. Se registraron dos páginas con la cuenta vacía y una con la cuenta
+ya inicializada. Al escribir directamente en el búfer, se recuperó el asiento en
+0 de 8 casos. Escribir antes en un byte vecino de cada página mediante `wr8` ocultó
+el fallo en los ocho casos. Escribir en esos vecinos después del relevo no lo corrigió.
+
+La validación en sala sigue pendiente. Comprobar J2 con J4 aún conectado y una
+partida que ya tenía CPU. En ambos casos comprobar el siguiente turno, el nivel
+al entrar en `inst` y la identidad de los asientos tras volver.
+
+**Vida de las capturas.** [Medido con `crearRollbackIsla` y el gestor nativo
+de estados sobre memoria sintética] Se modificó una página por cuadro, con una
+marca cada cinco cuadros y ventana de 180. Tras 3600 cuadros, exportar el 3569
+y rehacer los últimos 180, quedaron 721 marcas y 720 páginas registradas.
+Podar el índice de JavaScript por sí solo deja el historial en el motor.
+En la prueba de control quedaron 37 marcas y 37 páginas. Para reproducirla,
+pasar a `olvidarAntes` el identificador de la marca más antigua que aún se
+necesita cada vez que cambia. Al restaurar, descartar las marcas posteriores
+del índice y reutilizar la marca base. El gestor nativo invalida las posteriores
+en `rewind`. Estas cuentas miden la retención del historial con una carga
+artificial. Falta medir la memoria del juego en el dispositivo.
+
+[Repetido con la corrección de red] La traza de operaciones de la versión
+que llama a `olvidarAntes` dejó 37 marcas al avanzar y 38 marcas con 37
+páginas después de exportar y repetir. La diferencia de una marca frente al
+control se debe a que se vuelve a guardar la base al simularla.
+
+**Abandono mientras se espera la tirada.** [Leído] Aplazar siempre el cambio hasta
+el final del turno propio puede bloquear la partida. Sin un flanco de A y con el
+mando en reposo, la rama humana del estado 2 vuelve a esperar sin incrementar el
+contador de la CPU. 0x80330904 consulta de nuevo el control en cada evaluación.
+Las dos ramas que aceptan la tirada ocultan el aviso y borran D+0x7c y D+0x78.
+
+[Propuesta para probar en sala] Tras confirmar el abandono, comprobar en el mismo
+límite de cálculo de todos los clientes que `mr001` sigue enlazado, T está en 14,
+el turno ordinario espera en +0x7040, no hay victoria, evento de casilla ni pausa,
+y B+0xec y G+0x1cc coinciden en 0…3. Exigir que la ficha activa esté en estado 5
+(`u32(F+0x2fc)`), los dados en espera (`u8(D+0x30) = 2`) y el asiento que se fue
+coincida con F+0x2dc y D+0x39. Probar ahí los pasos 1–3 antes de la siguiente
+evaluación de los dados. El estado 3 ya aceptó la tirada. Esta excepción se limita
+a la espera del dado ordinario. Mantener la pausa voluntaria entre turnos en §7.
+
+**Relevo con el camino de cajas abierto.** [Leído] Es un caso para probar el límite
+de turno. Si el asiento ya es CPU, 0x8033b798 sortea su elección antes de construir
+el selector. Para un humano se guarda −1 en selector+0x390. Mientras el estado
+en +0x394 vale 2, 0x8037c498 vuelve a consultar el byte de CPU del asiento de +0x38c.
+Si ahora es CPU y falta una elección válida, al vencer el contador y habilitarse
+el selector se sortea una opción en 0x8037c54c. El contador en +0x380 parte de
+`SecToFrames(0,5 s)` en 0x8037bfe0.
+
+Las dos llamadas usan respectivamente 0x8006b590 y 0x8006b500 con límite 2.
+Ambas avanzan el generador de 0x802f5e78. [Inferencia] Cambiar el asiento en mitad
+del diálogo puede alterar el orden de consumo respecto de otros sorteos. En una
+prueba de abandono, registrar en qué cuadro se aplica el cambio y cuál de las dos
+llamadas se ejecuta. Repetir desde el mismo cuadro anterior y comparar la elección
+y los dos sorteos del obstáculo descritos en [CATALOGO §3](CATALOGO.md#3-reglas-del-tablero-leído-en-mr001).
+
+### 7.2 Cómo comprobar el relevo en el siguiente turno
+
+[Leído en `mr001`] La ficha y los dados consultan el control individual en momentos
+distintos. Para contrastar el corte de §7, seguir el próximo turno del asiento afectado.
+
+1. Al comenzar el turno ordinario, 0x802ff658 llama a 0x80328d80 para la vibración.
+   Esta función consulta 0x80365df0, que pasa el índice de F+4 a `Player_IsCpu`
+   (0x8000fc40). En 0x802ff934 se prepara la ficha que indica el orden de G.
+   0x80327e60 vuelve a consultar el control y pone el byte F+0x328 a 1 para humano
+   o a 0 para CPU. Es transitorio. El estado 3 de 0x80327520 también lo borra.
+2. El objeto de dados es `D = ptr(G+0x1bc)`. En el estado 4 de la ficha, 0x803277e8
+   llama a 0x80331a00 con el asiento de F+0x2dc. Se consulta el control en 0x80331e00
+   y se guarda el asiento en el byte D+0x39. Al esperar la tirada (byte D+0x30 igual
+   a 2), 0x80330904 vuelve a llamar a `Player_IsCpu` con ese asiento. La rama humana
+   consulta el mando y la de CPU espera el plazo descrito en [CATALOGO](CATALOGO.md).
+3. 0x803323f0 da por terminada la tirada en el estado 14 de los dados o en el 15
+   si el byte D+0x3e es distinto de cero o el byte D+0x68 es cero. Este estado de
+   los dados es independiente del estado 14 de la tarea T. El asiento de D+0x39
+   puede quedar retenido una vez terminada la tirada.
+
+[Observado] En cinco capturas de las rondas 1 y 2, `ptr(BSS+0x40)` coincidió con G
+y los índices F+4 y F+0x2dc coincidieron en las cuatro fichas. En dos momentos del
+primer turno tras mg406, la tarea T seguía en 14 y D+0x39 indicaba J4. En la primera
+captura D+0x30 valía 3 y en la segunda valía 15 con D+0x68 a cero. El movimiento
+de la ficha había comenzado sin cambiar de turno. En el sorteo de la
+segunda ronda, D+0x30 aún indicaba tirada terminada. La variante de un humano y
+tres CPU forzadas conserva el límite de cuatro humanos. Sirve para contrastar los
+registros, pero falta observar la sustitución de un solo asiento durante la partida.
+
+**Cómo distinguir quién lanzó los dados.** [Leído] En 0x80330890, el estado 1
+pasa a 2 y pone a cero el contador D+0x28. A partir de la siguiente evaluación,
+el lugar donde se escribe 3 en D+0x30 permite identificar la rama que aceptó
+la tirada. Registrar también el asiento de D+0x39.
+
+- **Humano, 0x803309fc.** 0x803309bc obtiene el canal del asiento. En
+  0x803309cc se consulta `Pad_Trig` (0x80066cd0) y se prueba el bit 0x800.
+  Mantener A pulsado sin un nuevo flanco no basta. Si falta el flanco,
+  0x803309e0 lee la magnitud de la aceleración en Pad+0xb8 y acepta desde
+  3,0 inclusive. La llamada al sorteo de cada dado está en 0x80330a1c.
+- **CPU, 0x80330938.** D+0x28 aumenta antes de comparar. Con control CPU
+  desde el inicio de la espera y frecuencia de cálculo de 60 Hz, la tirada
+  se acepta en la **evaluación 43 del estado 2**. `SecToFrames` redondea el
+  producto en precisión simple (0x80072004, `fmuls`) antes de truncarlo
+  (0x80072008). El límite es 42 y 0x8033092c exige superarlo. Truncar el
+  producto en doble precisión con la constante de entrada f32 adelantaría
+  la tirada una evaluación. El sorteo se llama en 0x80330958.
+
+[Leído] Al reanudar, distinguir una muestra en reposo de la ausencia de
+muestras. Con resultado −1 y cero muestras, `KPADReadEx` conserva el primer
+registro anterior (0x80193c4c–0x80193c90). 0x800676d0 borra los flancos y
+la repetición, pero la consulta de aceleración de los dados no comprueba el
+contador Pad+0xfa0. Para diagnosticar una tirada al reanudar, comparar ese
+contador, el flanco de A y la magnitud antes y después de la pausa.
+
+[Observado] En cinco capturas del tablero la frecuencia configurada era
+60 Hz. En los 20 registros de mando, la magnitud coincidió con la norma de
+los tres ejes dentro de 0,00001. Todos tenían muestras y estaban por debajo
+del umbral, sin pulsación de A. Falta observar el instante de aceptación.
+
+**Prueba aislada de la decisión.** Con un volcado propio de MEM1 de 24 MiB a
+60 Hz, capturado en el turno ordinario durante la espera o al aceptar la tirada,
+usar Python con `unicorn==2.1.4` en un entorno separado. Se pueden pasar varios
+archivos. Conservar los volcados fuera del repositorio.
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py "$MEM1"
+```
+
+El comprobador reconstruye en una copia el estado 2 con contador cero, simula
+los repartos con dos a cuatro humanos que incluyen al asiento activo y ejecuta
+las instrucciones PowerPC desde 0x80330900 hasta la espera o la escritura de 3.
+Incluye los accesores de mando, el cambio de control y la conversión a cuadros.
+Quedan fuera el muestreo físico, la animación, el sorteo de caras y la red.
+
+[Medido en la rama aislada] Con una captura por asiento tras mg406 hubo nueve
+combinaciones de asiento y reparto. Con la cuenta inicializada y con la cuenta
+vacía consultada antes del cambio, las 18 pruebas siguieron en espera durante
+300 evaluaciones humanas neutras. Solo cambió el byte de control entre los cuatro
+registros de jugador. La CPU aceptó en la evaluación 43. Con cuatro humanos y
+nivel configurado 2, invertir el orden y consultar la cuenta vacía después del
+cambio dio tres humanos y nivel efectivo 2 en lugar de cuatro y nivel 0.
+En cada captura se aceptaron por separado un flanco de A y una magnitud de 3,0.
+El botón B por sí solo y la magnitud de precisión simple inmediatamente inferior
+a 3,0 dejaron el dado en espera.
+
+**Casos de desconexión para la sala.** [Medido en Node con las funciones de
+`salas.js`, el empaquetador de entrada y `crearRollbackIsla`, con simulador de
+prueba] Hay tres casos que deben comprobarse en la sala.
+
+- Cortar durante el pico positivo de una sacudida. `aquietar` borró los botones
+  y mantuvo movimiento válido de 3,5 g en los cuatro cuadros observados tras
+  el corte. Al soltar el mando se espera una muestra de reposo. Comprobar en
+  el juego si el filtrado deja la magnitud por encima del umbral de tirada.
+- Con el frente en 3 y una entrada humana ya aceptada para el cuadro 5,
+  abandonar en 3. Se llamó a `sim.cpu` en 3 y el simulador recibió el canal
+  ausente en 3 y 4. Volvió a recibir A y la sacudida humana en 5 y 6. El mismo
+  resultado se reprodujo al entregar tarde el cambio y rehacer los cuadros.
+  Sin la entrada futura el canal permaneció ausente en los cuatro cuadros.
+  En un corte temporal, probar también que el asiento quede en reposo hasta
+  que se reconecte.
+- Con `crearRedIsla`, transporte y reloj simulados, avanzar a 42 y entregar
+  tarde la baja de J2 para el cuadro 16 y la confirmación del 29. Al rehacer
+  desde 15, simular que falta un archivo justo antes de ejecutar el 30.
+  La huella del 29 ya reflejó la CPU. La exportación del mismo cuadro aún
+  mostraba un humano o pedía una marca inválida si restaurar descartaba las
+  posteriores. Al aplicar el control de §7.1 y guardar el inicio del 30
+  aunque falte el archivo, coincidieron huella y estado en ocho ensayos
+  (espera en 30, 31, 35 o sin espera, con los dos tipos de restauración).
+  Al repetir los ocho ensayos con la corrección de `rollback.js`, las ocho
+  exportaciones conservaron el relevo. También pasaron las dos pruebas de
+  `rollback.test.js`. Falta comprobar este corte con el juego en sala.
+
+## 8. Mii e idioma
+
+[Leído] `menu@0x803125f0` asigna el Mii humano y `menu@0x802feba0` participa en la selección
+de CPU. El DOL 0x800100d0 escribe el identificador de 32 bits en jugador+0x10 y ocho bytes
+en +0x14. En 0x8006c4e0 la mitad alta del identificador elige la fuente y la baja el índice.
+Fuente 0 usa el índice compacto de 0x80246eb0 para localizar un Mii oficial. Fuente 1 usa los
+predeterminados y 2/3 usan las bases intermedias de 0x80246f90 con paso 0x20. La consulta termina
+en RFLGetAdditionalInfo (0x800a4350). Para fuentes 0 y 1, 0x8000e9a0 busca o crea un registro
+en el guardado por sus ocho bytes de identidad. Hay 106 registros de 0x198 desde +0x4038, cada
+uno con un byte de uso y luego la clave. Mantener la identidad entre partidas y cargar la base
+RFL antes de 0x8006b990 (anexo B §5).
+
+[Leído] Configurar `system.language=es` o `WP_LANGUAGE=es` antes del arranque
+(`engine/src/ios/nand.cpp`). Si se usa el perfil de red de la recompilación, fijar también
+`WP_NET_LANGUAGE=es`. `engine/src/net/online_profile.cpp` sustituye el idioma y prescinde
+del guardado y los Mii locales. Verificar la NAND efectiva de ese perfil antes de usarlo en sala.
+`SCGetLanguage` (0x80170570) lee el byte IPL.LNG = 4. En 0x800476a0 y 0x80047780 el selector
+en 0x802f5588 parte en 11 y se resuelve una vez. Para español con VI NTSC (0) queda en 3,
+con los otros formatos en 6. HOME toma la misma opción de SC en 0x8003db00.
 
 ---
+
 # Anexos (tanda 2, 22-12 14:20; subagentes de isla-re, verificados al azar)
 Tablas crudas de nombres: `pipeline/isla/estudio/mapa.tsv` (891 funciones con evidencia).
 
@@ -824,13 +1614,106 @@ No hay `EGG::DvdFile` (no hay cadenas EGG). El juego no usa nw4r para sus propio
 | Save_WriteBanner | menu 0x80351760 (= mr001 0x8035f6a0) | | Leído | NANDCheck(4,1); "/tmp/banner.bin" + NANDMove |
 | Save_BuildBanner | menu 0x803519c0 (= mr001 0x8035f900) | | Leído | NANDInitBanner + íconos /layout/banner/icon0-7.brtex |
 | Save_ReadFile / Save_WriteFile | menu 0x80351ba0 / 0x80351c60 (= mr001 0x8035fa50 / 0x8035fb10) | `BOOL (const char*, void*, u32)` | Leído | NANDOpen(1/2) + NANDRead/NANDWrite + NANDClose |
-| Save_Checksum | 0x8000e880 | `BOOL (const u32* save)` | Leído | suma u32 de las palabras [0, 0x418F) == palabra 0x418F (desplazamiento 0x1063C) |
+| Save_VerifyChecksum | 0x8000e880 | `BOOL (const u32* save)` | Leído | suma u32 de las palabras [0, 0x418E) == palabra 0x418F (desplazamiento 0x1063C) |
 
 Datos: **ruta = `<home>/wiiparty.bin` y `<home>/banner.bin`**, home = `/title/00010000/53555045/data` (ES_GetDataDir del
 título 00010000-'SUPE'). wiiparty.bin ocupa 0x14000 bytes (5 bloques de 16 KB); los primeros 0x10640 son la estructura
-global en 0x80231d68 (u16 de versión al inicio, suma en +0x1063C), el resto va en cero. banner.bin ocupa 0xF0A0 bytes
+global en 0x80231d68 (u16 de versión al inicio, suma en +0x1063C). La carga ignora el resto. banner.bin ocupa 0xF0A0 bytes
 ('WIBN', 8 íconos). Se lee **solo en el menú al arrancar** (0x80351000) y se escribe desde un hilo de guardado
 en `menu` y en `mr001` (tablero de Isla). Usa la API no privada (rutas relativas → home).
+
+---
+
+#### 3.3 Verificación del archivo de una cuenta
+
+[Leído] `0x80011970` inicializa 0x10640 bytes y en 0x800119e4 escribe la versión **u16 BE 0x1640**.
+En el contenedor de 0x14000 bytes, sumar las palabras u32 big-endian de **[0, 0x10638)** módulo
+2³². Se procesan 699 grupos de 24 palabras y seis palabras finales, en total 0x418e.
+**Se omite la palabra en +0x10638**. El escritor 0x8000e760 con segundo argumento distinto de
+cero guarda la suma en +0x1063c. El lector 0x8000e880 compara allí (0x8000e988).
+El banner y el CRC de §5.1 son independientes. Validar el archivo definitivo después de cerrar
+o mover el temporal. La suma detecta errores accidentales y no acredita al ganador.
+
+**Primer guardado.** [Leído] Cuando falta el archivo, `menu@0x80351200` crea
+primero el destino y después intenta escribir el temporal. Pueden existir dos
+archivos vacíos durante el arranque. En la ruta habitual, el cierre del temporal
+precede a `NANDMove`. Si la vía temporal falla, el juego intenta escribir directamente
+en el destino. Estos son los puntos de llamada dentro de cada REL.
+
+| Operación | Menú | Tablero |
+|---|---|---|
+| Abrir para escribir | 0x80351cb0 | 0x8035fb60 |
+| Escribir | 0x80351ccc | 0x8035fb7c |
+| Cerrar tras escribir | 0x80351cec | 0x8035fb9c |
+| Mover la partida al directorio del título | 0x80351458 | 0x8035f3e8 |
+
+En ambos REL, `Save_WriteFile` considera satisfactoria una devolución no negativa
+de `NANDWrite`. El resultado del cierre no interviene en esa decisión. Para guardar
+por cuenta, verificar los bytes definitivos tras el movimiento o tras el cierre de
+una escritura directa. Si la validación falla, conservar la última revisión válida
+y omitir la evaluación de logros. La mera creación del destino no confirma el guardado.
+
+[Observado] Seis archivos locales de la recompilación pasaron tamaño, versión y suma. Incluir la
+palabra omitida hizo fallar los seis. Los cuatro indicadores de premios descritos abajo partían
+a cero. El guardado debe crearlo el juego con sus valores iniciales.
+
+#### 3.4 Desbloqueos que se pueden conseguir en Isla
+
+Lectura estática de SUPE01. Cada desplazamiento corresponde a un byte de `wiiparty.bin` desde el inicio del archivo, con base `0x80231d68` en memoria. El inicializador `0x80011970` pone a cero la estructura antes de rellenar los valores iniciales. Hay cuatro desbloqueos alcanzables desde el tablero en las rutas examinadas.
+
+- **Experto** se abre cuando gana un humano con la CPU en Avanzado (nivel efectivo 2). Si `+0x104a5` está a cero, pasa a 1 y `+0x10486` pasa a 1.
+- **Maestro** se abre cuando gana un humano con la CPU en Experto (3). Si `+0x104a6` está a cero, pasa a 1 y `+0x10486` pasa a 2.
+- **Equilibrio de regalos en Desafío** (MG503) se abre al quedar registrado el minijuego MG404. La comprobación lee `+0xeb82` y cambia `+0x10481` de 0 a 1. El aviso usa `mr_re160`.
+- **Cazatramposos** se abre cuando están registrados los 41 minijuegos de cuatro jugadores. El byte `+0x104b8` pasa de 0 a 2. El menú en `menu@0x80325100` exige al menos 2. El aviso usa `mr_re150`.
+
+**Victoria y dificultad.** En `mr001@0x802fe930` el primer puesto se marca con `0x8000dd10(i,1)`. Los cuatro bytes temporales en `0x802f5d48+i` se limpian con `0x8000dd30`. Al terminar, `mr001@0x803b7f80` llama a `0x80360c10 → 0x80360450`. Esta rutina exige que `0x8000e240(-1)` devuelva 0 (se cumple en Isla) y que algún asiento tenga tanto `Player_IsCpu(i) == 0` como marca de victoria distinta de cero (`0x8000dd20`). Consulta `0x800075f0`, que devuelve 0 cuando la cuenta de humanos en `0x8024238c` coincide con el total en `0x80231d74`. La cuenta se recalcula si vale cero. Una partida de cuatro humanos no habilita niveles.
+
+El selector `menu@0x8032d6a0` ofrece 3, 4 o 5 niveles según `+0x10486` valga 0, 1 o 2. Los accesores de escritura y lectura son `0x8000db50/70` para el selector, `0x8000db90/b0` para Experto y `0x8000dbd0/f0` para Maestro. Al escoger uno de los dos niveles nuevos, `menu@0x8032d5f0` escribe 3 en su marca individual. Para los logros conviene detectar la primera transición de cero a un valor habilitado en un guardado válido y evitar repetir el premio al pasar de 1 a 3. Las marcas son globales al archivo. Para atribuir una victoria a una cuenta se necesita identificar al ganador durante la partida.
+
+**Registro de minijuegos.** Al volver del minijuego, en la rama con `(*0x802f5d4c & 0x180) == 0`, `inst@0x802f8980 → 0x802fb500` toma el ID actual con `0x80007730`. La función `0x8000a370` busca la fila en `0x801dd0e0` y pone a 1 el byte `+0xeb58 + índice de fila`. La primera entrada desde el tablero lleva 0x100 y sigue 0x802f9af0. En la captura de práctica la marca todavía estaba a cero. No comprueba quién ganó. Esta marca tampoco habilita la participación en la ruleta. El sorteo aplica sus propios filtros.
+
+[Observado en Dolphin, cuatro CPU forzadas] Durante mg426 solo estaba registrado
+mg406. Al volver al tablero ya figuraban los dos. El registro seguía igual al
+entrar en las instrucciones de la tercera ronda y durante mg415. Al volver al
+tablero por tercera vez ya figuraban los tres. El CRC del traspaso fue válido
+en las once capturas y los cuatro indicadores de premio seguían a cero.
+En la cuarta ronda, tres capturas durante mg439 mantenían las tres marcas y
+tres capturas posteriores en el tablero ya incluían la cuarta. Esta prueba
+observa el registro en memoria antes de guardar.
+
+En `mr001@0x803601b0`, llamado por `0x80360c00`, se comprueban los desafíos con `0x8000a3c0` y `0x8000c6c0`. Se usa `0x8000c6a0(2,1)` para MG503. Los otros tres desafíos dependen de minijuegos de dos contra dos, fuera de la selección de Isla. Para Cazatramposos, `0x800078d0(0)` recorre las 88 filas y exige una marca para cada fila de tipo 0. El estado se lee con `0x8000dc30(0x11)` y se escribe con `0x8000dc10(0x11,2)`. También hay comprobaciones en `inst@0x802f8eb0` y `inst@0x80301450`, esta última compara el ID actual para los desafíos. Los premios de `mr001@0x8035fcb0` exigen los modos 5, 6 o 22 y quedan fuera de Isla.
+
+**Cuándo se guarda.** [Leído] En la salida normal, `mr001@0x803b7f80` evalúa los desbloqueos antes de solicitar el guardado en `0x8035f5c0(1)` si el bit `0x04` de `0x802f5d4c` está limpio. El traspaso a otra escena con 0x400 omite esa llamada. La pausa también tiene dos salidas que omiten el guardado de resultados del tablero. `0x80364db0` confirma la opción con `0x80364730` y activa el bit 0 junto con el de la acción.
+
+| Acción en Isla | Confirmación | Bits activados | Camino en 0x803b7f80 |
+|---|---|---|---|
+| Reiniciar | `pause100` | 0x11 | Restaura la configuración y solicita la recarga de la escena con 0x800293c0 |
+| Salir | `pause101` | 0x21 | Retira la escena con 0x80029330(1) y empuja `openmess` con 0x80029270 |
+
+[Observado] En las tres ejecuciones de §6.1, la última apertura de `wiiparty.bin` con marca de tiempo precedió a la primera entrada al tablero. Las tres volvieron de mg446. Los guardados finales eran idénticos, con suma válida y las 88 marcas de minijuegos a cero. Para los logros, comparar guardados definitivos válidos. El regreso de un minijuego no demuestra persistencia. Falta comprobar si otra escena guarda más tarde al salir anticipadamente.
+
+#### 3.5 Prueba aislada de los cuatro desbloqueos
+
+Usar la misma instalación de Unicorn 2.1.4 que en §7.2 y un volcado propio de
+MEM1 de 24 MiB con `mr001` activo, cuatro asientos y 60 Hz. Sirve una captura
+anterior al sorteo. El comprobador trabaja sobre una copia en memoria.
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py --premios "$MEM1"
+```
+
+[Medido sobre dos capturas] El comprobador prepara los asientos y las marcas
+de victoria, ejecuta las decisiones PowerPC y se detiene antes de los avisos.
+Prueba por separado las dos ramas de 0x803601b0. Quedan fuera la llegada a la
+meta, la presentación de resultados, la escritura en NAND y los logros del sitio.
+
+| Prueba por captura | Resultado |
+|---|---|
+| 200 cierres simulados, de uno a cuatro humanos, cinco niveles, cuatro ganadores posibles o ninguno, cuenta vacía o inicializada | 24 cambios de nivel, todos por victoria humana. Ninguna victoria de CPU ni cierre sin ganador concedió un nivel. |
+| 12 victorias con el premio ya marcado como 1 o 3 | Se conservaron la marca y el selector. |
+| 8 pares con cuatro humanos iniciales y relevo de J4 por CPU | Al contar antes del relevo no se concedió ningún nivel. Al contar después hubo seis premios indebidos, uno por cada combinación de J1 a J3 con dificultad 2 o 3. |
+| 87 registros, desde ninguno hasta los 41 completos | MG404 bastó para MG503. Quitar cualquiera de los 41 impidió Cazatramposos. Con los 41 registrados, la rama cambió 0 a 2 y conservó 1, 2 y 3. El valor 1 fue un control artificial y el menú exige al menos 2. |
+| Suma del DOL frente a una suma independiente y diez cambios de un bit | Coincidieron las sumas. El verificador aceptó los dos cambios en los extremos de la palabra omitida y rechazó los otros ocho, incluidos los cuatro indicadores de premio. |
 
 ---
 
@@ -955,6 +1838,8 @@ Formato que la VM debe sintetizar para `RFL_DB.dat` (al menos los primeros **0x1
 | Función | Dirección | Firma C | Marca | Evidencia (corta) |
 |---|---|---|---|---|
 | IPCInit | 0x80175470 | | Firma | |
+| Lectura / escritura de registro IPC | 0x80175510 / 0x80175520 | | Leído | Dirección 0xcd000000 + 4 × índice |
+| Interrupción IPC / respuesta | 0x801757f0 / 0x80175590 | | Leído | 0x80175828 entra en la respuesta. El registro IPC 2 da la dirección física de la petición. En el alias de memoria con caché, +0x20 contiene la función de retorno que se carga en 0x80175768 y se llama en 0x80175778. Si es nula se despierta la cola de +0x2c. |
 | __ios_Ipc2 (IOSSendRequest) | 0x80175af0 | `s32 (IOSRequest*, s32 async)` | Leído | embudo único: cola de 0x30 peticiones en 0x802b2670; síncrono: OSSleepThread(req+0x2C) y devuelve req+4 |
 | IOS_OpenAsync | 0x80175d60 | | Leído | cmd 1 (solo ISFS_OpenAsync) |
 | IOS_Open | 0x80175e80 | `s32 (const char*, u32 mode)` | Leído | cmd 1, ruta física en +0xC |
@@ -1048,7 +1933,7 @@ Tabla de errores ISFS→NAND (0x801edf18): −102→−1, −103→−4, −105�
    síncronos (3.1). RFL y SC, en cambio, usan las variantes Async/Safe con callbacks.
 - Contenido del guardado: `/title/00010000/53555045/data/wiiparty.bin` (0x14000 bytes) + `banner.bin` (0xF0A0).
   Partida nueva = NANDOpen devuelve −12 (vía −106) y el menú usa los valores por defecto de 0x80231d68. Para precargar
-  progreso: u16[0] = versión de 0x80231d68 y palabra en 0x1063C = suma de las palabras anteriores. La escritura ocurre
+  progreso: u16[0] = versión de 0x80231d68 y palabra en 0x1063C = suma u32 BE de [0, 0x10638). La escritura ocurre
   en un hilo propio (prio 0x1E) con /tmp + NANDMove, así que /tmp/ y Rename tienen que funcionar (o el código cae a
   la escritura directa).
 
@@ -1643,14 +2528,14 @@ en casi todos los REL —pausa/resultado— que hay que restar):
 | Pad_SetDpdEnable 0x80066e70 | 390 / 111 | 3 | >3 → usa puntero |
 | Pad_GetPos 0x80066ef0 | 119 / 113 | 1 | ≥2 → puntero (mg… 4 REL con 2, 1 con 3) |
 | Pad_GetHorizon 0x80066f50 | 115 / 113 | 1 | ≥2 → inclinación |
-| **Pad_GetAcc 0x80066d20** | 32 / 29 | 0 | acelerómetro (mg100,102,103,104,106,109,202,205,212,218,221,224…) |
-| **Pad_GetAccValue 0x80066d60** | 12 / 9 | 0 | inst mg107 mg110 mg201 mg224 mg402 mg411 mg424 mr001 |
-| **Pad_GetAccAll 0x80066d70** | 11 / 11 | 0 | mg208 mg211 mg302 mg416 mg436 mg439 mr062 mr701 mr711 mr713 mr741 |
-| **Pad_IsSwung 0x80067640** | 10 / 10 | 0 | agitar: mg108 mg205 mg214 mg303 mg400 mg405 mg434 mr011 mr062 mr701 |
-| Pad_GetSwingPower/Dir/Count 0x80067650/60/90 | 3/7/1 | 0 | mg205 mg214 mg302 mg303 mg405 mg434 mr011 |
-| Pad_GetKPADArray 0x800675f0 / Pad_GetNumSamples 0x800673a0 | 5 / 19 | 0 | muestras a 100–200 Hz: mg101 mg219 mg303 mg405 mg416 mg434 mg439 mg445 mg503 mr711 mr713 |
-| Pad_GetAccHistory 0x800676a0 | 1 | 0 | mg200 |
-| Pad_GetPosVec / Pad_GetPosSpeed | 1 / 1 | 0 | mg424 / mr031 |
+| **Pad_GetAcc 0x80066d20** | 32 / 29 | 0 | aceleración por eje |
+| **Pad_GetAccValue 0x80066d60** | 12 / 9 | 0 | magnitud de la aceleración |
+| **Pad_GetAccAll 0x80066d70** | 11 / 11 | 0 | lectura conjunta de aceleración |
+| **Pad_IsSwung 0x80067640** | 10 / 10 | 0 | detección de sacudida |
+| Pad_GetSwingPower/Dir/Count 0x80067650/60/90 | 3/7/1 | 0 | parámetros de sacudida |
+| Pad_GetKPADArray 0x800675f0 / Pad_GetNumSamples 0x800673a0 | 5 / 19 | 0 | muestras a 100–200 Hz |
+| Pad_GetAccHistory 0x800676a0 | 1 | 0 | historial |
+| Pad_GetPosVec / Pad_GetPosSpeed | 1 / 1 | 0 | desplazamiento del puntero |
 | Pad_RumblePulse 0x800670c0 / Pad_RumblePulse2 0x800672c0 | 320 / 117 | — | vibración |
 
 #### A.4 Quién lee por cuadro y frecuencia
