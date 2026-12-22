@@ -1,6 +1,6 @@
 // Ilustración de portada de /home/isla (propia del sitio: sin arte del disco). Dibuja una isla con volcán, palmeras y un camino de
 // casillas en SVG y la guarda como WebP de 480, 864 y 1440 px (16∶9) en web/home/capturas/isla-<ancho>.webp.
-//   node pipeline/isla/shell/portada.mjs           (con CHROME=<ruta> si no es el de siempre; en el Asus: ~/wsr/chrome-win.mjs)
+//   node pipeline/isla/shell/portada.mjs           (con CHROME=<ruta de Chrome> si no es el de siempre)
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from '../../../server/config.js';

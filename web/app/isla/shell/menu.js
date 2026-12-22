@@ -7,6 +7,10 @@ import { topbar, toast } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
 
 const pronto = () => toast('Todavía no está listo. Pronto.');
+// El código de Isla Aventura es libre (GPL-3.0): se copia solo desde este sitio a ese repositorio
+export const CODIGO_FUENTE = 'https://github.com/feliperetamalj/isla-aventura';
+export const enlaceCodigo = () => h('p.mode-desc', { style: { fontSize: '.85rem', margin: 'var(--s4) auto 0' } },
+  h('a', { href: CODIGO_FUENTE, target: '_blank', rel: 'noopener', 'data-isla-codigo': '' }, 'Código fuente'), ' · GPL-3.0');
 
 export function renderIslaMenu(app) {
   sound.bgm('menu');
@@ -19,6 +23,7 @@ export function renderIslaMenu(app) {
     h('p.mode-desc', { 'data-isla': 'menu' }, 'Isla Aventura de Wii Party (en pruebas). Una carrera de dados hasta la cima de la isla, con un minijuego en cada ronda. Todavía se está construyendo.'),
     stagger(h('div.modes',
       mode('local', { icon: I.users, color: 'ico-sky', title: 'Isla Aventura', desc: 'De 1 a 4 en la misma pantalla. Cada uno con su control; los asientos libres los juega la CPU del juego.', onClick: () => app.go('islaPrep') }),
-      mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', desc: 'Una partida de hasta cuatro, cada uno desde su casa.', badge: 'Pronto', disabled: true }))));
+      mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', desc: 'Una partida de hasta cuatro, cada uno desde su casa.', badge: 'Pronto', disabled: true }))),
+    enlaceCodigo());
   return { el, focus: () => el.querySelector('[data-mode="local"]')?.focus({ preventScroll: true }) };
 }

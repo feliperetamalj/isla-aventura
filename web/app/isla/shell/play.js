@@ -5,6 +5,7 @@ import { h } from '../../shell/dom.js';
 import { topbar } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
 import { miiFace } from '../../shell/miiface.js';
+import { enlaceCodigo } from './menu.js';
 
 const CONTROL = { celular: 'Celular', wiimote: 'Wii Remote', gamepad: 'Mando', teclado: 'Teclado y mouse', tactil: 'Pantalla táctil' };
 // Lo que trae cada etapa (docs/isla/PLAN.md § 10), sin fechas
@@ -45,6 +46,7 @@ export function renderIslaPlay(app, { asientos = [] } = {}) {
         sentados),
       h('section.panel.ic-bloque', h('h2', 'Lo que viene'),
         h('ul.ic-viene', VIENE.map(([t, d]) => h('li', h('h3', t), h('p', d))))),
-      h('button.btn.btn--light.ic-volver', { type: 'button', 'data-isla-volver': '', onclick: () => app.back() }, '← Volver a los asientos')));
+      h('button.btn.btn--light.ic-volver', { type: 'button', 'data-isla-volver': '', onclick: () => app.back() }, '← Volver a los asientos'),
+      enlaceCodigo()));
   return { el, focus: () => el.querySelector('[data-isla-volver]')?.focus({ preventScroll: true }) };
 }
