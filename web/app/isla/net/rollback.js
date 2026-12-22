@@ -1,0 +1,115 @@
+// Rollback de Isla Aventura en línea, lado pantalla, sin red ni DOM (docs/isla/EN-LINEA.md). Como tanques/net/br/rollback.js, sobre el
+// simulador (el wasm de wiiparty-recomp o net/simfalso.js: cuadro(entradas[4], rehecho), huella(), guardar()/restaurar(), exportar(), cpu(s)).
+// Registro de un asiento = [f, hex] (el paquete de 15 bytes de frame_input.h en hexadecimal) o [f, 'cpu'] (desde f la CPU del juego toma el
+// asiento); vale desde f hasta el siguiente registro del asiento. Lo ajeno sin registro nuevo repite el último (predicción). Si llega un
+// registro a un cuadro ya simulado, vuelve a la instantánea anterior y rehace hasta el presente.
+import { TAMANO } from '../input/muestra.js';
+
+export const N = 4;
+// paquete quieto: sin botones ni puntero, presente (bandera 0x80)
+export const NEUTRO = '00'.repeat(TAMANO - 1) + '80';
+export const hexValido = (h) => typeof h === 'string' && h.length === 2 * TAMANO && /^[0-9a-f]+$/.test(h);
+const bytes = (h) => { const b = new Uint8Array(TAMANO); for (let i = 0; i < TAMANO; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b; };
+
+// humanos = asientos 0…humanos−1 con persona (los demás: CPU del juego, canal sin mando). cadaHash debe ser múltiplo de cadaSnap: la
+// instantánea que se sube al servidor es la del cuadro siguiente a una huella confirmada
+export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, cadaHash = 30 }) {
+  const regs = Array.from({ length: N }, (_, s) => (s < humanos ? [[-1, NEUTRO]] : [[-1, 'cpu']]));
+  const snaps = new Map(), hashes = new Map(), cache = new Map();
+  let f = 0, sucio = null, piso = 0, frente = 0;
+  const stats = { rollbacks: 0, cuadrosRehechos: 0, maxProfundidad: 0 };
+
+  function vigente(s, c) { const r = regs[s]; for (let i = r.length - 1; i >= 0; i--) if (r[i][0] <= c) return r[i]; return r[0]; }
+  const paquete = (h) => { let b = cache.get(h); if (!b) { b = bytes(h); if (cache.size > 4096) cache.clear(); cache.set(h, b); } return b; };
+  const ensuciar = (c) => { c = Math.max(c, piso); if (c < f) sucio = sucio === null ? c : Math.min(sucio, c); };
+  function simular(c) {
+    if (c % cadaSnap === 0) snaps.set(c, sim.guardar());
+    const ents = [];
+    for (let s = 0; s < N; s++) {
+      const r = vigente(s, c);
+      if (r[1] === 'cpu') { if (r[0] === c) sim.cpu(s); ents.push(null); } else ents.push(paquete(r[1]));
+    }
+    sim.cuadro(ents, c < frente);
+    if ((c + 1) % cadaHash === 0) hashes.set(c, sim.huella());
+  }
+  function podar() {
+    const limite = f - maxAtras - cadaSnap;
+    for (const m of [snaps, hashes]) for (const k of m.keys()) if (k < limite) m.delete(k);
+    for (const r of regs) { let i = 0; while (i + 1 < r.length && r[i + 1][0] <= limite) i++; if (i) r.splice(0, i); }
+  }
+  // vuelve a la instantánea ≤ sucio y rehace hasta f; 'viejo' si ya no hay (hay que pedir el estado al servidor)
+  function corregir() {
+    if (sucio === null) return 0;
+    let base = -1;
+    for (const k of snaps.keys()) if (k <= sucio && k > base) base = k;
+    if (base < 0) return 'viejo';
+    const hasta = f;
+    sucio = null;
+    sim.restaurar(snaps.get(base));
+    for (let c = base; c < hasta; c++) {
+      // al rehacer, el juego pidió un archivo que aún no está: se queda en c (lo de después ya no vale)
+      if (sim.falta?.()) { f = c; for (const k of hashes.keys()) if (k >= c) hashes.delete(k); return 'falta'; }
+      simular(c);
+    }
+    stats.rollbacks++; stats.cuadrosRehechos += hasta - base; stats.maxProfundidad = Math.max(stats.maxProfundidad, hasta - base);
+    return hasta - base;
+  }
+
+  return {
+    sim, stats,
+    get cuadro() { return f; },   // próximo cuadro a simular
+    registro(s, rec) {
+      const r = regs[s];
+      let i = r.length;
+      while (i > 0 && r[i - 1][0] > rec[0]) i--;
+      r.splice(i, 0, rec);
+      ensuciar(rec[0]);
+    },
+    // el servidor puso en el cuadro a el registro propio mandado para el cuadro original de (rec.o). Solo los propios llevan .o: los que
+    // vinieron con una instantánea ya están en su cuadro final (buscar también por x[0] movía uno de esos si su cuadro final era `de`)
+    mover(s, de, a) {
+      const r = regs[s], i = r.findIndex((x) => x.o === de);
+      if (i < 0) return false;
+      const [rec] = r.splice(i, 1), nuevo = [a, rec[1]];
+      nuevo.o = rec.o;
+      this.registro(s, nuevo);
+      ensuciar(de);
+      return true;
+    },
+    // simula hasta `hasta` (exclusivo), corrigiendo antes; para antes de un cuadro si el simulador espera un archivo (devuelve 'falta')
+    avanzar(hasta) {
+      const r = corregir();
+      if (r === 'viejo' || r === 'falta') return r;
+      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return 'falta'; } simular(f); }
+      frente = Math.max(frente, f);
+      podar();
+      return r;
+    },
+    huella: (c) => (sucio !== null && sucio <= c ? undefined : hashes.get(c)),
+    // estado exportado tras el cuadro c (ya confirmado); deja el simulador por rehacerse hasta el presente en el próximo avanzar()
+    exportar(c) {
+      const s = snaps.get(c + 1);
+      if (!s || c + 1 > f) return null;
+      sim.restaurar(s);
+      const b = sim.exportar();
+      sucio = sucio === null ? c + 1 : Math.min(sucio, c + 1);
+      return b;
+    },
+    // estado del servidor tras el cuadro c (il.snap; c = −1: el comienzo): regsServidor = [[asiento, rec], …] (vigentes en c y posteriores);
+    // los propios posteriores al acuse (ack) siguen en camino y se conservan
+    reiniciar(c, estado, regsServidor, yo = -1, ack = null) {
+      sim.importar(estado);
+      const propios = yo >= 0 ? regs[yo] : [];
+      for (let k = 0; k < N; k++) regs[k] = [];
+      for (const [k, rec] of regsServidor) regs[k]?.push(rec);
+      if (yo >= 0) {
+        const ultimo = regs[yo].length ? regs[yo][regs[yo].length - 1][0] : -1;
+        for (const rec of propios) if (ack != null ? rec.o != null && rec.o > ack : rec[0] > ultimo && rec[0] > c) regs[yo].push(rec);
+      }
+      for (let k = 0; k < N; k++) { const r = regs[k]; r.sort((a, b) => a[0] - b[0]); if (!r.length || r[0][0] > c) r.unshift([-1, k < humanos ? NEUTRO : 'cpu']); }
+      snaps.clear(); hashes.clear(); sucio = null;
+      f = c + 1; frente = Math.max(frente, f); piso = f;
+      snaps.set(f, sim.guardar());
+    },
+  };
+}
