@@ -14,7 +14,7 @@ WIN=${ISLA_GX_WIN:?falta ISLA_GX_WIN}; WWIN=$(wslpath -w $WIN)
 DOLPHIN_W=$(wslpath -w ${DOLPHIN_EXE:?falta DOLPHIN_EXE})
 PS=${WINSYS:?falta WINSYS}/WindowsPowerShell/v1.0/powershell.exe; TASKKILL=$WINSYS/taskkill.exe
 mkdir -p $WIN/user $OUT
-rm -rf $WIN/user/Dump/Frames
+rm -rf $WIN/user/Dump/Frames $WIN/dump/Frames
 cp $DFF $WIN/grabacion.dff
 mkdir -p $WIN/user/Config
 # sin diálogos de primer arranque (estadísticas, actualizaciones) que dejan a Dolphin esperando
@@ -35,6 +35,17 @@ DumpFramesSilent = True
 [FifoPlayer]
 LoopReplay = True
 INI
+# PNG del XFB sin escalar: tiene que estar en GFX.ini (con -C sale video AVI)
+cat > $WIN/user/Config/GFX.ini <<'INI'
+[Settings]
+InternalResolution = 1
+MSAA = 1
+SSAA = False
+DumpFramesAsImages = True
+FrameDumpsResolutionType = 2
+ShowOSDMessages = False
+ShowFPS = False
+INI
 cat > $WIN/user/Config/Logger.ini <<'INI'
 [Options]
 Verbosity = 3
@@ -45,7 +56,7 @@ CORE = True
 VIDEO = True
 FileMon = False
 INI
-ARGS=(-u "$WWIN\\user" -e "$WWIN\\grabacion.dff"
+ARGS=(-u "$WWIN\\user" -e "$WWIN\\grabacion.dff" -C "Dolphin.General.DumpPath=$WWIN\\dump\\"
   -C 'Dolphin.DSP.Backend=No Audio Output' -C Dolphin.DSP.Volume=0
   -C Dolphin.Analytics.PermissionAsked=True -C Dolphin.AutoUpdate.UpdateTrack= -C Dolphin.Interface.ConfirmStop=False
   -C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True -C GFX.Settings.DumpFramesAsImages=True
@@ -59,5 +70,5 @@ sleep $SEG
 print "ventana: $($PS -NoProfile -Command "(Get-Process -Id $WPID).MainWindowTitle" | tr -d '\r')"
 $TASKKILL /F /PID $WPID > /dev/null 2>&1
 sleep 1
-cp $WIN/user/Dump/Frames/*.png $OUT/ 2>/dev/null
+cp $WIN/dump/Frames/*.png(N) $OUT/ 2>/dev/null
 ls $OUT | head -3; print "$(ls $OUT | wc -l) cuadros en $OUT"

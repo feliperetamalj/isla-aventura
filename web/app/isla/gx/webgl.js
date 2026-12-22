@@ -416,8 +416,8 @@ export function crearBackendWebGL(gl, { ram, escala = 1 } = {}) {
     for (let m = 0; m < 3; m++) {
       const a = bp[0x06 + 3 * m], b = bp[0x07 + 3 * m], c = bp[0x08 + 3 * m];
       const sh = ((a >> 22) & 3) | (((b >> 22) & 3) << 2) | (((c >> 22) & 3) << 4);
-      uI[o++] = s11(a & 0x7ff); uI[o++] = s11(b & 0x7ff); uI[o++] = s11(c & 0x7ff); uI[o++] = sh - 17;
-      uI[o++] = s11((a >> 11) & 0x7ff); uI[o++] = s11((b >> 11) & 0x7ff); uI[o++] = s11((c >> 11) & 0x7ff); uI[o++] = sh - 17;
+      uI[o++] = s11(a & 0x7ff); uI[o++] = s11(b & 0x7ff); uI[o++] = s11(c & 0x7ff); uI[o++] = 17 - sh;
+      uI[o++] = s11((a >> 11) & 0x7ff); uI[o++] = s11((b >> 11) & 0x7ff); uI[o++] = s11((c >> 11) & 0x7ff); uI[o++] = 17 - sh;
     }
     const gen = bp[0x00];
     uU[o++] = ((gen >> 16) & 7) | ((gen & 15) << 8); uU[o++] = bp[0x27]; uU[o++] = bp[0x25]; uU[o++] = bp[0x26];
