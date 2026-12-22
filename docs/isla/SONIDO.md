@@ -93,4 +93,8 @@ con `wp_audio_leer / wp_audio_tasa / wp_audio_descartar` (este último para sile
   (recortes) y falta de datos (fundidos).
 - `scripts/e2e-isla-salida.mjs [chromium|webkit]` (en silencio: la salida se graba con un worklet y no llega a los parlantes): seno de 440 Hz a
   32 kHz → 440 Hz, pico 0,366 (= 12000/32768), 0 muestras mudas y 0 faltantes, en Chromium y en WebKit (44,1 kHz).
+- Procedimiento para la prueba con el wasm real (cuando isla-recomp enlace con el parche): correr la misma sesión `.wpin` en el nativo con
+  `WP_DUMP_AUDIO=a.wav` y en el wasm (Node) volcando el anillo (`wp_audio_leer` por cuadro) a `b.wav`;
+  `node pipeline/isla/recomp/audio/comparar-wav.mjs a.wav b.wav --resumen` dice si son iguales muestra a muestra. El upstream ya midió el
+  DSP recompilado contra el `DumpAudio` de Dolphin (16–24 s de música del título idénticos), así que nativo = wasm cierra la cadena.
 - Pendiente: probar con el wasm real (muestras del anillo = `WP_DUMP_AUDIO` del nativo en la misma partida) y medir en el iPhone.
