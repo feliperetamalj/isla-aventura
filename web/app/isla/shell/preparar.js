@@ -79,7 +79,8 @@ export function renderIslaPreparar(app) {
       control: () => (!enPuesto(slot) && armar()[i].control) || null,
       tecladoLibre: () => teclado == null || teclado === i + 1,
       alTeclado: (on) => { sound.play(on ? 'decide' : 'cursor'); teclado = on ? i + 1 : null; guardar(); pintar(); },
-      jugadorDe: (sl) => s.indexOf(sl) + 1 || sl }));
+      jugadorDe: (sl) => s.indexOf(sl) + 1 || sl,
+      juego: null }));   // el celular monta el Wii Remote de siempre; el control propio de Isla es de isla-ctrl (remote.ui data.juego)
     estados = s.map(() => h('span.ip-estado', { 'aria-live': 'polite' }));
     cpus = s.map(() => h('p.ip-nota.ip-cpu', 'Sin control: lo juega la CPU del juego. Conecta un control para sentarte aquí.'));
     cambios = s.map((_, i) => h('button.btn.btn--light.btn--small.ip-cambiar', { type: 'button', 'data-cambiar': String(i + 1), onclick: () => alCambiar(i + 1) }));
