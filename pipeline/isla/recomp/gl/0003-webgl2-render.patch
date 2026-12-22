@@ -17,10 +17,10 @@ index eb0a3b1..ad32806 100644
          target_compile_definitions(wp_engine PRIVATE WP_SDL_PLATFORM)
      else()
 diff --git a/engine/include/wp/gx.h b/engine/include/wp/gx.h
-index 33b5910..469aab0 100644
+index 33b5910..35862e9 100644
 --- a/engine/include/wp/gx.h
 +++ b/engine/include/wp/gx.h
-@@ -12,5 +12,10 @@ void write_pixel_engine_control(uint16_t value);
+@@ -12,5 +12,12 @@ void write_pixel_engine_control(uint16_t value);
  void request_capture();
  uint64_t frames_drawn();
  void run_frame_task(std::function<void()> task);
@@ -28,6 +28,8 @@ index 33b5910..469aab0 100644
 +// Web: dibujar o no (los cuadros que el rollback vuelve a simular no se dibujan; el estado del juego no cambia).
 +// También exportado a JS como wp_dibujar(0|1).
 +void set_render_enabled(bool enabled);
++// Copias EFB→textura saltadas con el dibujo apagado desde la última llamada (vuelve a cero). wp_copias_saltadas() en JS.
++uint32_t take_skipped_texture_copies();
 +#endif
  
  }
@@ -72,7 +74,7 @@ index 4e2df31..25322a4 100644
  void poll_copies();
  bool copies_pending();
 diff --git a/engine/src/gpu/gx.cpp b/engine/src/gpu/gx.cpp
-index 111a739..d3dbc78 100644
+index 111a739..5c4aae2 100644
 --- a/engine/src/gpu/gx.cpp
 +++ b/engine/src/gpu/gx.cpp
 @@ -167,6 +167,13 @@ uint32_t g_bp[256] = {};
@@ -421,7 +423,27 @@ index 111a739..d3dbc78 100644
      static std::vector<ScreenVertex> triangles;
      triangles.clear();
      uint32_t primitive = (command >> 3) & 7;
-@@ -1137,6 +1445,9 @@ void execute_copy(uint32_t value) {
+@@ -1068,10 +1376,19 @@ render::CopyFilter copy_filter(uint32_t control) {
+     return filter;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++uint32_t g_skipped_texture_copies = 0;   // copias EFB→textura no hechas con el dibujo apagado (wp_copias_saltadas)
++#endif
++
+ void execute_copy(uint32_t value) {
+     g_copy_total++;
+     report_copy();
+     if (!g_render_enabled) {
++#ifdef __EMSCRIPTEN__
++        if (!(value & kCopyToFramebuffer)) {
++            g_skipped_texture_copies++;
++        }
++#endif
+         return;
+     }
+     if (g_capture && !(value & kCopyToFramebuffer)) {
+@@ -1137,6 +1454,9 @@ void execute_copy(uint32_t value) {
              }
          }
          render::copy_to_framebuffer(x, y, width, height, (g_bp[0x43] & 7) == kPixelFormatZ24, copy_filter(value));
@@ -431,7 +453,7 @@ index 111a739..d3dbc78 100644
      } else {
          uint32_t source = g_bp[0x49];
          uint32_t size = g_bp[0x4A];
-@@ -1181,7 +1492,14 @@ void settle_finish() {
+@@ -1181,7 +1501,14 @@ void settle_finish() {
      }
  }
  
@@ -446,7 +468,7 @@ index 111a739..d3dbc78 100644
      uint32_t reg = word >> 24;
      uint32_t value = word & 0xFFFFFF;
      g_stats.bp_writes++;
-@@ -1239,6 +1557,15 @@ void write_xf(uint32_t address, uint32_t value) {
+@@ -1239,6 +1566,15 @@ void write_xf(uint32_t address, uint32_t value) {
          if (address >= 0x1000) {
              note_register(2, address, value);
          }
@@ -462,13 +484,19 @@ index 111a739..d3dbc78 100644
          g_xf[address] = value;
      }
  }
-@@ -1356,6 +1683,26 @@ const uint32_t* bp_registers() {
+@@ -1356,6 +1692,32 @@ const uint32_t* bp_registers() {
      return g_bp;
  }
  
 +#ifdef __EMSCRIPTEN__
 +void set_render_enabled(bool enabled) {
 +    g_render_enabled = enabled;   // apagado: sin T&L, dibujo ni copias del EFB; las cargas de TLUT siguen (estado del GX)
++}
++
++uint32_t take_skipped_texture_copies() {
++    uint32_t n = g_skipped_texture_copies;
++    g_skipped_texture_copies = 0;
++    return n;
 +}
 +
 +uint32_t bp_generation() {
@@ -489,7 +517,7 @@ index 111a739..d3dbc78 100644
  const uint32_t* konst_registers() {
      return g_konst;
  }
-@@ -1607,3 +1954,10 @@ void run_frame_task(std::function<void()> task) {
+@@ -1607,3 +1969,15 @@ void run_frame_task(std::function<void()> task) {
  }
  
  }
@@ -498,6 +526,11 @@ index 111a739..d3dbc78 100644
 +#include <emscripten/emscripten.h>
 +extern "C" EMSCRIPTEN_KEEPALIVE void wp_dibujar(int enabled) {
 +    wp::gx::set_render_enabled(enabled != 0);
++}
++
++// Copias del EFB a textura que se saltaron con el dibujo apagado desde la última consulta (y vuelve a cero)
++extern "C" EMSCRIPTEN_KEEPALIVE uint32_t wp_copias_saltadas() {
++    return wp::gx::take_skipped_texture_copies();
 +}
 +#endif
 diff --git a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp

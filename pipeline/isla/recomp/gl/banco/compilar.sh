@@ -20,5 +20,5 @@ nice -n 10 em++ -O3 $PERF $G/obj/gx_render_gl.o $G/obj/video_web.o $G/obj/banco-
 nice -n 10 em++ $FLAGS -DBANCO_CPU -c $G/banco/banco-dff.cpp -o $G/obj/banco-cpu.o
 nice -n 10 em++ -O3 $G/obj/banco-cpu.o $B/engine/libwp_engine.a $B/third_party/libwp_dolphin_dsp.a -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=400MB \
   -sMAXIMUM_MEMORY=1GB -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=crearBanco -sENVIRONMENT=node,shell \
-  -sEXPORTED_FUNCTIONS=_wp_banco_iniciar,_wp_banco_estado,_wp_banco_memoria,_wp_banco_fifo,_wp_dibujar,_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,ENV -o $OUT/banco-cpu.mjs
+  -sEXPORTED_FUNCTIONS=_wp_banco_iniciar,_wp_banco_estado,_wp_banco_memoria,_wp_banco_fifo,_wp_dibujar,_wp_copias_saltadas,_malloc,_free -sEXPORTED_RUNTIME_METHODS=HEAPU8,ENV -o $OUT/banco-cpu.mjs
 ls -la $OUT

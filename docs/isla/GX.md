@@ -100,6 +100,13 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
      cuadro (lo que queda es leer el FIFO). Uso: `wp_dibujar(0)` antes de re-simular, `wp_dibujar(1)` antes del cuadro que se
      muestra. Lo único que se pierde es el render-to-texture de los cuadros saltados (un cuadro).
      `null_render.cpp` trae los mismos símbolos (`draw_indexed`, `draw_raw`, `flush`) para la web sin WebGL.
+     **Regla 1:1 (isla-opus, 20:04): el ÚLTIMO cuadro re-simulado antes del visible se dibuja** (`wp_dibujar(1)` antes de
+     él). Por qué basta: las texturas copiadas del EFB las rehace el juego cada cuadro en las escenas medidas (copias
+     EFB→textura por cuadro: minijuego 406 4, tablero 1, menú 1), así que el último cuadro dibujado deja todas al día.
+     No sirve «hacer solo las copias»: una copia necesita los dibujos de su cuadro. Para escenas que copien de vez en
+     cuando: `wp_copias_saltadas()` devuelve cuántas copias EFB→textura se saltaron con el dibujo apagado desde la
+     consulta anterior (las del XFB no cuentan); si da > 0 justo antes del penúltimo cuadro re-simulado, conviene dibujar
+     también ese (o volver a re-simular dibujando). isla-verif puede vigilarlo.
   - **Siguiente:** caché de vértices decodificados por lista de visualización (en el juego se repiten cada cuadro): para
     eso el vértice debe llevar el índice de matriz (y una tabla índice→fila por dibujo) en vez de la fila de la paleta.
 - **Pendiente de rendimiento:** (1) lado GPU en el iPhone (Felipe, `?fps=1`); (2) la lectura EFB→RAM bloquea si el juego
