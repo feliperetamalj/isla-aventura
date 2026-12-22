@@ -32,6 +32,13 @@ describe('desbloqueos: el archivo', () => {
     assert.equal(valido(undefined), false);
   });
 
+  test('Cazatramposos como el menú: byte con signo >= 2 (1 y 128…255 no la abren)', () => {
+    const con = (v) => { const b = guardado(); b[BANDERAS.cazatramposos] = v; b.writeUInt32BE(suma(b), 0x1063c); return b; };
+    for (const v of [0, 1, 128, 200, 255]) assert.deepEqual(desbloqueados(con(v)), [], `valor ${v}`);
+    for (const v of [2, 3, 127]) assert.deepEqual(desbloqueados(con(v)), ['cazatramposos'], `valor ${v}`);
+    assert.deepEqual(nuevos(con(1), con(2)), ['cazatramposos'], 'la ruta normal de Isla va de 0 a 2');
+  });
+
   test('banderas: solo cuentan en un guardado válido; nuevos = de 0 a distinto de 0', () => {
     assert.deepEqual(desbloqueados(guardado()), []);
     assert.deepEqual(desbloqueados(guardado(['maestro', 'cazatramposos'])).sort(), ['cazatramposos', 'maestro']);

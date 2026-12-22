@@ -1,5 +1,5 @@
 // Isla Aventura · de dónde sale el motor de la pantalla del juego: el wasm de wiiparty-recomp (web/app/isla/recomp/isla.js, `crearIsla` de
-// docs/isla/RECOMP.md) cuando está en el sitio, y si no el simulador de pruebas (simulada.js). Los dos hablan la misma interfaz, así que
+// docs/isla/RECOMP.md) con ?isla=juego y cuando está en el sitio, y si no el simulador de pruebas (simulada.js). Los dos hablan la misma interfaz, así que
 // la pantalla (play.js) no cambia cuando llega el juego de verdad.
 import { crearIslaSimulada } from './simulada.js';
 
@@ -13,6 +13,8 @@ export async function disco(ruta) {
   return r.arrayBuffer();
 }
 
+// El juego de verdad va detrás de ?isla=juego hasta que isla-opus decida abrirlo (el simulador queda de respaldo de pruebas)
+const quiereJuego = () => new URLSearchParams(globalThis.location?.search).get('isla') === 'juego';
 const hayWasm = () => fetch(`${BASE}/wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 
 /**
@@ -20,7 +22,7 @@ const hayWasm = () => fetch(`${BASE}/wiiparty.wasm`, { method: 'HEAD', credentia
  * → { isla, simulado }   isla: entrada(asiento, muestra) · cuadro() · huella() · guardar()/restaurar(id) · estado()/cargarEstado() · cerrar()
  */
 export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos }) {
-  if (await hayWasm()) {
+  if (quiereJuego() && await hayWasm()) {
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const isla = await crearIsla({ base: BASE, disco, idioma: 'es', guardado, mii, canvas, sonido: null, alGuardar, alEvento });
