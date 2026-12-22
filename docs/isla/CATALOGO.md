@@ -22,6 +22,11 @@ Etiquetas: **[Visto]** = leído en datos o en el desensamblado; **[Inferido]** =
 - Sorteo (`0x80007a90` del DOL, llamado desde mr001 en `0x80353cd0`): toma las filas con el tipo pedido y `+0x19 ≠ 0`; los 2 contra 2
   204, 210, 211, 216, 218, 222, 223 solo en Barco balanza, y 213/219 solo en Prueba de amistad; historial de «recién jugados»
   por tipo (20 para 4 jugadores, 6 para 1 contra 1, 3 para 1 contra 3). [Visto; relajación del historial Inferida]
+  **Confirmado en código (isla-re, 22-12):** `Mg_Candidates` 0x80007a90 = filas con `+8 == tipo` y `+0x19 ≠ 0`, quitando
+  la lista 0x80208078 si el modo ≠ 5 y la lista 0x80208098 si el modo ≠ 7 (modo en 0x80231d6c, 0 = Isla). Elección en
+  `mr001@0x80353cd0`: candidatos → filtro de historial `mr001@0x80354320` (con probabilidad 30 % / 70 % / 100 % según el
+  contador 0x80240924 = 0 / 1 / ≥2 — [Inferido]: es el 4.º argumento de 0x80354320, aún sin leer; en la fase final un candidato por subcategoría 0x41/0x42/0x43) → **`Rand_U32() % n`**
+  (generador global 0x8006b3f0). Minijuego y tipo quedan en 0x80235d8c / 0x80235d90; `inst` carga `mg%03d`. Ver MAPA §6.
 - **No hay lista propia de Isla Aventura:** Isla pide minijuegos de **4 jugadores** al comenzar cada ronda [Inferido por textos
   m001_006, 200–202], **1 contra 1** en las casillas de duelo y **1 contra 3** en las casillas 1 contra 3 [Visto: `ms_type 3`,
   valor `minigame` 11/13 → tipos 3/2, código `0x8032cb9c`]. **Nunca pide 2 contra 2.**
@@ -131,3 +136,7 @@ Resumen del modo: **24 de 57 usan la pose de lado en al menos un rol** (necesita
 | 302 | Hombre al agua | Splash Bash | — | cont116, cont102 | de lado (2 manos) |
 | 303 | Aeróbics idénticos | Poserobics | — | cont004, cont004 | vertical (botones) |
 | 304 | Las escondidas | Hide-and-Peek | — | cont012, cont010 | apuntando |
+
+## 4b. Controles exactos por minijuego (isla-ctrl)
+La tabla (pose, botones y movimiento de cada minijuego y rol) se genera del disco con `pipeline/isla/input/tabla-controles.mjs` (inst.rel + textos `MGnnn_cont` + texturas `layout/inst/contNNN`) y, por ser derivada del juego, vive fuera de git (`~/wsr-assets-isla/input/minijuegos.json`, y en el Pro bajo `assets/isla/input/`); el sitio la baja con la sesión (`web/app/isla/input/tabla.js`). Resumen [Visto]: 24 minijuegos de lado, 12 apuntando y el resto de pie; ninguno usa A con 1 o 2; el B de las pantallas de apuntar (cont012/016/018) es del modo Tramposo.
+**Cruceta de lado:** el Wii Remote sostenido de lado (punta a la izquierda) gira la cruceta 90°: la flecha ARRIBA de la pantalla es el bit DERECHA del mando, ABAJO = IZQUIERDA, IZQUIERDA = ARRIBA, DERECHA = ABAJO. Coincide con el mapa de mandos del propio wiiparty-recomp (`engine/src/input/padmap.cpp`, `turned[]`). `CRUZ_LADO` en `web/app/isla/input/entrada.js`.

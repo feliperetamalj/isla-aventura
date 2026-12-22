@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { controlesDe, vectorDe, flechasDe, UMBRAL } from './tactil.js';
+import { validarRol } from './tabla.js';
+
+const rol = (pose, botones = [], mov = []) => validarRol({ rol: 0, cont: 0, pose, botones, mov });
+
+test('sin minijuego (tablero y menús): cruceta, A, B y el dedo apunta', () => {
+  assert.deepEqual(controlesDe(null), { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true });
+});
+
+test('cada minijuego muestra solo lo que usa', () => {
+  assert.deepEqual(controlesDe(rol('lado', ['cruz'])), { palanca: 'cruz', botones: [], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('lado', [], ['inclinar'])), { palanca: 'inclinar', botones: [], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', [], ['agitar'])), { palanca: null, botones: [], agitar: true, apuntar: false });
+  assert.deepEqual(controlesDe(rol('apuntar', ['A'])), { palanca: null, botones: ['A'], agitar: false, apuntar: true });
+  assert.deepEqual(controlesDe(rol('lado', ['cruz', '2'])), { palanca: 'cruz', botones: ['2'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', ['A'], ['girar'])), { palanca: 'girar', botones: ['A'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('apuntar', ['A'], ['girar'])), { palanca: 'girar', botones: ['A'], agitar: false, apuntar: true }, 'apunta y gira con A apretado');
+  assert.deepEqual(controlesDe(rol('lado', ['1', '2'], ['inclinar'])), { palanca: 'inclinar', botones: ['1', '2'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', ['A', 'B'], ['agitar', 'inclinar'])), { palanca: 'inclinar', botones: ['A', 'B'], agitar: true, apuntar: false });
+});
+
+test('la cruceta gana a inclinar y esta a girar cuando un minijuego pide varias', () => {
+  assert.equal(controlesDe(rol('lado', ['cruz'], ['inclinar', 'girar'])).palanca, 'cruz');
+  assert.equal(controlesDe(rol('lado', [], ['inclinar', 'girar'])).palanca, 'inclinar');
+});
+
+test('palanca: vectorDe recorta al radio; flechasDe usa el umbral y deja pasar las diagonales', () => {
+  assert.deepEqual(vectorDe(0, 0, 50), [0, 0]);
+  assert.deepEqual(vectorDe(25, 0, 50), [0.5, 0]);
+  const [x, y] = vectorDe(300, 400, 50);
+  assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-12 && Math.abs(x - 0.6) < 1e-12);
+  assert.deepEqual([...flechasDe(0, -1)], ['arriba']);
+  assert.deepEqual([...flechasDe(UMBRAL - 0.01, 0)], []);
+  assert.deepEqual([...flechasDe(0.7, 0.7)].sort(), ['abajo', 'der']);
+  assert.deepEqual([...flechasDe(-1, 0)], ['izq']);
+});

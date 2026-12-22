@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { crearTabla, validarRol, cargarTabla } from './tabla.js';
+
+const datos = { 1: { tipo: '1c3', roles: [{ rol: 0, cont: 1, pose: 'vertical', botones: ['A'], mov: [] }, { rol: 2, cont: 2, pose: 'lado', botones: ['2'], mov: ['inclinar'] }] } };
+
+test('crearTabla: busca por minijuego y rol (el 0 si el rol no está) y no inventa minijuegos', () => {
+  const t = crearTabla(datos);
+  assert.equal(t.tamano, 1);
+  assert.equal(t.minijuego(1, 2).pose, 'lado');
+  assert.equal(t.minijuego(1, 7).pose, 'vertical');
+  assert.equal(t.minijuego(2), null);
+  assert.equal(crearTabla(null).minijuego(1), null);
+});
+
+test('validarRol rechaza poses, botones y movimientos que el juego no tiene', () => {
+  for (const mal of [null, { pose: 'de cabeza', botones: [], mov: [] }, { pose: 'lado', botones: ['C'], mov: [] }, { pose: 'lado', botones: [], mov: ['saltar'] }, { pose: 'lado', botones: 'A', mov: [] }]) assert.throws(() => validarRol(mal), /inválido/);
+  assert.throws(() => crearTabla({ 1: { roles: [{ pose: 'lado', botones: ['Z'], mov: [] }] } }));
+});
+
+test('cargarTabla baja el JSON con la sesión y falla con un mensaje si no está', async () => {
+  const pedidos = [];
+  const t = await cargarTabla('/x.json', { fetch: async (u, o) => { pedidos.push([u, o.credentials]); return { ok: true, json: async () => datos }; } });
+  assert.deepEqual(pedidos, [['/x.json', 'same-origin']]);
+  assert.equal(t.minijuego(1).cont, 1);
+  await assert.rejects(cargarTabla('/y.json', { fetch: async () => ({ ok: false, status: 401 }) }), /401/);
+});
