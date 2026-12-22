@@ -1,0 +1,564 @@
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index eb0a3b1..ad32806 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -123,8 +123,12 @@ if(SDL3_FOUND)
+ else()
+     target_sources(wp_engine PRIVATE src/input/no_gamepad.cpp src/input/no_real_wiimote.cpp)
+ endif()
++option(WP_WEBGL "Web build: draw with WebGL2 (gx_render_gl.cpp ported to OpenGL ES 3.0) instead of the null renderer" ON)
+ if(NOT WIN32)
+-    if(SDL3_FOUND)
++    if(EMSCRIPTEN AND WP_WEBGL)
++        target_sources(wp_engine PRIVATE src/gpu/gx_render_gl.cpp src/platform/video_web.cpp)
++        target_link_options(wp_engine PUBLIC -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1)
++    elseif(SDL3_FOUND)
+         target_sources(wp_engine PRIVATE src/gpu/gx_render_gl.cpp src/platform/video_sdl.cpp src/platform/titlebar_sdl.cpp)
+         target_compile_definitions(wp_engine PRIVATE WP_SDL_PLATFORM)
+     else()
+diff --git a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp
+index 96c1368..ac761d0 100644
+--- a/engine/src/gpu/gx_render_gl.cpp
++++ b/engine/src/gpu/gx_render_gl.cpp
+@@ -5,9 +5,25 @@
+ #include "gx_render_common.h"
+ #include "../platform/gl_window.h"
+ 
++#ifdef __EMSCRIPTEN__
++// Web (isla-aventura): WebGL2 = OpenGL ES 3.0 por Emscripten; sin SDL, sin glClipControl ni dual source.
++#include <GLES3/gl3.h>
++#include <emscripten/html5.h>
++#ifndef APIENTRY
++#define APIENTRY
++#endif
++#define GL_DEPTH_CLAMP 0x864F
++#define GL_DEBUG_SEVERITY_NOTIFICATION 0x826B
++extern "C" void glGetBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, void* data);
++static void glClearDepth(double depth) { glClearDepthf(static_cast<float>(depth)); }
++static void glClipControl(GLenum, GLenum) {}
++#define GL_LOWER_LEFT 0x8CA1
++#define GL_ZERO_TO_ONE 0x935F
++#else
+ #define GL_GLEXT_PROTOTYPES
+ #include <SDL3/SDL.h>
+ #include <SDL3/SDL_opengl.h>
++#endif
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -28,7 +44,9 @@
+ #include "wp/gx_state.h"
+ #include "wp/log.h"
+ #include "wp/memory.h"
++#ifndef __EMSCRIPTEN__
+ #include "wp/titlebar.h"
++#endif
+ #include "wp/options.h"
+ #include "wp/settings.h"
+ #include "wp/video.h"
+@@ -60,6 +78,14 @@ struct Gl {
+ 
+ Gl gl;
+ 
++#ifdef __EMSCRIPTEN__
++bool load_functions() {
++#define WP_GL_LOAD(name) gl.name = ::gl##name;
++    WP_GL_FUNCTIONS(WP_GL_LOAD)
++#undef WP_GL_LOAD
++    return true;
++}
++#else
+ bool load_functions() {
+     bool ok = true;
+ #define WP_GL_LOAD(name)                                                                                   \
+@@ -72,6 +98,7 @@ bool load_functions() {
+ #undef WP_GL_LOAD
+     return ok;
+ }
++#endif
+ 
+ constexpr uint32_t kVertexCapacity = 1 << 16;
+ 
+@@ -199,6 +226,33 @@ void main() {
+ }
+ )GLSL";
+ 
++#ifdef __EMSCRIPTEN__
++const char* kTevVertex = R"GLSL(#version 410 core
++layout(location = 0) in vec4 a_position;
++layout(location = 1) in vec4 a_c0;
++layout(location = 2) in vec4 a_c1;
++layout(location = 3) in vec3 a_uv0;
++layout(location = 4) in vec3 a_uv1;
++layout(location = 5) in vec3 a_uv2;
++layout(location = 6) in vec3 a_uv3;
++layout(location = 7) in vec3 a_uv4;
++layout(location = 8) in vec3 a_uv5;
++layout(location = 9) in vec3 a_uv6;
++layout(location = 10) in vec3 a_uv7;
++uniform int depth_zero_to_one;
++out vec4 v_c0;
++out vec4 v_c1;
++out vec3 v_uv[8];
++void main() {
++    float z = depth_zero_to_one != 0 ? a_position.z : 2.0 * a_position.z - a_position.w;
++    gl_Position = vec4(a_position.x, -a_position.y, z, a_position.w);
++    v_c0 = a_c0;
++    v_c1 = a_c1;
++    v_uv[0] = a_uv0; v_uv[1] = a_uv1; v_uv[2] = a_uv2; v_uv[3] = a_uv3;
++    v_uv[4] = a_uv4; v_uv[5] = a_uv5; v_uv[6] = a_uv6; v_uv[7] = a_uv7;
++}
++)GLSL";
++#else
+ const char* kTevVertex = R"GLSL(#version 410 core
+ layout(location = 0) in vec4 a_position;
+ layout(location = 1) in vec4 a_c0;
+@@ -218,6 +272,7 @@ void main() {
+     }
+ }
+ )GLSL";
++#endif
+ 
+ const char* kTevFragment = R"GLSL(
+ layout(std140) uniform Constants {
+@@ -746,7 +801,31 @@ int scaled(int value) {
+     return value * g_scale;
+ }
+ 
+-GLuint compile_stage(GLenum type, const std::string& source) {
++#ifdef __EMSCRIPTEN__
++// GLSL 4.10 → GLSL ES 3.00: cabecera con precisiones; la salida de mezcla (index = 1) pasa a ser una variable local y,
++// si la mezcla la necesita (bit 16 de header.w, ver flush_pending), su alfa reemplaza al de out_color.
++std::string to_es(std::string source) {
++    const std::string desktop = "#version 410 core\n";
++    if (source.compare(0, desktop.size(), desktop) == 0) {
++        source.replace(0, desktop.size(), "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n");
++    }
++    const std::string dual = "layout(location = 0, index = 0) out vec4 out_color;\nlayout(location = 0, index = 1) out vec4 out_blend;";
++    size_t at = source.find(dual);
++    if (at != std::string::npos) {
++        source.replace(at, dual.size(), "layout(location = 0) out vec4 out_color;\nvec4 out_blend;");
++        size_t end = source.rfind('}');
++        source.insert(end, "    if ((header.w & 16u) != 0u) {\n        out_color.a = out_blend.a;\n    }\n");
++    }
++    return source;
++}
++#endif
++
++GLuint compile_stage(GLenum type, const std::string& source_in) {
++#ifdef __EMSCRIPTEN__
++    const std::string source = to_es(source_in);
++#else
++    const std::string& source = source_in;
++#endif
+     GLuint shader = gl.CreateShader(type);
+     const char* text = source.c_str();
+     gl.ShaderSource(shader, 1, &text, nullptr);
+@@ -884,9 +963,11 @@ bool create_pipeline() {
+     gl.GetIntegerv(GL_MAJOR_VERSION, &major);
+     gl.GetIntegerv(GL_MINOR_VERSION, &minor);
+     int version = major * 10 + minor;
++#ifndef __EMSCRIPTEN__
+     if (version >= 45 || has_extension("GL_ARB_clip_control")) {
+         gl.ClipControl = reinterpret_cast<decltype(gl.ClipControl)>(SDL_GL_GetProcAddress("glClipControl"));
+     }
++#endif
+     if (gl.ClipControl) {
+         gl.ClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+         g_device.clip_control = true;
+@@ -944,7 +1025,13 @@ bool create_pipeline() {
+     g_device.point_sampler = make_sampler(GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE);
+     gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
+     gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
++#ifdef __EMSCRIPTEN__
++    if (emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "EXT_depth_clamp")) {
++        gl.Enable(GL_DEPTH_CLAMP);
++    }
++#else
+     gl.Enable(GL_DEPTH_CLAMP);
++#endif
+     return true;
+ }
+ 
+@@ -998,6 +1085,7 @@ bool initialize() {
+                  reinterpret_cast<const char*>(gl.GetString(GL_VERSION)));
+     log::write("video", "OpenGL renderer: %s, %s", reinterpret_cast<const char*>(gl.GetString(GL_RENDERER)),
+                reinterpret_cast<const char*>(gl.GetString(GL_VERSION)));
++#ifndef __EMSCRIPTEN__
+     if (std::getenv("WP_GL_DEBUG")) {
+         using DebugCallbackSetter = void (*)(GLDEBUGPROC, const void*);
+         DebugCallbackSetter set_callback = reinterpret_cast<DebugCallbackSetter>(SDL_GL_GetProcAddress("glDebugMessageCallback"));
+@@ -1012,6 +1100,7 @@ bool initialize() {
+             log::write("video", "this OpenGL driver has no debug message callback");
+         }
+     }
++#endif
+     prepare_texture_pack();
+     g_device.ready = true;
+     return true;
+@@ -1242,7 +1331,9 @@ GLuint sampler_for(uint32_t map) {
+     gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_T, gl_wrap(params.wrap_t));
+     gl.SamplerParameterf(sampler, GL_TEXTURE_MIN_LOD, params.min_lod);
+     gl.SamplerParameterf(sampler, GL_TEXTURE_MAX_LOD, params.unlimited_lod ? 1000.0f : params.max_lod);
+-    gl.SamplerParameterf(sampler, GL_TEXTURE_LOD_BIAS, params.lod_bias);
++#ifndef __EMSCRIPTEN__
++    gl.SamplerParameterf(sampler, GL_TEXTURE_LOD_BIAS, params.lod_bias);   // no existe en ES 3.0 (pendiente: en el sombreador)
++#endif
+     g_device.samplers[params.key] = sampler;
+     return sampler;
+ }
+@@ -1269,12 +1360,22 @@ GLenum gl_factor(BlendFactor factor) {
+         return GL_DST_ALPHA;
+     case BlendFactor::InverseDestinationAlpha:
+         return GL_ONE_MINUS_DST_ALPHA;
++#ifdef __EMSCRIPTEN__
++    // sin dual source: el sombreador deja el alfa del TEV en out_color.a cuando la mezcla lo usa (uses_tev_blend)
++    case BlendFactor::TevColor:
++        return GL_SRC_COLOR;
++    case BlendFactor::TevAlpha:
++        return GL_SRC_ALPHA;
++    case BlendFactor::InverseTevAlpha:
++        return GL_ONE_MINUS_SRC_ALPHA;
++#else
+     case BlendFactor::TevColor:
+         return GL_SRC1_COLOR;
+     case BlendFactor::TevAlpha:
+         return GL_SRC1_ALPHA;
+     case BlendFactor::InverseTevAlpha:
+         return GL_ONE_MINUS_SRC1_ALPHA;
++#endif
+     }
+     return GL_ONE;
+ }
+@@ -1312,6 +1413,17 @@ void apply_blend(uint32_t word) {
+     gl.ColorMask(blend.color_update, blend.color_update, blend.color_update, blend.alpha_update);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++bool is_tev_factor(BlendFactor f) {
++    return f == BlendFactor::TevColor || f == BlendFactor::TevAlpha || f == BlendFactor::InverseTevAlpha;
++}
++
++// La mezcla lee el alfa del TEV (en GL de escritorio, la segunda salida del sombreador)
++bool uses_tev_blend(const BlendState& b) {
++    return b.enable && (is_tev_factor(b.source) || is_tev_factor(b.destination) || is_tev_factor(b.source_alpha) || is_tev_factor(b.destination_alpha));
++}
++#endif
++
+ void apply_depth(uint32_t word) {
+     if (word & 1) {
+         gl.Enable(GL_DEPTH_TEST);
+@@ -1335,9 +1447,24 @@ void flush_pending() {
+     auto started = std::chrono::steady_clock::now();
+     g_batches++;
+     g_batch_vertices += static_cast<uint32_t>(pending.vertices.size());
++#ifdef __EMSCRIPTEN__
++    // Sin dual source: si la mezcla usa el alfa del TEV, out_color.a lo lleva (bit 16 de header.w) y, si además se escribe
++    // otro alfa (constante o resultado de una operación lógica), una segunda pasada escribe solo ese alfa.
++    const BlendState blend_now = blend_state_for(pending.blend);
++    const bool tev_blend = uses_tev_blend(blend_now);
++    const bool alpha_pass = tev_blend && blend_now.alpha_update && (((pending.blend >> 17) & 1) != 0 || blend_now.output != LogicSource::Tev);
++    Constants constants = pending.constants;
++    if (tev_blend) {
++        constants.header[3] |= 16u;
++    }
++    gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
++    gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &constants, GL_STREAM_DRAW);
++    gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, g_device.constants);
++#else
+     gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+     gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
+     gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, g_device.constants);
++#endif
+     bind_efb();
+     for (uint32_t map = 0; map < kTextureMaps; map++) {
+         gl.ActiveTexture(GL_TEXTURE0 + map);
+@@ -1356,6 +1483,11 @@ void flush_pending() {
+     gl.Scissor(scaled(left), scaled(top), std::max(0, scaled(right - left)), std::max(0, scaled(bottom - top)));
+     apply_blend(pending.blend);
+     apply_depth(pending.depth);
++#ifdef __EMSCRIPTEN__
++    if (alpha_pass) {
++        gl.ColorMask(blend_now.color_update, blend_now.color_update, blend_now.color_update, GL_FALSE);
++    }
++#endif
+     gl.UseProgram(pending.early_depth ? g_device.early_tev.id : g_device.tev.id);
+     gl.BindVertexArray(g_device.tev_layout);
+     gl.BindBuffer(GL_ARRAY_BUFFER, g_device.vertex_buffer);
+@@ -1370,6 +1502,23 @@ void flush_pending() {
+         gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(g_vertex_cursor) * sizeof(ScreenVertex), batch * sizeof(ScreenVertex),
+                          pending.vertices.data() + offset);
+         gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(g_vertex_cursor), static_cast<GLsizei>(batch));
++#ifdef __EMSCRIPTEN__
++        if (alpha_pass) {   // segunda pasada: solo alfa, sin mezcla, en los mismos fragmentos
++            gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
++            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
++            gl.Disable(GL_BLEND);
++            gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
++            if ((pending.depth & 1) && (pending.depth & (1u << 4))) {
++                gl.DepthFunc(GL_EQUAL);
++            }
++            gl.DepthMask(GL_FALSE);
++            gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(g_vertex_cursor), static_cast<GLsizei>(batch));
++            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &constants, GL_STREAM_DRAW);
++            apply_blend(pending.blend);
++            apply_depth(pending.depth);
++            gl.ColorMask(blend_now.color_update, blend_now.color_update, blend_now.color_update, GL_FALSE);
++        }
++#endif
+         g_vertex_cursor += batch;
+         offset += batch;
+     }
+@@ -1597,10 +1746,18 @@ bool queue_write_back(uint32_t address, uint32_t stride, int x, int y, int width
+ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
+     stale = false;
+     auto wait_start = std::chrono::steady_clock::now();
++#ifdef __EMSCRIPTEN__
++    // WebGL2 no espera en ClientWaitSync: si hay que esperar, glGetBufferSubData sincroniza solo (más lento, correcto)
++    GLenum status = gl.ClientWaitSync(pending.fence, 0, 0);
++    if (status == GL_TIMEOUT_EXPIRED && !wait) {
++        return false;
++    }
++#else
+     GLenum status = gl.ClientWaitSync(pending.fence, GL_SYNC_FLUSH_COMMANDS_BIT, wait ? kWaitForever : 0);
+     if (status == GL_TIMEOUT_EXPIRED) {
+         return false;
+     }
++#endif
+     gl.DeleteSync(pending.fence);
+     if (range_guard(pending.address, pending.end - pending.start) != pending.guard) {
+         stale = true;
+@@ -1617,7 +1774,14 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
+     uint32_t bytes = block_bytes(pending.texture_format);
+     size_t pitch = static_cast<size_t>(pending.logical_width) * 4;
+     gl.BindBuffer(GL_PIXEL_PACK_BUFFER, pending.buffer);
++#ifdef __EMSCRIPTEN__
++    static std::vector<uint8_t> readback;
++    readback.resize(pitch * pending.logical_height);
++    glGetBufferSubData(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(readback.size()), readback.data());
++    const uint8_t* pixels = readback.data();
++#else
+     const uint8_t* pixels = static_cast<const uint8_t*>(gl.MapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(pitch * pending.logical_height), GL_MAP_READ_BIT));
++#endif
+     g_write_back_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_start).count();
+     g_write_backs++;
+     if (pixels) {
+@@ -1636,7 +1800,9 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
+                 std::memcpy(row + bx * bytes, block, bytes);
+             }
+         }
++#ifndef __EMSCRIPTEN__
+         gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
++#endif
+     }
+     gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+     return true;
+@@ -1816,17 +1982,32 @@ void upload_image(GLuint& texture, uint32_t& width, uint32_t& height, const opti
+         set_texture_levels(texture, 1);
+     }
+     gl.BindTexture(GL_TEXTURE_2D, texture);
++#ifdef __EMSCRIPTEN__
++    std::vector<uint32_t> rgba(image.pixels.size());
++    for (size_t i = 0; i < rgba.size(); i++) {
++        uint32_t v = image.pixels[i];
++        rgba[i] = (v & 0xFF00FF00u) | ((v >> 16) & 0xFFu) | ((v & 0xFFu) << 16);
++    }
++    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(image.width), static_cast<GLsizei>(image.height), 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++#else
+     gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(image.width), static_cast<GLsizei>(image.height), 0, GL_BGRA, GL_UNSIGNED_BYTE,
+                   image.pixels.data());
++#endif
+     width = image.width;
+     height = image.height;
+ }
+ 
+ void draw_titlebar(int client_width, int client_height, int bar) {
++#ifdef __EMSCRIPTEN__
++    (void)client_width; (void)client_height; (void)bar;
++    return;
++#endif
+     options::Image image;
++#ifndef __EMSCRIPTEN__
+     if (titlebar::take(g_device.bar_version, image)) {
+         upload_image(g_device.bar_texture, g_device.bar_width, g_device.bar_height, image);
+     }
++#endif
+     if (bar <= 0 || !g_device.bar_texture) {
+         return;
+     }
+@@ -1874,6 +2055,46 @@ void draw_overlay(int client_width, int client_height) {
+     gl.Disable(GL_BLEND);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// El «window_handle» de la web es el contexto WebGL2 del lienzo (video_web.cpp); se presenta al volver al navegador.
++bool canvas_size(int& width, int& height) {
++    return emscripten_webgl_get_drawing_buffer_size(emscripten_webgl_get_current_context(), &width, &height) == EMSCRIPTEN_RESULT_SUCCESS && width > 0 &&
++           height > 0;
++}
++
++double composed_aspect(void* window_handle, double aspect) {
++    int client_width = 0;
++    int client_height = 0;
++    if (!window_handle || !canvas_size(client_width, client_height)) {
++        return aspect;
++    }
++    return layout::composed_aspect(client_width, client_height, aspect);
++}
++
++bool present_frame(void* window_handle, double aspect) {
++    int client_width = 0;
++    int client_height = 0;
++    if (!g_device.ready || !g_device.frame.texture || !window_handle || !canvas_size(client_width, client_height)) {
++        return false;
++    }
++    flush_pending();
++    gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
++    plain_state();
++    gl.Viewport(0, 0, client_width, client_height);
++    gl.ClearColor(0, 0, 0, 1);
++    gl.Clear(GL_COLOR_BUFFER_BIT);
++    layout::Rect frame = layout::compose(client_width, client_height, aspect);
++    gl.Viewport(static_cast<GLint>(frame.x), static_cast<GLint>(frame.y), static_cast<GLsizei>(frame.width), static_cast<GLsizei>(frame.height));
++    use_fullscreen(g_device.present, 1.0f);
++    gl.ActiveTexture(GL_TEXTURE0);
++    gl.BindTexture(GL_TEXTURE_2D, g_device.frame.texture);
++    gl.BindSampler(0, g_device.linear_sampler);
++    gl.DrawArrays(GL_TRIANGLES, 0, 3);
++    draw_overlay(client_width, client_height);
++    apply_scale();
++    return true;
++}
++#else
+ double composed_aspect(void* window_handle, double aspect) {
+     if (!window_handle) {
+         return aspect;
+@@ -1918,6 +2139,7 @@ bool present_frame(void* window_handle, double aspect) {
+     apply_scale();
+     return true;
+ }
++#endif
+ 
+ bool read_target(GLuint framebuffer, uint32_t width, uint32_t height, std::vector<uint32_t>& pixels) {
+     std::vector<uint8_t> bytes(static_cast<size_t>(width) * height * 4);
+diff --git a/engine/src/platform/video_web.cpp b/engine/src/platform/video_web.cpp
+new file mode 100644
+index 0000000..328bab3
+--- /dev/null
++++ b/engine/src/platform/video_web.cpp
+@@ -0,0 +1,115 @@
++// Copyright (C) wiiparty-recomp contributors; isla-aventura. SPDX-License-Identifier: GPL-3.0-or-later
++// Video para la web (Emscripten): contexto WebGL2 sobre el lienzo de la página; el navegador presenta el cuadro al volver
++// al bucle de eventos. Reemplaza a video_sdl.cpp / video_headless.cpp en el build web. Lo dibuja gx_render_gl.cpp.
++#include "wp/video.h"
++
++#include <emscripten/html5.h>
++
++#include <cstdlib>
++
++#include "wp/gx.h"
++#include "wp/gx_render.h"
++#include "wp/log.h"
++#include "wp/nand.h"
++#include "../platform/gl_window.h"
++
++namespace wp::video {
++
++namespace {
++
++EMSCRIPTEN_WEBGL_CONTEXT_HANDLE g_context = 0;
++double g_aspect = 4.0 / 3.0;
++
++const char* canvas() {
++    const char* selector = std::getenv("WP_CANVAS");
++    return selector && *selector ? selector : "#canvas";
++}
++
++}
++
++bool make_gl_current() {
++    if (!g_context) {
++        EmscriptenWebGLContextAttributes attributes;
++        emscripten_webgl_init_context_attributes(&attributes);
++        attributes.majorVersion = 2;
++        attributes.minorVersion = 0;
++        attributes.alpha = false;
++        attributes.depth = false;
++        attributes.stencil = false;
++        attributes.antialias = false;
++        attributes.preserveDrawingBuffer = false;
++        attributes.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
++        g_context = emscripten_webgl_create_context(canvas(), &attributes);
++        if (g_context <= 0) {
++            log::write("video", "no WebGL2 context on %s", canvas());
++            g_context = 0;
++            return false;
++        }
++    }
++    return emscripten_webgl_make_context_current(g_context) == EMSCRIPTEN_RESULT_SUCCESS;
++}
++
++void start() {
++    log::write("video", "build %s (web)", WP_BUILD);
++    g_aspect = nand::widescreen() ? 16.0 / 9.0 : 4.0 / 3.0;
++}
++
++void present() {
++    void* window = window_handle();
++    double aspect = g_aspect;
++    gx::run_frame_task([window, aspect] {
++        if (window) {
++            gx::render::present_frame(window, aspect);
++        }
++    });
++}
++
++void update_statistics(double) {}
++
++void save_next_frame(const char*) {}
++
++void* window_handle() {
++    return g_context ? reinterpret_cast<void*>(static_cast<intptr_t>(g_context)) : nullptr;
++}
++
++bool image_point(long x, long y, long client_width, long client_height, float& out_x, float& out_y) {
++    if (client_width <= 0 || client_height <= 0) {
++        return false;
++    }
++    double width = client_width;
++    double height = width / g_aspect;
++    if (height > client_height) {
++        height = client_height;
++        width = height * g_aspect;
++    }
++    double u = (x - (client_width - width) / 2) / width;
++    double v = (y - (client_height - height) / 2) / height;
++    if (u < 0.0 || u >= 1.0 || v < 0.0 || v >= 1.0) {
++        return false;
++    }
++    out_x = static_cast<float>(u * 2.0 - 1.0);
++    out_y = static_cast<float>(v * 2.0 - 1.0);
++    return true;
++}
++
++bool window_focused() {
++    return true;
++}
++
++bool client_size(int& width, int& height) {
++    return g_context && emscripten_webgl_get_drawing_buffer_size(g_context, &width, &height) == EMSCRIPTEN_RESULT_SUCCESS;
++}
++
++bool key_down(int) {
++    return false;
++}
++
++bool cursor_position(long&, long&) {
++    return false;
++}
++
++bool cursor_on_image(float&, float&) {
++    return false;
++}
++
++}
