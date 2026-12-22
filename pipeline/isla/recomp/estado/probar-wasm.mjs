@@ -15,7 +15,8 @@ const NAND = process.env.NAND ?? '/tmp/isla-nand';
 fs.mkdirSync(NAND, { recursive: true });
 const crear = (await import(path.resolve(js))).default;
 const M = await crear({ print: (t) => process.stdout.write(`  [wasm] ${t}\n`), printErr: (t) => process.stderr.write(`  [wasm] ${t}\n`) });
-const huella = () => ((BigInt(M._wp_huella(1)) << 32n) | BigInt(M._wp_huella(0))).toString(16).padStart(16, '0');
+// _wp_huella devuelve un i32 con signo en JS: >>> 0 antes de unir (si no, una mitad baja negativa borra la alta)
+const huella = () => ((BigInt(M._wp_huella(1) >>> 0) << 32n) | BigInt(M._wp_huella(0) >>> 0)).toString(16).padStart(16, '0');
 const t0 = performance.now();
 const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], [DISCO, `${NAND}/nand`]);
 if (r) { console.error(`wp_iniciar: ${r}`); process.exit(1); }

@@ -1,0 +1,72 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp. Licencia: GPL-3.0. Va encima de los parches 1 y 2.
+Arreglos de la pila única en interrupts.cpp:
+- el contador de sondeo volvía al intervalo solo al final de poll_interrupts, que retorna antes sin retrazado: el juego sondeaba
+  en cada salto atrás (lento y con otro tiempo virtual);
+- en el retrazado, la presentación, la huella y netplay van antes del manejador de VI: si este cambia de hilo, la pila se desenrolla
+  y lo que venía después no se ejecutaba (visto por isla-re-astra).
+
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -172,7 +172,6 @@
+         return;
+     }
+     dispatch_external(c, kVideoInterrupt, handler, context);
+-    video::present();
+ }
+ #else
+ void deliver_decrementer(Cpu& c) {
+@@ -266,6 +265,19 @@
+     g_in_interrupt = false;
+ }
+ 
++namespace {
++void retrace_done(std::chrono::microseconds period) {
++    if (vclock::deterministic()) {
++        static const Clock::time_point real_start = Clock::now();
++        determinism::retrace(g_retraces);
++        netplay::frame_done(g_retraces);
++        if (!vclock::turbo()) {
++            std::this_thread::sleep_until(real_start + period * static_cast<long>(g_retraces));
++        }
++    }
++}
++}
++
+ void poll_interrupts(Cpu& c) {
+     static const uint32_t interval = [] {
+         const char* setting = std::getenv("WP_POLL_INTERVAL");
+@@ -331,6 +343,9 @@
+     if (si::interrupt_pending()) {
+         deliver_external_interrupt(c, kSerialInterrupt);
+     }
++#ifdef WP_SINGLE_STACK
++    g_poll_counter = interval;
++#endif
+     gx::process();
+     Clock::time_point now = vclock::now();
+     static Clock::time_point previous_poll = now;
+@@ -357,17 +372,14 @@
+         frame_input::begin_frame(g_retraces);
+     }
+     si::poll();
+-    deliver_video_interrupt(c);
+-    if (vclock::deterministic()) {
+-        static const Clock::time_point real_start = Clock::now();
+-        determinism::retrace(g_retraces);
+-        netplay::frame_done(g_retraces);
+-        if (!vclock::turbo()) {
+-            std::this_thread::sleep_until(real_start + period * static_cast<long>(g_retraces));
+-        }
+-    }
+ #ifdef WP_SINGLE_STACK
+-    g_poll_counter = interval;
++    // the retrace work goes before the VI handler: if the handler switches threads the host stack unwinds and nothing after it runs
++    video::present();
++    retrace_done(period);
++    deliver_video_interrupt(c);
++#else
++    deliver_video_interrupt(c);
++    retrace_done(period);
+ #endif
+ }
+ 
