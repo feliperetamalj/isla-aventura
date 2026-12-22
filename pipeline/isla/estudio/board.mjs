@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { parseBRRES } from '/home/ubuntu/wiiparty-web-viejo/pipeline/brres/brres.js';
+const { parseBRRES } = await import(process.env.BRRES_JS ?? new URL('../../../../wiiparty-web-viejo/pipeline/brres/brres.js', import.meta.url).href); // BRRES_JS = lector BRRES del proyecto viejo
 const res = parseBRRES(fs.readFileSync(process.env.HOME + '/WiiPartyRE/x/mr001/map.brres'));
 const out = {};
 for (const m of res.models) {
