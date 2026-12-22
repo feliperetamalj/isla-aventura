@@ -17,7 +17,7 @@ index eb0a3b1..ad32806 100644
          target_compile_definitions(wp_engine PRIVATE WP_SDL_PLATFORM)
      else()
 diff --git a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp
-index 96c1368..ac761d0 100644
+index 96c1368..ad0256a 100644
 --- a/engine/src/gpu/gx_render_gl.cpp
 +++ b/engine/src/gpu/gx_render_gl.cpp
 @@ -5,9 +5,25 @@
@@ -154,7 +154,57 @@ index 96c1368..ac761d0 100644
      GLuint shader = gl.CreateShader(type);
      const char* text = source.c_str();
      gl.ShaderSource(shader, 1, &text, nullptr);
-@@ -884,9 +963,11 @@ bool create_pipeline() {
+@@ -763,7 +842,49 @@ GLuint compile_stage(GLenum type, const std::string& source) {
+     return shader;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Web: el navegador compila en otro proceso y solo bloquea al consultar el estado. prepare() lanza los programas sin
++// consultar nada (el juego sigue cargando) y link() los recoge aquí; si aún no terminaron, espera solo lo que falte.
++std::map<std::string, GLuint> g_started_programs;
++
++void start_program(const std::string& vertex, const std::string& fragment) {
++    std::string key = vertex + '\x01' + fragment;
++    if (g_started_programs.count(key)) {
++        return;
++    }
++    GLuint id = gl.CreateProgram();
++    for (auto [type, source] : {std::pair<GLenum, const std::string*>{GL_VERTEX_SHADER, &vertex}, {GL_FRAGMENT_SHADER, &fragment}}) {
++        GLuint shader = gl.CreateShader(type);
++        std::string text_es = to_es(*source);
++        const char* text = text_es.c_str();
++        gl.ShaderSource(shader, 1, &text, nullptr);
++        gl.CompileShader(shader);
++        gl.AttachShader(id, shader);
++        gl.DeleteShader(shader);
++    }
++    gl.LinkProgram(id);
++    g_started_programs[key] = id;
++}
++#endif
++
+ bool link(Program& program, const std::string& vertex, const std::string& fragment) {
++#ifdef __EMSCRIPTEN__
++    auto started = g_started_programs.find(vertex + '\x01' + fragment);
++    if (started != g_started_programs.end()) {
++        GLuint id = started->second;
++        g_started_programs.erase(started);
++        GLint linked = 0;
++        gl.GetProgramiv(id, GL_LINK_STATUS, &linked);
++        if (linked) {
++            program.id = id;
++            program.flip = gl.GetUniformLocation(id, "flip");
++            program.opacity = gl.GetUniformLocation(id, "opacity");
++            program.solid = gl.GetUniformLocation(id, "solid");
++            return true;
++        }
++        // si falló, se vuelve a compilar por el camino normal para tener los mensajes de error
++    }
++#endif
+     GLuint vs = compile_stage(GL_VERTEX_SHADER, vertex);
+     GLuint fs = compile_stage(GL_FRAGMENT_SHADER, fragment);
+     if (!vs || !fs) {
+@@ -884,9 +1005,11 @@ bool create_pipeline() {
      gl.GetIntegerv(GL_MAJOR_VERSION, &major);
      gl.GetIntegerv(GL_MINOR_VERSION, &minor);
      int version = major * 10 + minor;
@@ -166,7 +216,7 @@ index 96c1368..ac761d0 100644
      if (gl.ClipControl) {
          gl.ClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
          g_device.clip_control = true;
-@@ -944,7 +1025,13 @@ bool create_pipeline() {
+@@ -944,7 +1067,13 @@ bool create_pipeline() {
      g_device.point_sampler = make_sampler(GL_NEAREST, GL_NEAREST, GL_CLAMP_TO_EDGE);
      gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
      gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -180,7 +230,7 @@ index 96c1368..ac761d0 100644
      return true;
  }
  
-@@ -998,6 +1085,7 @@ bool initialize() {
+@@ -998,6 +1127,7 @@ bool initialize() {
                   reinterpret_cast<const char*>(gl.GetString(GL_VERSION)));
      log::write("video", "OpenGL renderer: %s, %s", reinterpret_cast<const char*>(gl.GetString(GL_RENDERER)),
                 reinterpret_cast<const char*>(gl.GetString(GL_VERSION)));
@@ -188,7 +238,7 @@ index 96c1368..ac761d0 100644
      if (std::getenv("WP_GL_DEBUG")) {
          using DebugCallbackSetter = void (*)(GLDEBUGPROC, const void*);
          DebugCallbackSetter set_callback = reinterpret_cast<DebugCallbackSetter>(SDL_GL_GetProcAddress("glDebugMessageCallback"));
-@@ -1012,6 +1100,7 @@ bool initialize() {
+@@ -1012,6 +1142,7 @@ bool initialize() {
              log::write("video", "this OpenGL driver has no debug message callback");
          }
      }
@@ -196,7 +246,7 @@ index 96c1368..ac761d0 100644
      prepare_texture_pack();
      g_device.ready = true;
      return true;
-@@ -1242,7 +1331,9 @@ GLuint sampler_for(uint32_t map) {
+@@ -1242,7 +1373,9 @@ GLuint sampler_for(uint32_t map) {
      gl.SamplerParameteri(sampler, GL_TEXTURE_WRAP_T, gl_wrap(params.wrap_t));
      gl.SamplerParameterf(sampler, GL_TEXTURE_MIN_LOD, params.min_lod);
      gl.SamplerParameterf(sampler, GL_TEXTURE_MAX_LOD, params.unlimited_lod ? 1000.0f : params.max_lod);
@@ -207,7 +257,7 @@ index 96c1368..ac761d0 100644
      g_device.samplers[params.key] = sampler;
      return sampler;
  }
-@@ -1269,12 +1360,22 @@ GLenum gl_factor(BlendFactor factor) {
+@@ -1269,12 +1402,22 @@ GLenum gl_factor(BlendFactor factor) {
          return GL_DST_ALPHA;
      case BlendFactor::InverseDestinationAlpha:
          return GL_ONE_MINUS_DST_ALPHA;
@@ -230,7 +280,7 @@ index 96c1368..ac761d0 100644
      }
      return GL_ONE;
  }
-@@ -1312,6 +1413,17 @@ void apply_blend(uint32_t word) {
+@@ -1312,6 +1455,17 @@ void apply_blend(uint32_t word) {
      gl.ColorMask(blend.color_update, blend.color_update, blend.color_update, blend.alpha_update);
  }
  
@@ -248,7 +298,7 @@ index 96c1368..ac761d0 100644
  void apply_depth(uint32_t word) {
      if (word & 1) {
          gl.Enable(GL_DEPTH_TEST);
-@@ -1335,9 +1447,24 @@ void flush_pending() {
+@@ -1335,9 +1489,24 @@ void flush_pending() {
      auto started = std::chrono::steady_clock::now();
      g_batches++;
      g_batch_vertices += static_cast<uint32_t>(pending.vertices.size());
@@ -273,7 +323,7 @@ index 96c1368..ac761d0 100644
      bind_efb();
      for (uint32_t map = 0; map < kTextureMaps; map++) {
          gl.ActiveTexture(GL_TEXTURE0 + map);
-@@ -1356,6 +1483,11 @@ void flush_pending() {
+@@ -1356,6 +1525,11 @@ void flush_pending() {
      gl.Scissor(scaled(left), scaled(top), std::max(0, scaled(right - left)), std::max(0, scaled(bottom - top)));
      apply_blend(pending.blend);
      apply_depth(pending.depth);
@@ -285,7 +335,7 @@ index 96c1368..ac761d0 100644
      gl.UseProgram(pending.early_depth ? g_device.early_tev.id : g_device.tev.id);
      gl.BindVertexArray(g_device.tev_layout);
      gl.BindBuffer(GL_ARRAY_BUFFER, g_device.vertex_buffer);
-@@ -1370,6 +1502,23 @@ void flush_pending() {
+@@ -1370,6 +1544,23 @@ void flush_pending() {
          gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(g_vertex_cursor) * sizeof(ScreenVertex), batch * sizeof(ScreenVertex),
                           pending.vertices.data() + offset);
          gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(g_vertex_cursor), static_cast<GLsizei>(batch));
@@ -309,7 +359,31 @@ index 96c1368..ac761d0 100644
          g_vertex_cursor += batch;
          offset += batch;
      }
-@@ -1597,10 +1746,18 @@ bool queue_write_back(uint32_t address, uint32_t stride, int x, int y, int width
+@@ -1396,6 +1587,23 @@ const char* api_name() {
+     return "OpenGL";
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Web: lanza la compilación de los programas (el TEV tarda segundos en algunos navegadores) al arrancar, sin esperarla:
++// corre en el proceso de la GPU mientras el juego carga; el primer dibujo la recoge (link). Lo llama video::start().
++bool prepare() {
++    if (!video::make_gl_current() || !load_functions()) {
++        return false;
++    }
++    emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(), "KHR_parallel_shader_compile");
++    start_program(kTevVertex, std::string("#version 410 core\n") + kTevFragment);
++    start_program(kFullscreenVertex, kPresentFragment);
++    start_program(kFullscreenVertex, kCopyFragment);
++    start_program(kFullscreenVertex, kClearFragment);
++    start_program(kFullscreenVertex, kOverlayFragment);
++    return true;
++}
++#endif
++
+ void draw(const ScreenVertex* vertices, uint32_t count) {
+     if (count == 0 || !initialize()) {
+         return;
+@@ -1597,10 +1805,18 @@ bool queue_write_back(uint32_t address, uint32_t stride, int x, int y, int width
  bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
      stale = false;
      auto wait_start = std::chrono::steady_clock::now();
@@ -328,7 +402,7 @@ index 96c1368..ac761d0 100644
      gl.DeleteSync(pending.fence);
      if (range_guard(pending.address, pending.end - pending.start) != pending.guard) {
          stale = true;
-@@ -1617,7 +1774,14 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
+@@ -1617,7 +1833,14 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
      uint32_t bytes = block_bytes(pending.texture_format);
      size_t pitch = static_cast<size_t>(pending.logical_width) * 4;
      gl.BindBuffer(GL_PIXEL_PACK_BUFFER, pending.buffer);
@@ -343,7 +417,7 @@ index 96c1368..ac761d0 100644
      g_write_back_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - wait_start).count();
      g_write_backs++;
      if (pixels) {
-@@ -1636,7 +1800,9 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
+@@ -1636,7 +1859,9 @@ bool write_back(const PendingWriteBack& pending, bool wait, bool& stale) {
                  std::memcpy(row + bx * bytes, block, bytes);
              }
          }
@@ -353,7 +427,7 @@ index 96c1368..ac761d0 100644
      }
      gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
      return true;
-@@ -1816,17 +1982,32 @@ void upload_image(GLuint& texture, uint32_t& width, uint32_t& height, const opti
+@@ -1816,17 +2041,32 @@ void upload_image(GLuint& texture, uint32_t& width, uint32_t& height, const opti
          set_texture_levels(texture, 1);
      }
      gl.BindTexture(GL_TEXTURE_2D, texture);
@@ -386,7 +460,7 @@ index 96c1368..ac761d0 100644
      if (bar <= 0 || !g_device.bar_texture) {
          return;
      }
-@@ -1874,6 +2055,46 @@ void draw_overlay(int client_width, int client_height) {
+@@ -1874,6 +2114,46 @@ void draw_overlay(int client_width, int client_height) {
      gl.Disable(GL_BLEND);
  }
  
@@ -433,7 +507,7 @@ index 96c1368..ac761d0 100644
  double composed_aspect(void* window_handle, double aspect) {
      if (!window_handle) {
          return aspect;
-@@ -1918,6 +2139,7 @@ bool present_frame(void* window_handle, double aspect) {
+@@ -1918,6 +2198,7 @@ bool present_frame(void* window_handle, double aspect) {
      apply_scale();
      return true;
  }
@@ -443,10 +517,10 @@ index 96c1368..ac761d0 100644
      std::vector<uint8_t> bytes(static_cast<size_t>(width) * height * 4);
 diff --git a/engine/src/platform/video_web.cpp b/engine/src/platform/video_web.cpp
 new file mode 100644
-index 0000000..328bab3
+index 0000000..19b9c61
 --- /dev/null
 +++ b/engine/src/platform/video_web.cpp
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,122 @@
 +// Copyright (C) wiiparty-recomp contributors; isla-aventura. SPDX-License-Identifier: GPL-3.0-or-later
 +// Video para la web (Emscripten): contexto WebGL2 sobre el lienzo de la página; el navegador presenta el cuadro al volver
 +// al bucle de eventos. Reemplaza a video_sdl.cpp / video_headless.cpp en el build web. Lo dibuja gx_render_gl.cpp.
@@ -461,6 +535,10 @@ index 0000000..328bab3
 +#include "wp/log.h"
 +#include "wp/nand.h"
 +#include "../platform/gl_window.h"
++
++namespace wp::gx::render {
++bool prepare();
++}
 +
 +namespace wp::video {
 +
@@ -501,6 +579,9 @@ index 0000000..328bab3
 +void start() {
 +    log::write("video", "build %s (web)", WP_BUILD);
 +    g_aspect = nand::widescreen() ? 16.0 / 9.0 : 4.0 / 3.0;
++    if (!gx::render::prepare()) {
++        log::write("video", "WebGL2 renderer not ready at start");
++    }
 +}
 +
 +void present() {

@@ -5,11 +5,15 @@ import crearBanco from './banco.mjs';
 import { leerDff } from '/app/isla/gx/dff.js';
 
 const q = new URLSearchParams(location.search);
-const B = window.banco = { listo: false, error: null, ms: [] };
+const B = window.banco = { listo: false, error: null, ms: [], tFifo: 0, tPres: 0 };
 try {
   const g = leerDff(new Uint8Array(await (await fetch(q.get('dff'))).arrayBuffer()));
   const M = await crearBanco({ canvas: document.getElementById('canvas'), preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; m.ENV.WP_CANVAS = '#canvas'; }] });
+  const t0 = performance.now();
   if (!M._wp_banco_iniciar()) throw new Error('sin WebGL2 o sin memoria');
+  B.msIniciar = performance.now() - t0;   // contexto + lanzar la compilación de los programas
+  // ?espera=ms: como los logos de carga del juego, deja que el navegador termine de compilar antes del primer cuadro
+  await new Promise((r) => setTimeout(r, +(q.get('espera') ?? 0)));
   const poner = (u8) => { const p = M._malloc(u8.length || 1); M.HEAPU8.set(u8, p); return p; };
   const u32le = (a) => { const b = new Uint8Array(a.length * 4), v = new DataView(b.buffer); a.forEach((x, i) => v.setUint32(i * 4, x, true)); return b; };
   const ps = [g.bpMem, g.cpMem, g.xfMem, g.xfRegs].map((a) => poner(u32le(a)));
@@ -18,22 +22,26 @@ try {
   ps.forEach((p) => M._free(p)); M._free(pt);
   const reproducir = (c) => {
     let o = 0;
-    const fifo = (a, b) => { if (b > a) { const p = poner(c.fifo.subarray(a, b)); M._wp_banco_fifo(p, b - a); M._free(p); } };
+    const fifo = (a, b) => { if (b > a) { const p = poner(c.fifo.subarray(a, b)); const t = performance.now(); M._wp_banco_fifo(p, b - a); B.tFifo += performance.now() - t; M._free(p); } };
     for (const m of c.memoria) {
       if (m.pos > o) { fifo(o, m.pos); o = m.pos; }
       const p = poner(m.datos); M._wp_banco_memoria(m.dir, p, m.datos.length); M._free(p);
     }
     fifo(o, c.fifo.length);
+    const t = performance.now();
     M._wp_banco_presentar();
+    B.tPres += performance.now() - t;
   };
   const cuadro = +(q.get('cuadro') ?? 0), veces = +(q.get('repetir') ?? 1);
   for (let i = 0; i < cuadro; i++) reproducir(g.cuadros[i]);
   const gl = document.getElementById('canvas').getContext('webgl2');
+  B.msFifo = []; B.msPres = [];
   for (let k = 0; k < veces; k++) {
+    B.tFifo = 0; B.tPres = 0;
     const t = performance.now();
     reproducir(g.cuadros[cuadro]);
     gl.finish();
-    B.ms.push(performance.now() - t);
+    B.ms.push(performance.now() - t); B.msFifo.push(B.tFifo); B.msPres.push(B.tPres);
     await new Promise((r) => requestAnimationFrame(r));
   }
   B.leer = () => {

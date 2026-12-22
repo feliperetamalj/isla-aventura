@@ -13,7 +13,9 @@
 #include "wp/gx_render.h"
 #include "wp/memory.h"
 #include "wp/video.h"
+#ifndef BANCO_CPU
 #include "gl_window.h"
+#endif
 
 #include "wp/game.h"
 
@@ -69,8 +71,12 @@ extern "C" {
 
 EMSCRIPTEN_KEEPALIVE bool wp_banco_iniciar() {
     if (!wp::g_memory) wp::g_memory = static_cast<uint8_t*>(std::calloc(wp::kMemorySize, 1));
-    wp::video::start();
+#ifdef BANCO_CPU
+    return wp::g_memory != nullptr;   // sin GL: solo decodificación + T&L del gx.cpp (null_render), para medir la CPU
+#else
+    wp::video::start();   // crea el contexto y compila los programas (render::prepare)
     return wp::g_memory != nullptr && wp::video::make_gl_current();
+#endif
 }
 
 // Estado inicial de la grabación (registros en little-endian del archivo; mismo orden que FifoPlayer::LoadRegisters)
@@ -103,6 +109,10 @@ EMSCRIPTEN_KEEPALIVE void wp_banco_presentar() {
 
 // Último XFB copiado (sin escalar), RGBA8 de arriba hacia abajo; devuelve el puntero y deja ancho/alto
 EMSCRIPTEN_KEEPALIVE const uint8_t* wp_banco_leer(uint32_t* width, uint32_t* height) {
+#ifdef BANCO_CPU
+    (void)width; (void)height;
+    return nullptr;
+#endif
     std::vector<uint32_t> pixels;
     if (!wp::gx::render::read_frame(pixels, *width, *height)) return nullptr;
     g_pixels.resize(pixels.size() * 4);
