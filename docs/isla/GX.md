@@ -30,6 +30,20 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
   renderizador, sin el juego (enlaza `libwp_engine.a` del build wasm de isla-recomp); `banco.html/js` lee el `.dff` con
   `web/app/isla/gx/dff.js` y compara el XFB con los cuadros de Dolphin; `compilar.sh` y `correr-banco.mjs` (variables de
   entorno para las rutas). Las grabaciones se sacan con `pipeline/isla/gx/grabar-fifo.sh`.
+- **Resultado (22-12 16:55), tablero ronda 1** (cuadro 0: 8000 dibujos, 47 mil vértices): el cuadro sale igual a Dolphin a
+  la vista (isla, agua, título «Decidir el orden», cuadro de diálogo, botón A). Contra el cuadro de Dolphin más parecido
+  (104 volcados durante la grabación): **media 7,27/255** en Chrome y **7,30/255** en WebKit (perfil iPhone), con 27 % de
+  píxeles > 8. Medido punto a punto: lo estático coincide exacto o a 1–2 niveles; lo que difiere es animación (agua,
+  cámara): el cuadro volcado no es exactamente el grabado. Para una verdad exacta falta volcar el mismo cuadro grabado.
+- **Tiempos (Chrome GPU del Asus):** 32,7 ms por cuadro (mediana de 20; decodificación + T&L en wasm del gx.cpp +
+  dibujo); el primer cuadro tarda ~4 s (compila el sombreador grande del TEV). WebKit en Linux dibuja sin GPU (371 ms):
+  no sirve como medida del iPhone; el iPhone se mide en el Neo (CPU) y con `?fps=1` (Felipe).
+- **CPU del GX en el chip del iPhone (A18, `jsc` del Neo, 22-12 17:15):** `gx.cpp` del engine (decodificación del FIFO +
+  T&L, sin dibujo) = **3,6 ms por cuadro del tablero** (mediana de 30; mín 3,4). En Node del Asus cargado: 15–19 ms.
+  Mi GX en JS hacía lo mismo en ~59 ms en el Asus: la ruta C también gana aquí. Banco: `banco/cpu.mjs` (variante sin GL,
+  `-DBANCO_CPU`). Falta el lado GPU en el iPhone (Felipe, `?fps=1`).
+- **Primer cuadro:** `render::prepare()` (solo web) compila los programas en `video::start()`, durante la carga del juego,
+  en vez de en el primer dibujo (en Chrome eran ~4 s de pausa en medio del juego).
 
 ## 1. Piezas
 
