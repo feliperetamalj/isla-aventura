@@ -1,0 +1,34 @@
+// Isla Aventura · los 4 asientos de la partida local (sin DOM; la prueba es asientos.test.js). La preparación (preparar.js) los arma
+// con lo que hay conectado en cada puesto del shell y se los entrega a la pantalla del juego, que se los pasa a la VM:
+//   { asientos: [{ humano, control, mii, nombre, slot } × 4] }
+//   humano   true = una persona con su control · false = la CPU del propio juego (su nivel se elige en el menú del juego)
+//   control  'celular' | 'wiimote' | 'gamepad' | 'teclado' | 'tactil' | null (CPU). El Nunchuk no se usa: un Wii Remote con Nunchuk
+//            (o Joy-Con L+R) cuenta como 'wiimote'.
+//   mii      Mii de la persona (cuenta del sitio, cuenta de otro jugador o Mii invitado) en el JSON del sitio; null = el Mii invitado del juego
+//   slot     puesto del shell del control (el del Wii Remote que llega por `rm`): tras «Cambiar de puesto» no es el n.º de asiento
+export const ASIENTOS = 4;
+
+/**
+ * sillas[i] = puesto del shell del asiento i+1 (puestos.js normalizarAsientos) · enPuesto(slot) → control detectado o null
+ * teclado = asiento (1…4) que activó «Jugar con teclado y mouse» · tactil = J1 en una pantalla de dedo
+ * persona(slot) → { nombre, mii, tipo, username } de la persona sentada en ese puesto
+ */
+export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false, persona }) {
+  return Array.from({ length: ASIENTOS }, (_, i) => {
+    const slot = sillas[i];
+    const d = enPuesto(slot);
+    const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : i === 0 && tactil && teclado == null ? 'tactil' : null;
+    if (!control) return { humano: false, control: null, mii: null, nombre: null, slot };
+    const p = persona(slot) ?? {};
+    return { humano: true, control, mii: p.mii ?? null, nombre: p.nombre ?? `Jugador ${i + 1}`, slot, tipo: p.tipo ?? 'invitado', username: p.username ?? null };
+  });
+}
+
+/** Jugar necesita al menos una persona. → texto del aviso, o null si se puede */
+export const validarAsientos = (asientos) => (asientos.some((a) => a.humano) ? null : 'Conecta un control o elige «Jugar con teclado y mouse» en un asiento.');
+
+/** Las cuatro frases de la partida: «2 personas y 2 CPU del juego». */
+export function resumenAsientos(asientos) {
+  const n = asientos.filter((a) => a.humano).length, cpu = ASIENTOS - n;
+  return `${n} ${n === 1 ? 'persona' : 'personas'}${cpu ? ` y ${cpu} CPU del juego` : ''}`;
+}
