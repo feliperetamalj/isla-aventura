@@ -9,6 +9,7 @@ const ahora = typeof preciseTime === 'function' ? () => preciseTime() * 1000 : (
 const g = leerDff(await leer(args[0])), veces = +(args[1] ?? 30);
 const M = await crearBanco({ preRun: [(m) => { m.ENV.WP_GPU_THREAD = '0'; m.ENV.WP_GPU_TL = (typeof process !== 'undefined' && process.env.WP_GPU_TL) || '1'; }], print: () => {}, printErr: () => {} });
 M._wp_banco_iniciar();
+if (typeof process !== 'undefined' && process.env.WP_DIBUJAR === '0') M._wp_dibujar(0);   // como un cuadro re-simulado del rollback
 const poner = (u8) => { const p = M._malloc(u8.length || 1); M.HEAPU8.set(u8, p); return p; };
 const u32le = (a) => { const b = new Uint8Array(a.length * 4), v = new DataView(b.buffer); a.forEach((x, i) => v.setUint32(i * 4, x, true)); return b; };
 const ps = [g.bpMem, g.cpMem, g.xfMem, g.xfRegs].map((a) => poner(u32le(a))), pt = poner(g.tmem);

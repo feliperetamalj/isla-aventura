@@ -16,6 +16,21 @@ index eb0a3b1..ad32806 100644
          target_sources(wp_engine PRIVATE src/gpu/gx_render_gl.cpp src/platform/video_sdl.cpp src/platform/titlebar_sdl.cpp)
          target_compile_definitions(wp_engine PRIVATE WP_SDL_PLATFORM)
      else()
+diff --git a/engine/include/wp/gx.h b/engine/include/wp/gx.h
+index 33b5910..469aab0 100644
+--- a/engine/include/wp/gx.h
++++ b/engine/include/wp/gx.h
+@@ -12,5 +12,10 @@ void write_pixel_engine_control(uint16_t value);
+ void request_capture();
+ uint64_t frames_drawn();
+ void run_frame_task(std::function<void()> task);
++#ifdef __EMSCRIPTEN__
++// Web: dibujar o no (los cuadros que el rollback vuelve a simular no se dibujan; el estado del juego no cambia).
++// También exportado a JS como wp_dibujar(0|1).
++void set_render_enabled(bool enabled);
++#endif
+ 
+ }
 diff --git a/engine/include/wp/gx_render.h b/engine/include/wp/gx_render.h
 index 4e2df31..25322a4 100644
 --- a/engine/include/wp/gx_render.h
@@ -57,7 +72,7 @@ index 4e2df31..25322a4 100644
  void poll_copies();
  bool copies_pending();
 diff --git a/engine/src/gpu/gx.cpp b/engine/src/gpu/gx.cpp
-index 111a739..5b8dd7a 100644
+index 111a739..d3dbc78 100644
 --- a/engine/src/gpu/gx.cpp
 +++ b/engine/src/gpu/gx.cpp
 @@ -167,6 +167,13 @@ uint32_t g_bp[256] = {};
@@ -447,11 +462,15 @@ index 111a739..5b8dd7a 100644
          g_xf[address] = value;
      }
  }
-@@ -1356,6 +1683,22 @@ const uint32_t* bp_registers() {
+@@ -1356,6 +1683,26 @@ const uint32_t* bp_registers() {
      return g_bp;
  }
  
 +#ifdef __EMSCRIPTEN__
++void set_render_enabled(bool enabled) {
++    g_render_enabled = enabled;   // apagado: sin T&L, dibujo ni copias del EFB; las cargas de TLUT siguen (estado del GX)
++}
++
 +uint32_t bp_generation() {
 +    return g_bp_generation;
 +}
@@ -470,6 +489,17 @@ index 111a739..5b8dd7a 100644
  const uint32_t* konst_registers() {
      return g_konst;
  }
+@@ -1607,3 +1954,10 @@ void run_frame_task(std::function<void()> task) {
+ }
+ 
+ }
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten/emscripten.h>
++extern "C" EMSCRIPTEN_KEEPALIVE void wp_dibujar(int enabled) {
++    wp::gx::set_render_enabled(enabled != 0);
++}
++#endif
 diff --git a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp
 index 96c1368..a3c620e 100644
 --- a/engine/src/gpu/gx_render_gl.cpp
@@ -1569,15 +1599,17 @@ index 96c1368..a3c620e 100644
  bool read_target(GLuint framebuffer, uint32_t width, uint32_t height, std::vector<uint32_t>& pixels) {
      std::vector<uint8_t> bytes(static_cast<size_t>(width) * height * 4);
 diff --git a/engine/src/gpu/null_render.cpp b/engine/src/gpu/null_render.cpp
-index aaec576..24d404c 100644
+index aaec576..64e18d8 100644
 --- a/engine/src/gpu/null_render.cpp
 +++ b/engine/src/gpu/null_render.cpp
-@@ -45,6 +45,10 @@ void draw(const ScreenVertex*, uint32_t count) {
+@@ -45,6 +45,12 @@ void draw(const ScreenVertex*, uint32_t count) {
      g_vertices += count;
  }
  
 +#ifdef __EMSCRIPTEN__
 +void draw_indexed(const ScreenVertex*, uint32_t, const uint32_t*, uint32_t) {}
++void draw_raw(const RawVertex*, uint32_t, const uint32_t*, uint32_t) {}
++void flush() {}
 +#endif
 +
  void copy_to_framebuffer(int, int, int, int, bool, const CopyFilter&) {}

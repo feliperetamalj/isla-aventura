@@ -94,6 +94,12 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
      minijuego 406 2,19, menú 2,26. Lo que queda es ruido fino de filtrado (elección de mipmap de la GPU del PC vs Dolphin).
      **WebKit perfil iPhone** (mismo binario, T&L en GPU, 22-12 19:06): 406 2,46, tablero 4,25, menú 2,49 contra el mismo
      cuadro exacto (WebKit de Linux rasteriza por software: la diferencia extra con Chrome es de ahí; sus ms no valen).
+  6. **No dibujar los cuadros re-simulados del rollback** (pedido de isla-rend, 22-12 20:05): `wp::gx::set_render_enabled`
+     (en `gx.h`) y `wp_dibujar(0|1)` exportado a JS. Apagado, `gx.cpp` salta T&L, dibujo y copias del EFB (lo que ya hacía
+     `WP_NO_RENDER`); las cargas de TLUT siguen y el estado del juego no cambia. Banco, minijuego 406, Node: GX 18 → 5 ms por
+     cuadro (lo que queda es leer el FIFO). Uso: `wp_dibujar(0)` antes de re-simular, `wp_dibujar(1)` antes del cuadro que se
+     muestra. Lo único que se pierde es el render-to-texture de los cuadros saltados (un cuadro).
+     `null_render.cpp` trae los mismos símbolos (`draw_indexed`, `draw_raw`, `flush`) para la web sin WebGL.
   - **Siguiente:** caché de vértices decodificados por lista de visualización (en el juego se repiten cada cuadro): para
     eso el vértice debe llevar el índice de matriz (y una tabla índice→fila por dibujo) en vez de la fila de la paleta.
 - **Pendiente de rendimiento:** (1) lado GPU en el iPhone (Felipe, `?fps=1`); (2) la lectura EFB→RAM bloquea si el juego
