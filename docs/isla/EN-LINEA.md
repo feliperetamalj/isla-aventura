@@ -139,6 +139,12 @@ tablero es el comienzo de la partida (R arranca en 2 y sube en la primera ventan
 verdad en cada cuadro), sí con el ruido fino de los sensores del teléfono. Barrido `ISLA_RED_SEMILLAS=1-40`: 40/40 sin fallas.
 **El precio:** el retardo de entrada de cada pantalla ≈ su ida y vuelta (p. ej. 100 ms de ida → ~200 ms en los minijuegos).
 
+**La pantalla real** (`scripts/e2e-isla-red-sala.mjs`, Asus, 23-12 10:55, `WSR_LAG_MS=100` `WSR_JITTER_MS=20`): menú → «En línea» →
+crear sala → la otra entra con el código y queda lista → «Comenzar» → partida con el simulador detrás de `?isla=simulador,enlinea`
+hasta «Fin de la partida» → «Volver a la sala». Chrome con teclado (Enter sostenido) + WebKit iPhone 15 apaisado con el botón A táctil
+sostenido: en la sala «Tu control» y el ping de las dos; la partida llegó al fin en las dos (85 s), el servidor escribió el resultado
+por consenso (ranking: 1 partida por cuenta, un solo ganador), 0 desvíos, 0 excepciones.
+
 ## Pendiente
 - Medir en el A18 (`neo-iphone`) el wasm con la red: ms por cuadro con rollback y memoria de los puntos (punto cada 2 o cada 1).
 
