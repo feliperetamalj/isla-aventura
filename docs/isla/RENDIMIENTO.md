@@ -118,19 +118,39 @@ JSC recogen los 6 REL descargados. Footprint en jsc con GC (incluye ~163 MB de a
 | 33 000 | 771 MB | 583 MB |
 | 39 000 (tablero recargado) | 776 MB | 676 MB |
 
-La memoria queda en base + REL activo y ya no crece con cada minijuego nuevo. Sin la caché del arnés: ~400–520 MB. El pico de
-~800 MB es el arranque del arnés (carga todos los archivos a la vez); en el navegador el disco llega por partes.
+La memoria queda en base + REL activo; ya no se acumula el código de cada minijuego. Sin la caché del arnés: ~400–520 MB. El pico
+de ~800 MB es el arranque del arnés (carga todos los archivos a la vez); en el navegador el disco llega por partes.
 
-Propuestas que quedaban (por orden de efecto; huellas iguales siempre):
-1. **Descargar el REL cuando el juego lo desenlaza** (OSUnlink): dejar su instancia inalcanzable (sacar sus funciones de la tabla y del
-   espacio global de símbolos: `dlopen` con `RTLD_LOCAL`, entradas de la tabla a `null`, olvidar el `LDSO`) para que JSC libere su
-   código y metadatos; volver a cargarlo si se vuelve a enlazar. Dueñas: isla-recomp (modules.cpp, parche 0006) e isla-vm.
-2. **Caché acotada en el trabajador web** (`createLazyFile` guarda cada trozo para siempre): presupuesto global (~32 MB) con
-   desalojo de lo menos usado; los `rel/*.wasm` se pueden soltar apenas se compilan. Dueña: isla-recomp (`trabajador.js`).
-3. Con 1 y 2: guion ≈ 440 MB de base + el REL activo (~75 MB por minijuego, ~250 MB tablero) + caché ≈ 600–700 MB.
-4. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
+**Muchas visitas (23-12 02:00):** sin un guion con 10–20 minijuegos, el arnés repite con rollback el tramo 26 700 → 28 500 (fin del
+tablero → mg446): cada vuelta descarga y recarga mr001, inst y mg446 (`ISLA_CICLOS=N:26700:28500`). Huella igual en las 20 vueltas;
+62 REL descargados, todos recogidos. Footprint en jsc con GC (incluye ~163 MB del arnés):
+
+| Vueltas | Descargar todo | Retener tablero + inst (`WP_REL_RETENER`) | Sin descarga (mismos REL, nunca se recargan) |
+|---|---|---|---|
+| 1 | 746 MB | 674 MB | 757 MB |
+| 10 | 904 MB | 707 MB | 664 MB |
+| 20 | 1076 MB | — | — |
+
+JSC retiene ~17 MB por vuelta en «WebKit malloc» (~6 MB por REL recargado; el código JIT queda plano, las instancias se recogen):
+es interno del motor, no una referencia nuestra (Emscripten no guarda el módulo). En una partida cada visita a un minijuego recarga
+tablero + inst + minijuego, así que 10–20 visitas suman ~170–340 MB sobre la base. Comparado con no descargar (cada minijuego distinto
+deja ~75 MB y el tablero 230 MB queda siempre), la descarga gana con holgura, pero **con 20 visitas la meta de 700 MB no se cumple
+todavía** en el arnés (~1,08 GB; en el navegador, sin los 163 MB del arnés y con la caché acotada, ~0,95 GB). Descartado: no es la tabla
+de funciones (una de 120 000 entradas pesa ~9 MB en jsc). **Es el compilador OMG de JSC**: con `--useOMGJIT=false`, 1/10 vueltas =
+761/790 MB (~3 MB por vuelta). No se arregla desde el sitio, pero sí recargando menos: **`WP_REL_RETENER=mr001,mr011,inst,loading`**
+(en el parche 2) deja siempre cargados el tablero e inst, que el juego vuelve a enlazar en cada visita, y descarga solo los
+minijuegos. Footprint en jsc con GC: **1/10 vueltas = 674/707 MB** (+3,7 MB por visita, contra +17 al descargar todo); huella
+igual. Extrapolado a 20 visitas: ~745 MB en el arnés, **~615 MB en el navegador** (sin los 163 MB del arnés, con la caché acotada).
+Recomendado para el build web: `WP_REL_RETENER: 'mr001,mr011,inst,loading'` en el ENV de `crearIsla`.
+
+Estado de las propuestas (huellas iguales siempre):
+1. **Descargar el REL al desenlazarlo**: hecho, `rend/2-descargar-rel.patch` con `WP_REL_RETENER`; falta que isla-recomp lo integre.
+2. **Caché acotada en el trabajador web**: módulo listo (`web/app/isla/recomp/cache-acotada.js`); falta el enganche en `trabajador.js`.
+3. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
 
 ## Pendiente
-- Caché acotada en `trabajador.js` (después del plan B de isla-gx) y medir en Safari del iPhone con el build web.
+- Caché acotada: módulo listo en `web/app/isla/recomp/cache-acotada.js` (prueba `rend/probar-cache-acotada.mjs`); falta el enganche
+  de 3 líneas en `trabajador.js` (reservado por isla-recomp) y medir en Safari del iPhone con el build web.
+- `WP_REL_RETENER` en el ENV de `crearIsla` (isla-recomp) y medir la partida completa en Safari del iPhone.
 - Memoria real en Safari del iPhone con el build web.
 - wasm-opt -O3 del monolito de 10 REL no cabe en el tope de 8 GB (~8,3 GB): se mide con enlace -O1 y se compara relativo.

@@ -37,7 +37,10 @@ if (ciclos) {
   // ISLA_CICLOS=N:desde:hasta — juega hasta «desde», guarda un punto y repite N veces «desde → hasta» volviendo al punto: cada vuelta
   // vuelve a cargar y descargar los REL del tramo (prueba de memoria de muchas visitas a minijuegos sin un guion largo)
   const [nc, desde, hasta] = ciclos.split(':').map(Number);
-  for (let i = 0; i < desde; i++) cuadro();
+  for (let i = 1; i <= desde; i++) {
+    cuadro();
+    if (i % 1500 === 0 && extra.includes('ISLA_GC=1')) { await new Promise((ok) => setTimeout(ok, 0)); if (jsc) fullGC(); else globalThis.gc?.(); }
+  }
   let punto = M._wp_guardar();
   for (let v = 1; v <= nc; v++) {
     for (let i = desde; i < hasta; i++) cuadro();
