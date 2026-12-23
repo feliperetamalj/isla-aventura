@@ -9,12 +9,13 @@ from firmas_dsy import dol_leer
 from probar_openmess import Rama
 
 
-def probar(raiz):
-    r = Rama(raiz / 'x/rel/boot.rel')
+def preparar(raiz, modulo):
+    r = Rama(raiz / f'x/rel/{modulo}.rel')
     leer = dol_leer(raiz / 'disc/sys/main.dol')
     for inicio, fin in [(0x80066cd0, 0x80066cdc), (0x800699d0, 0x80069a3c),
                         (0x80071fe0, 0x8007201c), (0x802f6c80, 0x802f6c88),
-                        (0x8006b710, 0x8006b730)]:
+                        (0x8006b710, 0x8006b730), (0x80067390, 0x80067398),
+                        (0x801c83b8, 0x801c83d0)]:
         r.cpu.mem_write(inicio, b''.join(pack('>I', leer(p)) for p in range(inicio, fin, 4)))
     r.reg(2, 0x802fe900)
     r.reg(13, 0x802fd440)
@@ -23,6 +24,11 @@ def probar(raiz):
     pads = [0x10003000 + i * 0x100 for i in range(4)]
     r.cpu.mem_write(0x80246d04, pack('>II', vector, 4))
     r.cpu.mem_write(vector, pack('>4I', *pads))
+    return r, tarea, pads
+
+
+def probar(raiz):
+    r, tarea, pads = preparar(raiz, 'boot')
 
     def esperar(cpu, *_):
         nonlocal esperas
@@ -46,5 +52,31 @@ def probar(raiz):
     print('12 casos de boot, 4 canales con flanco temprano, tardío o solo A sostenido')
 
 
+def probar_menu(raiz):
+    r, objeto, pads = preparar(raiz, 'menu')
+
+    def sondear(mascara):
+        for i, pad in enumerate(pads):
+            r.cpu.mem_write(pad + 0x98, pack('>i', 0 if mascara & (1 << i) else -1))
+        r.iniciar(0x8033d460, objeto)
+        r.hasta(0x8033d520)  # Antes del dibujo de los cuatro iconos.
+        return r.cpu.mem_read(objeto + 8, 1)[0]
+
+    for mascara in range(16):
+        r.cpu.mem_write(objeto + 12, bytes(16))
+        assert sondear(mascara) == mascara
+        r.iniciar(0x8033d6b0, objeto)
+        r.hasta(0x10000010)
+        assert r.reg(3) == next((i for i in range(4) if not mascara & (1 << i)), 4)
+
+    # Al perder los tres últimos canales el menú conserva sus bits medio segundo.
+    assert sondear(15) == 15
+    for _ in range(30):
+        assert sondear(1) == 15
+    assert sondear(1) == 1
+    print('16 máscaras de conexión del menú y 30 sondeos de margen a 60 Hz')
+
+
 if __name__ == '__main__':
     probar(Path.home() / 'WiiPartyRE')
+    probar_menu(Path.home() / 'WiiPartyRE')
