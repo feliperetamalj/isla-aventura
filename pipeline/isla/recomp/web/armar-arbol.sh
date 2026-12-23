@@ -14,6 +14,7 @@ PARCHES=(
   gl/0003-webgl2-render.patch                                                                    # isla-gx
   audio/0001-audio-anillo-wasm.patch                                                              # isla-sonido
   rend/1-memoria-fija.patch                                                                      # isla-rend
+  rend/2-descargar-rel.patch                                                                     # isla-rend (descargar REL; WP_REL_RETENER)
   parches/0008-nand-semilla.patch                                                                # isla-recomp
 )
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }

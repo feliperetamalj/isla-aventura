@@ -12,6 +12,7 @@ const ENV = {
   WP_HEADLESS: '1',
   WP_SAVE_BACKUPS: '0',
   WP_REL_DIR: '/rel',
+  WP_REL_RETENER: 'mr001,mr011,inst,loading',   // REL que no se descargan al desenlazarse (rend/2: memoria del iPhone)
 };
 
 export async function crearIsla({

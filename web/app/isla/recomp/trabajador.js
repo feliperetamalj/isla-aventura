@@ -7,6 +7,7 @@
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
+import { crearCacheAcotada } from './cache-acotada.js';
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
@@ -17,6 +18,7 @@ let M = null;
 let entradaPtr = 0;
 let audioPtr = 0;
 let grabador = null;
+const acotar = crearCacheAcotada();   // los trozos leídos del disco no crecen sin límite en una partida larga (isla-rend)
 let firmaGuardado = null;
 
 // el juego escribe /tmp/wiiparty.bin y lo renombra: cambia el inodo o la fecha del definitivo
@@ -34,7 +36,7 @@ function carpeta(ruta) {
 }
 
 function perezoso(ruta, url) {
-  M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false);
+  acotar(M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents);
 }
 
 function huella() {
