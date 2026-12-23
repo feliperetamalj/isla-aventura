@@ -197,7 +197,8 @@ for (const c of casos) {
 function salaDeDos() {
   let t = 1_000_000;
   const handlers = new Map(), hooks = { close: [] }, fines = [];
-  const hub = { on: (k, fn) => handlers.set(k, fn), send: () => {}, allow: () => true, profileOf: (id) => ({ username: `u${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [] };
+  const enviados = [];
+  const hub = { on: (k, fn) => handlers.set(k, fn), send: (c, msg) => enviados.push(msg), allow: () => true, profileOf: (id) => ({ username: `u${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [] };
   const isla = createIslaSalas({ hub, db: { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 1 }) }) }, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
   const [a, b] = [1, 2].map((userId) => ({ userId, ws: { open: true } }));
   const m = (tipo, conn, msg = {}) => handlers.get(tipo)(conn, msg);
@@ -206,8 +207,23 @@ function salaDeDos() {
   m('il.join', b, { code }); m('il.ready', b); m('il.start', a);
   const sala = isla.sala(code);
   const ir = (f) => { t = sala.startsAt + (f + 8.5) * DT; isla.avanzar(code); };
-  return { a, b, m, sala, ir, fines, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
+  return { a, b, m, sala, ir, fines, enviados, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
 }
+
+test('nivel de la CPU: lo elige el anfitrión en la sala y llega a todas en il.start', () => {
+  const s = salaDeDos();
+  assert.equal(s.sala.start.nivel, 1, 'por omisión');
+  s.m('il.leave', s.b); s.m('il.leave', s.a);
+  s.m('il.create', s.a, { visibility: 'private' });
+  s.enviados.length = 0;
+  s.m('il.nivel', s.a, { nivel: 2 });
+  assert.equal(s.enviados.find((x) => x.t === 'il.state').sala.nivel, 2);
+  for (const nivel of [3, -1, 1.5, '2']) assert.throws(() => s.m('il.nivel', s.a, { nivel }), undefined, `nivel ${nivel}`);
+  s.m('il.join', s.b, { code: s.enviados.find((x) => x.t === 'il.state').sala.code });
+  assert.throws(() => s.m('il.nivel', s.b, { nivel: 0 }), undefined, 'solo el anfitrión');
+  s.m('il.ready', s.b); s.enviados.length = 0; s.m('il.start', s.a);
+  assert.equal(s.enviados.find((x) => x.t === 'il.start').nivel, 2);
+});
 
 // isla-re-astra 23-12 04:54: si quienes faltan por votar el final se van o se cortan DESPUÉS del voto de las demás, la sala cierra igual
 for (const corte of [false, true]) {

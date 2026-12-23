@@ -63,11 +63,11 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 
 ## Protocolo (`il.*`)
 Cliente → servidor: `il.create {visibility}`, `il.join {code}`, `il.leave`, `il.list`, `il.ready {ready}`, `il.invite {username}`,
-`il.ping {rtt}`, `il.start` (anfitrión), `il.in {partida, d: [[f, hex], …] (≤ 8)}`, `il.h {partida, f, h}`, `il.snap {partida}`,
+`il.ping {rtt}`, `il.nivel {nivel}` (anfitrión, en la sala: 0 Novato, 1 Intermedio por omisión, 2 Avanzado), `il.start` (anfitrión), `il.in {partida, d: [[f, hex], …] (≤ 8)}`, `il.h {partida, f, h}`, `il.snap {partida}`,
 `il.pausa {partida, pausa}`, `il.falta {partida, f}`, `il.listo {partida}`, `il.fin {partida, f, r}`.
 
 Servidor → cliente: `il.state {sala}`, `il.pings`, `il.salas {salas, mia}`, `il.left`, `il.invited`, `il.start {partida, seed, startsAt,
-holgura, cada, humanos, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
+holgura, cada, humanos, nivel, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
 `il.in {partida, s, d}`, `il.mov {partida, de, a}`, `il.cf {partida, f, a, l}`, `il.desvio {partida, f}`, `il.sube {partida}`,
 `il.snap {partida, f, regs, a, startsAt, pausa}`, `il.espera | il.vuelve | il.sale {partida, s}`, `il.pausa {partida, f, motivo} | {votos, quiere}`,
 `il.sigue {partida, startsAt}`, `il.fin {partida, motivo: 'fin'|'abandono', resultado}`. `WSR_ISLA_RED=0` lo apaga.
@@ -98,6 +98,10 @@ red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
 - **Avisos**: la pantalla recibe `{ tipo: 'red', aviso: { tipo, s } }` (corte, espera, vuelve, sale, desvío, carga, pausa, voto).
 - **Arranque directo** (ESTADO-WASM § 4): las pantallas piden lo mismo (`shell/arranque.js`); la red avisa `{ tipo: 'arranque', estado }`
   al cambiar y no suena hasta que el tablero (`mr001`) está enlazado. Quien vuelve con un estado exportado no lo pide.
+
+**Pantalla lenta** (23-12, juego real v5 en el tablero): cada paso de la red corre a lo más los cuadros que caben en ~100 ms (mínimo 2,
+máximo 30) y dibuja el último; el temporizador de «pantalla dormida» cuenta desde que el paso termina (antes, un paso de más de 200 ms
+mandaba la entrada quieta del propio jugador). En línea `play.js` pide un paso por refresco.
 
 ## Costo del rollback (23-12)
 isla-vm midió (22-12 22:16) que con entrada analógica la predicción falla siempre y se rehacían ~5,5 cuadros por cuadro: no cabe en el

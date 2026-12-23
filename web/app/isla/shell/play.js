@@ -214,7 +214,9 @@ export function renderIslaPlay(app, params = {}) {
         if (await isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
         cargando.hidden = true;
         cuadro++;
+        if (enLinea) { acum %= CUADRO_MS; }   // la red decide cuántos cuadros corre: un paso por refresco
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
+        if (enLinea) break;
       }
     } catch (e) { fallo(e); } finally { ocupado = false; }
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa

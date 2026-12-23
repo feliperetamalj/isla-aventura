@@ -13,7 +13,7 @@ export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los mi
 export const OBJETIVO = { minijuego: 2, tablero: 0 };
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
-const PASOS_MAX = 30, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
+const PASOS_MAX = 30, PASO_MS = 100, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
 const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16); return s; };
 
 // Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
@@ -46,6 +46,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   const handlers = new Map();
   const emit = (t, m) => (handlers.get(t) ?? []).forEach((fn) => { try { fn(m); } catch (e) { console.error(e); } });
   let esperando = reanudar, cargando = null, cerrada = false, soyCpu = false, ultimo = null, ultimoF = -1, perdidos = -1, ultimoPaso = 0, snapAt = -Infinity;
+  let tope = PASOS_MAX;   // cuadros por paso: los que caben en PASO_MS en esta pantalla (se dibuja uno por paso)
   let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
   const cola = [], porComparar = [], pendientes = [], enEspera = [];
   const send = (m) => { if (ws.state === 'open') ws.send(m); };
@@ -113,9 +114,12 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
     // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
     const debe = P + 1 - rb.cuadro;
-    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > 3 ? debe - 2 : 1), rb.cuadro + PASOS_MAX);
+    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > 3 ? debe - 2 : 1), rb.cuadro + tope);
     if (hasta - rb.cuadro > 1) dbg.saltos++;
+    const t0 = now();
     const r = rb.avanzar(hasta);
+    const hechos = rb.cuadro - antes[0] + rb.stats.cuadrosRehechos - antes[1], ms = now() - t0;
+    if (hechos > 0) tope = ms > 0 ? Math.max(2, Math.min(PASOS_MAX, Math.floor((PASO_MS * hechos) / ms))) : PASOS_MAX;
     // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
     const c = (dbg.costo[modo ?? 'tablero'] ??= [0, 0]); c[0] += rb.cuadro - antes[0]; c[1] += rb.stats.cuadrosRehechos - antes[1];
     if (r === 'viejo') { pedirSnap(); return; }
@@ -193,7 +197,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   return {
     yo, n, dbg, rb, sim,
     on(t, fn) { if (!handlers.has(t)) handlers.set(t, []); handlers.get(t).push(fn); },
-    paso() { ultimoPaso = now(); avanzar(); },
+    paso() { avanzar(); ultimoPaso = now(); },   // al terminar: un paso lento no es una pantalla dormida (el temporizador mandaba la entrada quieta)
     get enPausa() { return pausa; },
     // pausa entre turnos (el anfitrión decide solo; los demás votan). La pantalla decide si el juego está entre turnos
     pausa(quiere = true) { send({ t: 'il.pausa', partida: partidaId, pausa: quiere }); },

@@ -18,6 +18,7 @@ import { fail, readBody } from '../http.js';
 import { parseMii } from '../auth.js';
 import { crearEstadisticasIsla } from './estadisticas.js';
 import { hexValido, NEUTRO, quieto } from '../../web/app/isla/net/rollback.js';
+import { NIVEL_BASE, NIVEL_POR_OMISION } from '../../web/app/isla/shell/arranque.js';
 
 export const VISIBILITIES = ['friends', 'public', 'private'];
 export const MAX_JUGADORES = 4;
@@ -51,7 +52,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   const playerOf = (sala, userId) => sala.players.find((p) => p.userId === userId) ?? null;
   const hostOf = (sala) => sala.players.find((p) => p.userId === sala.hostId) ?? null;
   const stateOf = (sala) => ({
-    code: sala.code, visibility: sala.visibility, status: sala.status, partida: sala.partida, host: hostOf(sala)?.username ?? null, maxJugadores: MAX_JUGADORES,
+    code: sala.code, visibility: sala.visibility, status: sala.status, partida: sala.partida, host: hostOf(sala)?.username ?? null, maxJugadores: MAX_JUGADORES, nivel: sala.nivel,
     players: sala.players.slice().sort((a, b) => a.seat - b.seat).map((p) => ({ username: p.username, name: p.name, mii: p.mii, seat: p.seat, ready: p.ready })),
   });
   const sendTo = (p, msg) => { if (p.conn && p.conn.ws?.open !== false) hub.send(p.conn, msg); };
@@ -230,7 +231,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (!VISIBILITIES.includes(visibility)) wsFail('mensaje_invalido', 'visibility debe ser friends, public o private.');
     if (!hub.allow(conn, 'il.create', 10, 60_000)) wsFail('demasiados_intentos', 'Espera un poco antes de crear otra sala.');
     leave(conn.userId);
-    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId };
+    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId, nivel: NIVEL_POR_OMISION };
     const me = profileOf(conn); me.seat = 0;
     sala.players.push(me);
     byCode.set(sala.code, sala); byUser.set(conn.userId, sala);
@@ -263,6 +264,15 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const sala = requireSala(conn);
     if (sala.status !== 'lobby') return;
     playerOf(sala, conn.userId).ready = msg.ready !== false;
+    pushState(sala);
+  });
+  // nivel de la CPU del juego: el mismo para todas las pantallas (va en il.start); en línea hasta el que trae el juego sin desbloquear
+  hub.on('il.nivel', (conn, msg = {}) => {
+    const sala = requireSala(conn);
+    if (sala.hostId !== conn.userId) wsFail('solo_anfitrion', 'Solo el anfitrión elige el nivel.');
+    if (!Number.isInteger(msg.nivel) || msg.nivel < 0 || msg.nivel > NIVEL_BASE) wsFail('mensaje_invalido', 'Ese nivel no existe.');
+    if (sala.status !== 'lobby') return;
+    sala.nivel = msg.nivel;
     pushState(sala);
   });
   hub.on('il.ping', (conn, msg = {}) => {
@@ -304,7 +314,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set();
     sala.foto = null; sala.sube = null; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
-    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h,
+    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel,
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
     todos(sala, sala.start);
     pushState(sala);

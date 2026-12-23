@@ -11,6 +11,7 @@ import { pingChip } from '../../shell/pingChip.js';
 import { getPairing } from '../../shell/pairing.js';
 import { invitable, presenceText } from '../../shell/friends.js';
 import { panelCrear, panelCodigo, panelSalas, VIS } from '../../shell/online.js';
+import { NIVELES, NIVEL_BASE } from '../shell/arranque.js';
 
 const N = 4;
 const nombre = (p) => p?.name || p?.username || '—';
@@ -90,11 +91,18 @@ function vistaSala(app, { listo, comenzar }) {
   const puestos = h('div', { 'data-isla-puestos': '', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(168px,100%),1fr))', gap: 'var(--s3)' } }, cajas);
   const aviso = h('p.meta', { 'aria-live': 'polite', style: { textAlign: 'center', margin: 0 } }, 'Conectando…');
   const accion = h('button.btn.btn--sky', { type: 'button', disabled: true, 'data-isla-accion': '' }, 'Esperando…');
+  // nivel de la CPU: lo elige el anfitrión, las demás lo ven; sin asientos libres no hay CPU
+  const niveles = NIVELES.slice(0, NIVEL_BASE + 1).map((texto, n) => h('button.btn.btn--small', { type: 'button', 'data-isla-nivel': n,
+    style: { minHeight: '44px' }, onclick: () => app.ws.send({ t: 'il.nivel', nivel: n }) }, texto));
+  const quienElige = h('p.meta', { style: { textAlign: 'center', margin: 0 } });
+  const panelNivel = h('section.panel', { hidden: true, style: { display: 'grid', gap: '12px' } }, h('h2.section-title', 'Nivel de la CPU'),
+    h('div', { role: 'group', 'aria-label': 'Nivel de la CPU', style: { display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' } }, niveles), quienElige);
   const el = h('main.screen.wii-bg', { 'data-isla-sala': '' }, topbar(app, { title: 'Sala de Isla Aventura', iconSvg: I.globe }),
     stagger(h('div.page',
       h('section.panel', { style: { display: 'grid', gap: '12px' } }, h('div.lobby-code', etiqueta, codigo, copiar)),
       h('section.panel', { style: { display: 'grid', gap: '12px' } }, h('h2.section-title', 'Jugadores'), puestos, aviso,
         h('div', { style: { display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' } }, accion)),
+      panelNivel,
       control.el,
       h('section.panel', { style: { display: 'grid', gap: '12px' } }, h('h2.section-title', 'Invitar amigos'), amigos))));
   function pintar() {
@@ -119,6 +127,9 @@ function vistaSala(app, { listo, comenzar }) {
     }
     const faltan = sala.players.filter((p) => p.username !== sala.host && !p.ready).length;
     const libres = N - sala.players.length;
+    panelNivel.hidden = !libres;
+    niveles.forEach((b, n) => { b.setAttribute('aria-pressed', String(n === sala.nivel)); b.classList.toggle('btn--sky', n === sala.nivel); b.classList.toggle('btn--light', n !== sala.nivel); b.disabled = !host; });
+    quienElige.textContent = host ? 'Vale para los asientos que juegue la CPU.' : 'Lo elige el anfitrión.';
     etiqueta.textContent = 'Código de la sala · ' + VIS[sala.visibility].label;
     codigo.textContent = sala.code;
     copiar.disabled = false;
