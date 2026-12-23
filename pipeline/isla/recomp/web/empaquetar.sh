@@ -16,4 +16,9 @@ while read -r m; do cp "$U/rel/$m.wasm" "$A/recomp-isla/rel/"; done < "$T/wasm.t
 (cd "$A/recomp-isla/rel" && ls *.wasm | sed 's/\.wasm$//' | json > lista.json)
 while read -r f; do mkdir -p "$A/disco-isla/$(dirname "$f")"; ln "$DISCO/$f" "$A/disco-isla/$f"; done < "$T/archivos.txt"
 (cd "$A/disco-isla" && find . -type f | sed 's|^\./||' | sort | json > manifiesto.json)
+# .br precomprimidos para lo que se pide entero (server/static.js los sirve si el navegador acepta br); los REL y el disco se leen
+# por rangos y van sin comprimir
+for f in "$A/recomp-isla/wiiparty.wasm" "$A/recomp-isla/wiiparty.js" "$A/recomp-isla/rel/lista.json" "$A/disco-isla/manifiesto.json"; do
+  brotli -q 9 -f -o "$f.br" "$f"
+done
 echo "recomp-isla: $(ls "$A/recomp-isla/rel"/*.wasm | wc -l) REL, $(du -sh "$A/recomp-isla" | cut -f1); disco-isla: $(wc -l < "$T/archivos.txt") archivos, $(du -sh "$A/disco-isla" | cut -f1)"

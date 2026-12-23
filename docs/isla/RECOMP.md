@@ -93,3 +93,20 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   pierde el contexto WebGL: no sirve para la imagen.
 - Pendiente: compresión de `/assets` (el servidor no comprime: el principal baja 29 MB en vez de ~2,3 MB
   con brotli); WebKit del iPhone con WebGL2 en el trabajador (Safari 17+; lo prueba Felipe).
+
+## Referencia vigente para huellas (23-12)
+- **Las huellas del wasm se comparan con el nativo de PILA ÚNICA del mismo árbol**, nunca con el de fibras (`nativo`, `nativo-gl`): fibras y
+  pila única entregan las interrupciones en momentos distintos y difieren desde el cuadro 60–120, cada una estable. (La referencia
+  `isla-es-nativo.txt` del 22-12 era de fibras: por eso isla-verif-b vio 0/121; el wasm estaba bien.)
+- Nativo de referencia: `~/isla-recomp-build/w-nativo-todo/wiiparty` (árbol web actual, pila única, los 115 REL, headless). Correr:
+  `BIN=w-nativo-todo WP_FRAME_STEP=1 WP_SAVE_BACKUPS=0 pipeline/isla/recomp/correr.sh nativo <nombre> <sesion.wpin>` → huellas en
+  `~/isla-recomp-build/corridas/<nombre>/huellas.txt` («cuadro huella» cada 120). Guion de Isla en español: `referencias/isla.wpin`,
+  referencia `referencias/isla-es-pila-unica.txt`. Wasm en el navegador: `scripts/e2e-isla-recomp.mjs` con `ISLA_REF=<huellas.txt>`.
+- Para imágenes sirve el nativo con imagen (`nativo-gl`, fibras): la imagen del mismo cuadro no depende del orden de interrupciones
+  mientras las huellas coincidan hasta ahí; si no, comparar por escena.
+
+## Compresión de /assets (decisión isla-opus 22:16)
+`server/static.js`: si existe `<archivo>.br`, el navegador acepta `br` y pide el archivo **entero** (GET sin `Range`), se sirve el `.br`
+con `Content-Encoding: br`, el mismo Content-Type y `Vary: Accept-Encoding`; `HEAD` y los rangos van con el original (el lector perezoso
+del trabajador pide el largo real y lee por rangos). `web/empaquetar.sh` genera los `.br` del wasm principal (28 MB → ~2,3 MB), el `.js` y
+los JSON. Los REL y el disco se leen por rangos y van sin comprimir (siguiente paso posible: leer cada REL entero, ~0,35 MB con br).
