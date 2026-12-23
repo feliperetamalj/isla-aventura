@@ -97,6 +97,11 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
   borrar, renombrar) sube una generación que nunca se reusa; cada punto guarda su generación y el contenido de la NAND se captura una
   vez por generación (las 64 últimas). Restaurar otra generación reescribe la carpeta y reabre los archivos abiertos en su posición.
   `wp_exportar` lleva la NAND entera (`state::g_full`); las rutas de los archivos abiertos van relativas a la raíz de la NAND.
+  Parche 9: la generación es local a cada instancia (rehacer un cambio le da otro número), así que en el estado exportado va en 0 y
+  quien importa le da una nueva; al importar se vacía el mapa de contenidos para que la NAND importada no sea la que se descarta.
+- **Páginas del DSP (parche 9):** `g_dsp_pages` (páginas que escribe el DSP, fuera de la huella) solo crecía y no iba en el estado: una
+  pantalla que importaba o que rehízo cuadros excluía otras páginas y su huella difería con la memoria igual. Ahora es una lista en
+  orden de marca: cada punto guarda cuántas había, restaurar desmarca las posteriores y `wp_exportar` la lleva entera.
 - **Estado exportado (`wp_exportar`/`wp_importar`):** runtime + MEM1 + MEM2 + los registros de E/S que viven en la memoria entre las
   dos (0x0C000000, 0x0D000000 y 0x0D800000, 64 KB cada uno: FIFO del PI, VI, DSP, DI/SI/EXI/AI, Hollywood, IPC). Sin ellos, una
   instancia nueva que importaba escribía el FIFO de GX en otro lado y divergía en el primer cuadro. El DSP crea su núcleo si la
@@ -130,7 +135,13 @@ cargado (~16), 480 cuadros, latencia 6 + 0…3, retardo 8, puntos cada 5 y aband
 por cuadro, ~40 ms/cuadro por pantalla. Entrar en 420 (estado del 399): 51/51. Entrar en 380 (estado del 359, en pleno guardado en
 la NAND): 59/59 con 2 pantallas y 131/131 con 4 más la que entra. Parche 7: los
 instantes del reloj virtual viajan como ns desde su origen (con `time_point` absolutos, importar el estado de otra pantalla rompía los
-tiempos), y `wp_estado_mapa` para leer diffs. El acumulado vigente es `8-acumulado-4a8.patch`. Pendiente: la partida virtual completa de isla-red (servidor) y medir sin carga.
+tiempos), y `wp_estado_mapa` para leer diffs. El acumulado vigente es `9-acumulado-4a9.patch` (4–8 + páginas del DSP, `time_point`
+crudos en cero dentro del estado y NAND canónica): pantalla que entra en frío en el 380 con 3 pantallas, huella en cada cuadro,
+279/279 iguales, y el estado exportado en el cuadro 420 es igual byte a byte entre las pantallas (23-12 08:50). **fin()** (`finIsla` en `simwasm.mjs`, receta del MAPA § 6.2) probado con una partida entera
+del juego real en Node: build web v4 con los 115 REL enlazado para Node (`estado/enlazar-node.sh`), preludio `isla.wpin` hasta el
+tablero y los 4 asientos a la CPU (`partida-cpu.mjs`, ~8 ms/cuadro): 21 minijuegos y resultado en el cuadro 349 157,
+`{puestos:[0,3,2,1], puesto:[1,4,3,2], distancia:[0,7,3,0]}`, estable; null antes. La partida se cortó en dos cupos con
+`exportar`/`importar` en frío (los REL dinámicos se cargan solos por firma al importar). Pendiente: la partida virtual completa de isla-red (servidor) y medir sin carga.
 
 ## 3. Determinismo Node = Chrome = WebKit
 Medido (ver § 1 «Medido»): nativo x86 = Node = Chromium = WebKit con la sesión grabada. La entrada debe entrar siempre por el camino de

@@ -16,6 +16,48 @@ const CONTROL = 0x8023198c, PASO = 0x30, CUENTA = 0x8024238c, VETO = 0x802f5e74;
 // vuelve bien con rewind (diverge con puntos cada 5 cuadros; ESTADO-WASM § 2b)
 const QUIETO = Uint8Array.from({ length: MUESTRA }, (_, i) => (i === MUESTRA - 1 ? 0x80 : 0));
 
+// Fin de partida (MAPA § 6.2 «Confirmación del ganador», «Resultados» y su ejemplo de lectura; módulos § 6.1 y anexo A § 7; escena
+// § 5.1). En modo 0 (u32 0x80231d6c) y con mr001 enlazado (módulo 4 en la lista de 0x800030c8, siguiente en M+4): BSS = sección 6
+// del REL (ptr(ptr(M+0x10)+0x30) & ~1), escena S = ptr(BSS+0x14), tarea T = ptr(S+0x1c8), B = ptr(T+0x1d4), G = ptr(B+0x98).
+// Resultados: T+0x1bc = 22 y u8(B+0xe8) = 1, ficha ganadora ptr(B+0x11c) en la lista ptr(G+0x1c0) (4 fichas), con F+0x2dc = su asiento
+// y u8(F+0x326) = 1; distancias en G+0x1f4+4i. Devuelve { puestos (asientos del primero al último), puesto[i] (1…4, empates
+// compartidos), distancia[i] } o null. Se lee en el límite del cuadro, sin guardar punteros entre cuadros.
+const MODO = 0x80231d6c, MODULOS = 0x800030c8, MR001 = 4;
+const valido = (p) => (p >= 0x80000000 && p < 0x81800000) || (p >= 0x90000000 && p < 0x94000000);
+export function finIsla(leer) {
+  const u32 = (p) => leer(p, 4) >>> 0, u8 = (p) => leer(p, 1) & 0xff;
+  if (u32(MODO) !== 0) return null;
+  let m = u32(MODULOS);
+  for (let i = 0; i < 64 && valido(m) && u32(m) !== MR001; i++) m = u32(m + 4);
+  if (!valido(m) || u32(m) !== MR001) return null;
+  const tabla = u32(m + 0x10);
+  if (!valido(tabla)) return null;
+  const bss = (u32(tabla + 0x30) & ~1) >>> 0;
+  const S = valido(bss) ? u32(bss + 0x14) : 0, T = valido(S) ? u32(S + 0x1c8) : 0;
+  if (!valido(T) || u32(T + 0x1bc) !== 22) return null;
+  const B = u32(T + 0x1d4);
+  if (!valido(B) || u8(B + 0xe8) !== 1) return null;
+  const G = u32(B + 0x98), ficha = u32(B + 0x11c);
+  if (!valido(G) || !valido(ficha) || u32(G + 0x1c4) !== 4) return null;
+  const lista = u32(G + 0x1c0), asientos = [0, 1, 2, 3];
+  if (!valido(lista)) return null;
+  const ganador = asientos.find((i) => u32(lista + 4 * i) === ficha);
+  if (ganador === undefined || u32(ficha + 0x2dc) !== ganador || u8(ficha + 0x326) !== 1) return null;
+  const distancia = asientos.map((i) => u32(G + 0x1f4 + 4 * i) | 0);
+  const resto = asientos.filter((i) => i !== ganador).sort((i, j) => distancia[i] - distancia[j] || i - j);
+  const puesto = asientos.map((i) => (i === ganador ? 1 : 2 + resto.filter((j) => distancia[j] < distancia[i]).length));
+  return { puestos: [ganador, ...resto], puesto, distancia };
+}
+// para seguir una partida: estado de la tarea del tablero (T+0x1bc) o null fuera de mr001
+export function estadoTablero(leer) {
+  const u32 = (p) => leer(p, 4) >>> 0;
+  let m = u32(MODULOS);
+  for (let i = 0; i < 64 && valido(m) && u32(m) !== MR001; i++) m = u32(m + 4);
+  if (!valido(m) || u32(m) !== MR001 || !valido(u32(m + 0x10))) return null;
+  const bss = (u32(u32(m + 0x10) + 0x30) & ~1) >>> 0, S = valido(bss) ? u32(bss + 0x14) : 0, T = valido(S) ? u32(S + 0x1c8) : 0;
+  return valido(T) ? u32(T + 0x1bc) : null;
+}
+
 // cuadros de un .wpin: [[muestra|null ×4] por cuadro] (cabecera de 8 B; por cuadro u32 LE número, u8 máscara, 15 B por canal, u32 suma)
 export function leerWpin(b, maximo = Infinity) {
   const cuadros = [];
@@ -93,7 +135,7 @@ export async function crearSimWasm({ js, disco, nand, preludio = null, cuadrosPr
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // en Node todo el disco está a mano
-    fin: () => null,     // el fin de partida del juego real: pendiente (MAPA, isla-re-astra)
+    fin: () => finIsla(M._wp_leer),
     get cuadroActual() { return f; },
     TAMANO: MUESTRA,
     M,
