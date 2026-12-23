@@ -4,10 +4,10 @@
 //   ind.destroy()
 import { B } from '../../shell/mando.js';
 import { stickAgita } from '../../shell/mando/isla.js';
+import { mapeoMando } from './mando.js';
 
 export const SEGUNDOS = 6;
 const NOMBRE_TECLA = Object.freeze({ A: 'Enter', B: 'Shift', 1: 'Z', 2: 'X' });
-const BOTON_MANDO = Object.freeze({ A: B.SUR, B: B.NORTE, 1: B.OESTE, 2: B.ESTE });
 
 // Partes del texto para un minijuego ({ pose, botones, mov } de tabla.js) y un control; [] en el tablero o con un control que se ve solo
 export function partesDe(min, control, boton = (i) => `Botón ${i}`) {
@@ -21,10 +21,10 @@ export function partesDe(min, control, boton = (i) => `Botón ${i}`) {
     if (min.mov.includes('inclinar')) p.push('Inclina: A D W S');
     if (min.mov.includes('girar')) p.push('Gira: Q E');
   } else if (control === 'gamepad') {
-    if (min.mov.includes('agitar')) p.push(`¡Agita! ${[...(min.botones.includes('A') ? [] : [boton(B.SUR)]), boton(B.R1), ...(stickAgita(min) ? ['stick derecho'] : [])].join(', ').replace(/, ([^,]+)$/, ' o $1')}`);
+    if (min.mov.includes('agitar')) p.push(`¡Agita! ${[...(min.botones.includes('A') ? [] : [boton(B.SUR)]), ...mapeoMando(min).agitar.map((i) => boton(i)), ...(stickAgita(min) ? ['stick derecho'] : [])].join(', ').replace(/, ([^,]+)$/, ' o $1')}`);
     if (min.pose === 'apuntar') p.push('Apunta con el stick derecho');
     if (min.botones.includes('cruz')) p.push('Cruceta o stick izquierdo');
-    for (const b of ['A', 'B', '1', '2']) if (min.botones.includes(b)) p.push(`${b}: ${boton(BOTON_MANDO[b])}`);
+    for (const b of ['A', 'B', '1', '2']) if (min.botones.includes(b)) p.push(`${b}: ${boton(mapeoMando(min)[b][0])}`);
     if (min.mov.includes('inclinar')) p.push('Inclina: stick derecho');
     if (min.mov.includes('girar')) p.push('Gira: stick derecho');
   }
@@ -48,7 +48,8 @@ export function montarIndicacion({ host, entrada, jugadores, doc = globalThis.do
   host.append(raiz);
   let reloj = 0, antes = '';
   const pintar = () => {
-    const lineas = jugadores.map((j) => ({ j, partes: partesDe(entrada.asiento(j.n).minijuego, j.control, j.boton) })).filter((x) => x.partes.length);
+    // en la pantalla de instrucciones ya está la guía (shell/guia.js): la indicación es para cuando se juega
+    const lineas = jugadores.map((j) => { const m = entrada.asiento(j.n).minijuego; return { j, partes: partesDe(m?.menu ? null : m, j.control, j.boton) }; }).filter((x) => x.partes.length);
     const clave = JSON.stringify(lineas.map((x) => [x.j.n, x.partes]));
     if (clave === antes) return;
     antes = clave;

@@ -13,6 +13,8 @@ import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
 import { montarTactil } from '../input/tactil.js';
 import { montarIndicacion } from '../input/indicacion.js';
+import { fisico } from '../input/mando.js';
+import { montarGuia } from './guia.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
@@ -83,8 +85,12 @@ export function renderIslaPlay(app, params = {}) {
   function conectarControles() {
     const teclas = [];
     // al empezar cada minijuego, una indicación corta de qué tecla o botón hace lo que pide (la pantalla táctil ya muestra los suyos)
-    const conIndicacion = asientos.flatMap((a, i) => (a.humano && (a.control === 'teclado' || (a.control === 'gamepad' && app.mandos)) ? [{ n: i + 1, control: a.control, boton: (b) => app.mandos?.botonDe?.(a.slot, b) ?? `Botón ${b}` }] : []));
+    const conIndicacion = asientos.flatMap((a, i) => (a.humano && (a.control === 'teclado' || (a.control === 'gamepad' && app.mandos)) ? [{ n: i + 1, control: a.control, boton: (b) => app.mandos?.botonDe?.(a.slot, fisico(app.mandos.familiaDe?.(a.slot), b)) ?? `Botón ${b}` }] : []));
     if (conIndicacion.length) { const ind = montarIndicacion({ host: el, entrada, jugadores: conIndicacion }); offs.push(() => ind.destroy()); }
+    // en la pantalla de instrucciones de cada minijuego: con qué se hace lo que pide, en el control de cada persona
+    const guia = montarGuia({ host: el, entrada, jugadores: asientos.flatMap((a, i) => (a.humano ? [{ n: i + 1, control: a.control,
+      mandoId: () => app.mandos?.gamepadDe?.(a.slot)?.id, familia: () => app.mandos?.familiaDe?.(a.slot) }] : [])) });
+    offs.push(() => guia.destroy());
     asientos.forEach((a, i) => {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
@@ -167,7 +173,7 @@ export function renderIslaPlay(app, params = {}) {
       if (escena === 'mr001') tableroVisto = true;
       if (hechoArranque && escena === 'mr001') { hechoArranque = false; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
       if (escena !== 'mr001') partidaNueva();
-      entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0);
+      entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0, escena === 'inst');
     }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));

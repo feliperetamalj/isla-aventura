@@ -19,6 +19,8 @@ test('mando: los nombres de los botones de esa familia; el stick derecho agita s
   assert.deepEqual(partesDe(rol('vertical', [], ['agitar']), 'gamepad', ps), ['¡Agita! ✕, R1 o stick derecho']);
   assert.deepEqual(partesDe(rol('vertical', ['A'], ['agitar']), 'gamepad', ps), ['¡Agita! R1 o stick derecho', 'A: ✕']);
   assert.deepEqual(partesDe(rol('vertical', ['A'], ['girar']), 'gamepad', ps), ['A: ✕', 'Gira: stick derecho']);
-  assert.deepEqual(partesDe(rol('lado', ['2', 'cruz']), 'gamepad', ps), ['Cruceta o stick izquierdo', '2: ○']);
+  assert.deepEqual(partesDe(rol('lado', ['2', 'cruz']), 'gamepad', ps), ['Cruceta o stick izquierdo', '2: □']);
+  assert.deepEqual(partesDe(rol('lado', ['1', '2']), 'gamepad', ps), ['1: □', '2: △']);
+  assert.deepEqual(partesDe(rol('vertical', ['A', 'B']), 'gamepad', ps), ['A: ✕', 'B: ○'], 'A y B: abajo y derecha, siempre');
   assert.deepEqual(partesDe(rol('vertical', ['A']), 'tactil'), [], 'la pantalla táctil ya muestra sus botones');
 });

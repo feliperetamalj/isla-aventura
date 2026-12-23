@@ -22,6 +22,11 @@ test('cada minijuego muestra solo lo que usa', () => {
   assert.deepEqual(controlesDe(rol('vertical', ['A', 'B'], ['agitar', 'inclinar'])), { palanca: 'inclinar', botones: ['A', 'B'], agitar: true, apuntar: false });
 });
 
+test('en la pantalla de instrucciones siempre hay A, B, cruceta y puntero para manejar el menú', () => {
+  const m = { ...rol('lado', ['1', '2']), menu: true };
+  assert.deepEqual(controlesDe(m), { palanca: 'cruz', botones: ['A', 'B', '1', '2'], agitar: false, apuntar: true });
+});
+
 test('la cruceta gana a inclinar y esta a girar cuando un minijuego pide varias', () => {
   assert.equal(controlesDe(rol('lado', ['cruz'], ['inclinar', 'girar'])).palanca, 'cruz');
   assert.equal(controlesDe(rol('lado', [], ['inclinar', 'girar'])).palanca, 'inclinar');

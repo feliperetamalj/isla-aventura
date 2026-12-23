@@ -17,7 +17,10 @@ const NOMBRE_BOTON = Object.freeze({ A: 'A', B: 'B', 1: 'ONE', 2: 'TWO' });
 export function controlesDe(min) {
   if (!min) return { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true, soloAgitar: false };
   const palanca = min.botones.includes('cruz') ? 'cruz' : min.mov.includes('inclinar') ? 'inclinar' : min.mov.includes('girar') ? 'girar' : null;
-  const botones = min.botones.filter((b) => b !== 'cruz'), agitar = min.mov.includes('agitar');
+  let botones = min.botones.filter((b) => b !== 'cruz');
+  const agitar = min.mov.includes('agitar');
+  // en la pantalla de instrucciones se practica y además se maneja el menú: A y B siempre, y cruceta si el minijuego no usa la palanca
+  if (min.menu) { botones = [...new Set(['A', 'B', ...botones])]; return { palanca: palanca ?? 'cruz', botones, agitar, apuntar: true, soloAgitar: false }; }
   return { palanca, botones, agitar, apuntar: min.pose === 'apuntar', soloAgitar: agitar && !palanca && !botones.length };
 }
 // Desplazamiento del dedo desde el centro (px) → −1…1, recortado al radio

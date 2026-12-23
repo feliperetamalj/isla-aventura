@@ -205,13 +205,14 @@ export function crearEntradaIsla({ asientos = 4, tabla = null } = {}) {
     get pose() { return salas[0].pose; },   // del asiento 1 (cada asiento tiene la suya: asiento(n).pose)
     fijarPose(p) { if (POSES.includes(p)) { for (const s of salas) s.pose = p; avisar(); } },
     // Minijuego en curso (n.º del disco) y rol de cada asiento (recomp/escena.js: un número para todos o [por asiento], null = mira): fija la pose y
-    // lo que muestran el celular, la pantalla táctil, el mando y el teclado; fijarMinijuego(null) = tablero / instrucciones / menús
-    fijarMinijuego(mg, rol = 0) {
+    // lo que muestran el celular, la pantalla táctil, el mando y el teclado; fijarMinijuego(null) = tablero / menús. menu = la pantalla de
+    // instrucciones de ese minijuego (se practica y además se maneja su menú: min.menu)
+    fijarMinijuego(mg, rol = 0, menu = false) {
       let alguno = false;
       salas.forEach((s, i) => {
         const r = Array.isArray(rol) ? rol[i] : rol;
         const m = mg == null || r == null ? null : sala.tabla?.minijuego(mg, r);   // sin tabla o con un minijuego que no está: como el tablero (de pie, botones)
-        s.min = m ? { mg, ...m } : null;
+        s.min = m ? { mg, ...m, ...(menu && { menu }) } : null;
         s.pose = m ? m.pose : 'vertical';
         alguno ||= !!m;
       });
