@@ -252,7 +252,7 @@ export function renderIslaPlay(app, params = {}) {
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
       const guardado = enLinea ? null : await cuenta.cargar();   // si no se puede leer, lanza: error con Volver (no se juega con una cuenta «nueva»)   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
       const miis = baseMiis(asientos);
-      const arranque = enLinea ? null : arranqueDe({ asientos, slots: miis.slots, nivel: params.nivel, maximo: nivelMaximo(guardado) });
+      const arranque = enLinea ? null : arranqueDe({ asientos, slots: miis.slots, nivel: params.nivel, maximo: nivelMaximo(guardado), nueva: guardado === null });   // guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
       const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed) { motor.isla.cerrar(); return; }

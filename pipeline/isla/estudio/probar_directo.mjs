@@ -95,7 +95,10 @@ try {
       terminado = true;
       break;
     }
-    assert.ok(estado === 1 || (estado === 2 && !bloqueado), 'Estado de arranque inesperado ' + estado);
+    if (estado !== 1 && (estado !== 2 || bloqueado)) {
+      const causa = { 3: 'fuera del punto de entrada', 4: 'nivel bloqueado', 5: 'Mii inválido' };
+      assert.fail(`Cuadro ${f}, estado ${estado} (${causa[estado] ?? 'inesperado'}), ${JSON.stringify(tarea)}`);
+    }
     if (estado === 2) hecho ||= f;
     if (sitio) for (const ev of vigilar()) {
       if (ev.tipo === 'escena' && ev.escena === 'mr001') escena = f;
@@ -132,7 +135,12 @@ try {
     assert.equal(leer(0x80231d78, 1), nivel);
     assert.equal(leer(0x802f5d50, 1), nivel);
     assert.equal(leer(0x802421ee, 1), limite);
-    assert.equal(leer(0x802f5e9c), slots.filter(s => s != null).length);
+    // Al elegir Experto o Maestro con CPU solo se actualiza su marca en RAM.
+    if (previo) for (const n of [3, 4]) {
+      const marca = 0x104a5 + n - 3;
+      assert.equal(leer(0x80231d68 + marca, 1), h < 4 && nivel === n ? 3 : previo[marca]);
+    }
+    assert.equal(leer(0x802f5e9c), new Set(slots.filter(s => s != null)).size);
     const fichas = [];
     for (let c = 0; c < 4; c++) {
       const ficha = 0x80231980 + 0x30 * c, id = leer(ficha + 16);
@@ -158,7 +166,9 @@ try {
     terminado = true;
     break;
   }
-  assert.ok(terminado, 'No se alcanzó el resultado esperado en 1350 cuadros');
+  if (!terminado) assert.fail('Sin resultado tras 1350 cuadros ' + JSON.stringify({
+    estado: M._wp_arranque_estado(), tarea: leerArranque(leer), inicio, intro, flancos,
+  }));
 } finally {
   process.chdir(cwd);
   rmSync(dir, { recursive: true, force: true });

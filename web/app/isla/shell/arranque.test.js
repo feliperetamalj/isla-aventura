@@ -32,7 +32,9 @@ test('nivelMaximo: Avanzado de base; Experto y Maestro según el byte +0x10486 d
 
 test('arranqueDe: una persona con su Mii en la ranura 5 y tres CPU', () => {
   const a = arranqueDe({ asientos: h(true, false, false, false), slots: [5, null, null, null], nivel: 2, maximo: 2 });
-  assert.deepEqual(a, { humanos: 1, nivel: 2, mii: [0x80000005, 0, 0, 0] });
+  assert.deepEqual(a, { humanos: 1, nivel: 2, mii: [0x80000005, 0, 0, 0], nueva: false });
+  assert.equal(arranqueDe({ asientos: h(true, false, false, false), slots: [null, null, null, null], nueva: true }).nueva, true, 'alta confirmada: cuenta leída sin guardado');
+  assert.equal(arranqueDe({ asientos: h(true, false, false, false), slots: [null, null, null, null], nueva: 'sí' }).nueva, false, 'solo un true explícito');
 });
 
 test('arranqueDe: los canales siguen el orden de juego (personas primero) y los invitados son distintos', () => {
