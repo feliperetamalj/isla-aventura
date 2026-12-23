@@ -35,7 +35,7 @@ export function panelConstruccion(app, asientos, { alSimulador = null } = {}) {
     h('b', `J${i + 1} · ${a.humano ? a.nombre : 'CPU del juego'}`), h('small', a.humano ? CONTROL[a.control] ?? 'Control' : 'Sin control'))));
   return h('div.ic', { 'data-isla': 'construccion' },
     h('section.panel.ic-bloque', h('h2', 'En construcción'),
-      h('p.ic-nota', 'Isla Aventura todavía no se puede jugar. Estamos armando el juego completo, con sus reglas, sus minijuegos y su música, tal como es en la Wii.'), sentados),
+      h('p.ic-nota', 'El juego todavía no se puede jugar aquí. Estamos armando Wii Party completo, con sus reglas, sus minijuegos y su música, tal como es en la Wii; el modo Isla Aventura va primero.'), sentados),
     h('section.panel.ic-bloque', h('h2', 'Lo que viene'), h('ul.ic-viene', VIENE.map(([t, d]) => h('li', h('h3', t), h('p', d))))),
     h('div.ic-acciones', h('button.btn.btn--light', { type: 'button', 'data-isla-volver': '', onclick: () => app.back() }, '← Volver a los asientos'),
       alSimulador ? h('button.btn.btn--light.btn--small', { type: 'button', 'data-isla-simulador': '', onclick: alSimulador }, 'Probar el simulador') : null),

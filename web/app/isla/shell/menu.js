@@ -22,9 +22,9 @@ export function renderIslaMenu(app) {
       h('span', h('h3', title), h('p', desc), badge ? h('span.badge' + (disabled ? '.badge--muted' : ''), badge) : null));
   const el = h('main.screen.wii-bg',
     topbar(app, { title: 'Isla Aventura' }),
-    h('p.mode-desc', { 'data-isla': 'menu' }, 'Isla Aventura de Wii Party (en pruebas). Una carrera de dados hasta la cima de la isla, con un minijuego en cada ronda. Todavía se está construyendo.'),
+    h('p.mode-desc', { 'data-isla': 'menu' }, 'Wii Party en pruebas: al jugar arranca el juego completo, con su título y su menú principal. Isla Aventura es una carrera de dados hasta la cima de la isla, con un minijuego en cada ronda. El en línea y la revisión minijuego por minijuego van primero con Isla Aventura; puede fallar.'),
     stagger(h('div.modes',
-      mode('local', { icon: I.users, color: 'ico-sky', title: 'Isla Aventura', desc: 'De 1 a 4 en la misma pantalla. Cada uno con su control; los asientos libres los juega la CPU del juego.', onClick: () => app.go('islaPrep') }),
+      mode('local', { icon: I.users, color: 'ico-sky', title: 'Local', desc: 'Entras al juego completo de Wii Party. De 1 a 4 en la misma pantalla, cada uno con su control; los asientos libres los juega la CPU del juego.', onClick: () => app.go('islaPrep') }),
       // En línea: detrás de ?isla=enlinea hasta que el juego real lo juegue (docs/isla/EN-LINEA.md)
       mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', desc: 'Una partida de hasta cuatro, cada uno desde su casa.', ...(enLinea ? { onClick: () => app.go('islaOnline') } : { badge: 'Pronto', disabled: true }) }),
       // Ranking de las partidas en línea: junto con el en línea (sin partidas en línea no hay nada que ordenar)
