@@ -347,8 +347,9 @@ def borrado_menu(r):
     print('7 casos de apertura y borrado simulado tras el diálogo del menú')
 
 
-def guardar_resultados(memoria):
-    """Ejecuta Save_Thread sobre una copia de resultados y entrega en memoria cada escritura simulada."""
+def guardar_resultados(memoria, sondeos=2):
+    """Prueba cuántos sondeos ven el hilo activo antes del retorno de la petición (0, 1 o 2)."""
+    assert sondeos in (0, 1, 2)
     assert len(memoria) == 0x1800000 and memoria[:6] == b'SUPE01'
     r = Rama()
     buf, icono = 0x90100000, 0x90120000
@@ -356,6 +357,14 @@ def guardar_resultados(memoria):
 
     def leer(p, n=4):
         return int.from_bytes(r.cpu.mem_read(p, n), 'big')
+
+    # Los registros se intercambian conservando la RAM común. Cada hilo tiene su pila.
+    def contexto():
+        return r.cpu.context_save(), r.pc
+
+    def volver(ctx):
+        r.cpu.context_restore(ctx[0])
+        r.pc = ctx[1]
 
     def escribir_temporal(nombre, tam, escritos):
         r.simular(0x80048fe0, buf, (tam,))
@@ -376,13 +385,41 @@ def guardar_resultados(memoria):
         rel, bss = leer(objeto + 12), leer(objeto + 16)
         assert leer(rel) == 4 and leer(0x800030c8) == rel
         base = (leer(leer(rel + 16) + 8) & ~1) - 0x802f8900
-        tarea = leer(leer(bss + 0x14) + 0x1c8)
+        escena = leer(bss + 0x14)
+        tarea = leer(escena + 0x1c8)
         assert leer(tarea + 0x1bc) == 22 and leer(leer(tarea + 0x1d4) + 0xe8, 1) == 1
         r.cpu.mem_write(bss + 0x4580, b'\xff')  # Detectar también una escritura de cero.
         r.reg(2, 0x802fe900)
         r.reg(13, 0x802fd440)
+
+        # El tablero espera el arranque del escritor. Simular la creación y una sincronización vertical.
+        assert leer(0x80231d6c) == 0 and not leer(0x802f5d4c) & 4, 'Se requiere Isla con guardado habilitado'
+        r.iniciar(base + 0x803b84ac)
+        r.reg(29, escena)
+        r.hasta(0x8013fd60)
+        hilo = r.reg(3)
+        pila = r.reg(6)
+        assert pila == bss + 0x4580 == hilo + 0x4318
+        r.simular(0x8013fd60, 1, (hilo, base + 0x8035f150, 0, pila, 0x4000, 30, 1))
+        r.simular(0x801403f0, 1, (hilo,))
+        assert leer(0x802f5e8a, 1) == 0
+        r.simular(0x80147860)
+        solicitante = contexto()
         r.iniciar(base + 0x8035f150, 0)
+        r.reg(1, pila - 16)  # Dejar espacio al enlace del hilo.
         r.hasta(0x8016c2f0, 200000)
+        if sondeos:
+            escritor = contexto()
+            volver(solicitante)
+            r.hasta(base + 0x8035f664)  # Vio el arranque. Falta consultar si ya terminó.
+            if sondeos == 2:
+                r.hasta(base + 0x803b84c4)
+                assert r.reg(3) == 0
+                if leer(0x802f5e74, 2) == 0 and leer(escena + 0x1c0, 1):
+                    r.simular(leer(leer(escena) + 0x10), args=(escena,))
+                r.simular(0x8006a940)
+            solicitante = contexto()
+            volver(escritor)
         assert leer(0x802f5e8a, 1) == 1
         ruta = r.reg(3)
         r.simular(0x8016c2f0, args=(ruta, None, 1))
@@ -408,6 +445,17 @@ def guardar_resultados(memoria):
         assert leer(0x802f5e8a, 1) == 1 and leer(bss + 0x4580, 1) == int(espacio)
         r.hasta(0x10000010)
         assert leer(0x802f5e8a, 1) == 0
+        volver(solicitante)
+        if sondeos == 0:
+            # Si nunca vio el byte en uno, repite la espera inicial pese al resultado en BSS.
+            for _ in range(4):
+                r.simular(0x80147860)
+                assert r.pc == base + 0x8035f630
+        else:
+            if sondeos == 1:
+                r.hasta(base + 0x803b84c4)
+                assert r.reg(3) == int(espacio)
+            r.hasta(base + 0x803b8510)
         yield datos, leer(bss + 0x4580, 1)
 
 
@@ -432,8 +480,12 @@ if __name__ == '__main__':
     parser.add_argument('--resultados', type=Path, help='MEM1 propia del tablero en estado 22 para probar el hilo de guardado')
     args = parser.parse_args()
     if args.resultados:
-        for datos, retorno in guardar_resultados(args.resultados.read_bytes()):
-            print(f'Guardado simulado de {len(datos)} bytes, resultado de Save_Write en BSS {retorno}')
+        memoria = args.resultados.read_bytes()
+        referencia = list(guardar_resultados(memoria))
+        for sondeos in (0, 1):
+            resultados = list(guardar_resultados(memoria, sondeos))
+            assert resultados == referencia
+        print('12 casos de solicitud y escritura con tres órdenes de ejecución')
     if args.inst:
         inst = Rama(args.rel / 'inst.rel')
         salida_instrucciones(inst)

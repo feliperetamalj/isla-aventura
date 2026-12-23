@@ -126,7 +126,7 @@ mediciones no prueban determinismo ni desincronización entre motores web.
 - `Rel_LinkAndProlog(obj)` 0x8002b580: si no está cargado, `Rel_Load` y llama `header+0x34` (**prolog**).
   `Rel_EpilogUnlink(obj)` 0x8002b5f0: `header+0x38` (**epilog**), `OSUnlink`, libera módulo y bss (0x80048e10).
 - Prolog de un REL (ej. `mr001@0x802f8aa0`): corre los constructores estáticos (tabla terminada en 0) y crea la escena
-  (`new(0x1d0)`, tarea con hilo propio de prioridad 0x8000, pila 0x20000) y `SetFrameDivisor(1)`.
+  (`new(0x1d0)`, corrutina del hilo principal con prioridad de tarea 0x8000 y pila de 0x20000 bytes) y `SetFrameDivisor(1)`.
 - Tabla de cadenas de los REL: `/rel/wp.str` (0x80208ff8).
 
 ## 5. Estado de la partida que sobrevive al cambio de escena (DOL `.bss`) [Leído]
@@ -853,8 +853,18 @@ En la ruta de victoria, el estado 26 activa el bit. Por tanto, en 22 ya se
 puede identificar al ganador, pero todavía hacen falta cuadros y entradas
 para completar los resultados. En `server/isla/salas.js`, el consenso de
 `il.fin` detiene el reloj de la sala y devuelve a los jugadores al vestíbulo.
-Conservar el resultado al salir del tablero y distinguirlo de la señal de que
-ya se puede detener la simulación. Validar aparte el guardado de la cuenta.
+La partida en línea usa un perfil común. El consenso permite registrar
+la clasificación y cerrar la sala sin esperar a que el juego escriba el
+archivo. El guardado de cuenta y sus desbloqueos corresponden al juego
+local, donde hay que verificar la escritura por separado.
+
+[Dolphin, dos capturas] La pila de la escena permite situar con más
+precisión ese intervalo. En ambas, el contexto guardado de la corrutina
+de la escena S tenía como dirección de retorno del DOL `0x8006a958`
+y en su pila figuraba `mr001@0x803b7fd0`, justo después de ceder el
+cuadro. Es la espera del bit de salida, anterior a la petición en
+`0x803b84c0`. La tarea T de resultados ya estaba en 22. La clasificación
+y la escritura, por tanto, requieren observaciones separadas.
 
 **Diálogo posterior al guardado.** [Leído en `mr001`] En la ruta normal,
 tras la espera de escritura descrita en el anexo B §3.3, 0x803b8518 inicia el
@@ -943,6 +953,14 @@ clientes y servidor de salas del sitio, juego simulado] Ejecutar desde el sitio
 `node pipeline/isla/estudio/probar_fin.mjs`. Se espera una sola victoria de J1
 en ambos recorridos. Los asientos en la salida del programa empiezan en cero.
 
+La versión actual guarda la clasificación junto con la huella y vuelve
+a calcular ambas al rehacer cuadros. Con y sin demora, las dos pantallas
+votaron por J1 en el cuadro 59, la primera huella que incluía la victoria
+del 53. En cada prueba la sala registró el resultado una vez y volvió
+al vestíbulo.
+
+La versión anterior fallaba con esta secuencia.
+
 1. Sin demoras, ambas pantallas comunicaron la victoria de J1 en el cuadro 53.
 2. Se retuvo la entrega a J1 desde el cuadro 24 hasta el 38. La entrada de J2
    para el 26 desplazó la victoria prevista de J1 en el 27 a J2 en el 34.
@@ -961,7 +979,8 @@ comunicado en 140. Como control, se guardó una copia del resultado junto a
 cada huella, se recalcularon ambos al repetir cuadros y se envió el resultado
 del cuadro confirmado. Coincidieron los 280 pares. Con ese mismo control,
 la prueba de dos pantallas cerró la sala con dos votos por J1 en el 59.
-El control fue temporal y no modifica el cliente del sitio.
+La prueba inicial usó un control temporal. La prueba de dos pantallas
+ya pasa con el cliente del sitio.
 
 **Clasificación y empates.** 0x802fea84 y 0x802fef58 llaman a 0x80326a60(G,0).
 Esta función guarda en G+0x1f4+4×i la distancia a la puerta. En la cueva toma
@@ -1030,6 +1049,57 @@ En cada captura de resultados se comprobaron 14 alteraciones que debían
 devolver `null` y 108 combinaciones de ganador y distancias. En el adaptador,
 `puestos` equivale a `orden` en el ejemplo. Para los empates por asiento
 se usa `puesto`, en singular.
+
+[Control del adaptador de red en Node] `clasificarIsla` de
+`web/app/isla/net/simwasm.js` coincidió con las dos capturas y descartó
+cinco estados previos. Por captura se comprobaron 14 alteraciones que
+invalidaban la clasificación y 108 combinaciones de ganador y distancias.
+
+En la versión ensayada, `simWasm` conservó el resultado al avanzar de 22
+a 26 y al restaurar un punto local. Al exportar e importar el mismo
+estado 26, `fin()` devolvió `null` incluso tras otro cuadro. La cabecera
+de 12 bytes transportaba el cuadro y las dos máscaras de relevo. Al
+importar, el adaptador borraba la clasificación. Solo se recuperó cuando
+el siguiente cuadro todavía estaba en 22. Se usó el adaptador de red con
+un puente de memoria simulado y un cambio dirigido del estado de T.
+
+Se repitió con dos instancias de `crearRollbackIsla` y una instantánea
+tras el cuadro 29. Si el último cuadro en 22 era el 28 o el 29, al
+consultar el cuadro 59 solo el emisor conservaba el resultado. Si era
+el 30, ambos lo conservaban. Los números de cuadro y la huella del
+motor eran simulados.
+
+**Pantalla atrasada durante el consenso.** [Node, dos pantallas y servidor
+de salas del sitio] Se usaron `crearRedIsla`, `simWasm` y
+`createIslaSalas` con transporte en memoria. Se simuló el reloj, la
+huella del motor y el paso por el estado 22 desde el cuadro 20. La
+clasificación se leyó en dos capturas propias de resultados. J1 votó
+en el cuadro 29. J2 mantuvo la conexión y dejó de procesar mensajes
+y cuadros a partir del 16. Se obtuvieron los mismos resultados con
+ambas capturas.
+
+| J2 vuelve en | Último cuadro en 22 | Instantánea tras el cuadro | Voto de J2 | Registros de la sala |
+|---:|---:|---:|---:|---:|
+| 316 | 180 | Ninguna | 29 | 1 |
+| 317 | 180 | 299 | Ninguno | 0 |
+| 355 | 330 | 329 | 359 | 1 |
+| 355 | 329 | 329 | Ninguno | 0 |
+| 355 | 328 | 329 | Ninguno | 0 |
+
+Con 300 cuadros de atraso el cliente repitió las entradas. Con 301
+superó `ATRASO_MAX` y pidió una instantánea. Cuando el primer cuadro
+posterior a la importación ya había salido de 22, J2 siguió sin votar
+hasta el final del ensayo (cuadro 710). La sala seguía en partida pese
+a 13 pares de huellas iguales para la instantánea de 299 y 12 para la
+de 329. En un control fuera del cliente se adjuntó a la instantánea el
+resultado del punto exportado. Los diez recorridos registraron una
+victoria y volvieron al vestíbulo. Falta observar la secuencia en vivo.
+
+Para repetir el diagnóstico con una captura propia de MEM1 de 24 MiB en
+estado 22 y con ganador, ejecutar desde el árbol del sitio
+`node pipeline/isla/estudio/probar_fin.mjs --resultados "$MEM1"`.
+Se admite `-` para leer de la entrada estándar. La prueba exige que cada
+sala registre exactamente una vez la clasificación de la captura.
 
 [Observado en Dolphin] En el primer estado guardado, B+0x58 todavía era nulo.
 En la repetición de los comandos gráficos, cuadros 120 y 170, J3 aparecía
@@ -2684,12 +2754,35 @@ observar la petición y la escritura del resultado en la misma instancia.
 El resultado incluye el tratamiento del banner, que ocurre después de escribir
 la partida. Para los logros, validar siempre el archivo definitivo de la cuenta.
 
+**Distinguir las dos esperas.** [Leído en `mr001`] Tras crear el hilo en
+`0x8035f61c` y reanudarlo en `0x8035f624`, la petición consulta la actividad
+en `0x8035f630`. El lector del DOL `0x8006b760` devuelve el valor actual
+del byte. Mientras lea cero, vuelve a `VIWaitForRetrace` en `0x8035f62c`.
+En esta primera espera todavía no consulta el resultado de la escritura.
+
+Una vez que ve el byte activo, la petición del tablero vuelve a leerlo en
+`0x8035f664`. Si el hilo terminó, devuelve el resultado de BSS+0x4580.
+Si sigue activo, devuelve cero. Con ese cero, el tablero comprueba la
+actividad en `0x803b8504` y cede el cuadro en `0x803b8500` mientras lee
+uno. Para diagnosticar una espera, registrar la dirección de la consulta
+y las escrituras del byte en la misma instancia del módulo.
+
+En ambas capturas de resultados, la lista activa de `OSThread` contenía
+cinco hilos. El principal (prioridad efectiva y base 16) dormía en la
+cola de retrazado de `0x802f62e0`, con retorno a `0x8003f600` en
+`Gfx_EndFrame`. El escritor se crea después, con prioridad 30.
+Las prioridades 0x8000 y 0x8001 de las corrutinas de escena y tablero
+pertenecen al planificador de tareas del juego. Para interpretar el orden
+de ejecución de los hilos del sistema, consultar el anexo A.
+
 **El resultado de la escritura y la revisión de la cuenta.** [Unicorn y Node]
-En dos capturas de resultados se ejecutó directamente la entrada del hilo
-`0x8035f150` sobre una copia de MEM1, con el destino existente y sin banner.
-Se simularon el almacenamiento, la asignación de búferes, el contenido del
-banner y la operación de caché. El DOL y el REL ejecutaron la preparación
-del guardado, la suma, la copia y las decisiones de escritura y traslado.
+En dos capturas de resultados se retomó el tablero en `0x803b84ac` y se
+ejecutó la entrada del hilo `0x8035f150` con otra pila sobre la misma
+copia de MEM1, con el destino existente y sin banner. Se simularon la
+planificación, las esperas, el almacenamiento, la asignación de búferes,
+el contenido del banner y la operación de caché. El DOL y el REL ejecutaron
+la preparación del guardado, la suma, la copia y las decisiones de escritura
+y traslado.
 Cada captura dio los mismos cuatro resultados.
 
 | Bytes escritos en el temporal de la partida | Espacio para el banner | Resultado en BSS+0x4580 | Ruta de la cuenta |
@@ -2714,9 +2807,47 @@ anteriores. La cola de `shell/play.js` recibió 400, 200, 200, 422 y 422.
 Solo el 400 produjo un aviso al jugador. Los 422 dejaron una advertencia
 en consola y se conservó íntegra la revisión 2.
 
+**Prueba de orden de ejecución.** Se repitieron los cuatro casos con tres
+momentos de finalización del hilo en cada captura. Los archivos y el
+resultado de `Save_Write` coincidieron para los tres órdenes.
+
+- Si terminó entre las dos consultas de la petición, esta devolvió el
+  resultado de la escritura. Si terminó después de la segunda, el tablero
+  cedió el cuadro y luego comprobó el fin. Los 16 casos llegaron a
+  `0x803b8510`.
+- En los ocho casos restantes se hizo que toda la escritura ocurriera
+  entre dos lecturas de la primera espera. Aunque el archivo ya se había
+  movido, ambas lecturas dieron cero. Se observaron cuatro vueltas más
+  por `VIWaitForRetrace` sin alcanzar la segunda consulta. Es un orden
+  impuesto por la prueba. Falta comprobar si se produce en Dolphin o
+  en el motor WebAssembly.
+
+**Duración mínima en la ruta normal del motor.** [Lectura de código]
+El DOL envía peticiones síncronas para crear y renombrar el archivo
+(`0x801788c8` y `0x80178578`, operaciones 9 y 8), escribirlo y cerrarlo.
+`IOS_Ioctl`, `IOS_Write` e `IOS_Close` pasan cero en r4 a `0x80175af0`.
+En `0x80175d00` el hilo duerme en la cola de la petición hasta la respuesta.
+
+En las versiones con fibras y con una sola pila, `engine/src/ios/ios.cpp`
+asigna 3 170 000 ticks a cada actualización del superbloque y 300 000
+a cada bloque escrito de 0x4000 bytes. Escribir 0x14000 bytes en un
+temporal nuevo ocupa cinco bloques y obliga a actualizar el superbloque
+al cerrar. Crear, escribir,
+cerrar y renombrar suman al menos `3 × 3170000 + 5 × 300000 + 4 × 2700`
+ticks, incluido el coste fijo de esas cuatro peticiones. `ios/ipc.cpp`
+programa cada respuesta en el reloj virtual.
+
+Con 60 750 000 ticks/s y 16 683 µs por periodo NTSC
+(`core/runtime.cpp` y `core/interrupts.cpp`), son **181,41 ms virtuales**,
+más de diez periodos. La creación por sí sola supone 52,23 ms. Si el
+solicitante consulta en cada retrazado, la escritura completa por esta
+ruta no cabe entre dos consultas sucesivas. La cota excluye errores
+tempranos y rutas alternativas. Queda por medir cuándo se reanuda el
+solicitante en una partida continua.
+
 Para repetir la parte PowerPC, usar una captura propia de MEM1 de 24 MiB
-en el estado 22 del tablero con victoria confirmada. Los archivos de
-prueba se mantienen en memoria.
+en el estado 22 del tablero con victoria confirmada y guardado habilitado.
+Los archivos de prueba se mantienen en memoria.
 
 ```sh
 python3 pipeline/isla/estudio/probar_openmess.py "$DIR_REL" --resultados "$MEM1"
@@ -2775,16 +2906,42 @@ del archivo puede ser anterior al de la partida en curso. Los 39 pasaron
 las comprobaciones de tamaño, versión y suma del servidor y ninguno tenía
 premios activos. Se excluyeron cuatro trazas sin confirmación del módulo activo.
 
-[Nativo, segunda pasada] Se emparejaron 13 de esas selecciones con otras
-tantas ejecuciones más largas. En diez apareció la marca correcta junto
-con el modo `0x12` tras volver a `inst` y abrir el temporal. Entre ellas
-estaba `mg438`, cuya primera traza acabó entre esos dos eventos. En las
-otras tres el archivo quedó idéntico al de la primera pasada. En `mg426`
-y `mg427` aún no se había registrado el regreso. En `mg437` sí se registró
-el regreso, pero la traza terminó antes de abrir el temporal. Los 13
-archivos pasaron la validación del servidor y ninguno tenía premios.
-La ausencia de marca en el archivo no basta para decidir si terminó
-el minijuego.
+[Nativo, segunda pasada] De 25 ejecuciones, 22 volvieron a `inst`,
+abrieron el temporal y guardaron la marca correcta. Las 25 pasaron la
+validación del servidor y ninguna activó premios. Quince repitieron una
+selección de la primera pasada con un guion más largo. En 14 apareció
+la marca que faltaba, incluida `mg427` con el guion de 40 127 cuadros.
+En `mg437` el archivo quedó idéntico al anterior. La traza terminó
+después del regreso y antes de abrir el temporal. Las trazas de `mg303`
+y `mg304` incluidas en esta muestra acabaron antes de volver a `inst`.
+La ausencia de marca por sí sola no permite decidir si terminó el
+minijuego. Los guiones también cambiaron la entrada del jugador.
+
+**Cómo leer la selección guardada.** Las 64 ejecuciones cubrieron 49 de
+las 57 selecciones del catálogo. Hubo 39 archivos con marca, todos de
+selecciones distintas. En cada uno, el modo fue
+`0x12` y el ID en `+0x4024` coincidió con el REL solicitado y con la fila
+marcada. El campo `+0x4028` guarda el **tipo solicitado** (§7). En los
+28 juegos de cuatro valía 5, aunque el tipo base de la fila era 0.
+En los ocho duelos valía 3 y en los tres de uno contra tres valía 2,
+igual que en sus filas. Ambos campos son enteros de 32 bits en orden
+big-endian. Para identificar la fila, usar el ID. En los 25 archivos
+sin marca, el modo, el ID y el tipo seguían a cero. Estas mediciones
+corresponden a Juego libre y no prueban una escritura al volver a Isla.
+
+**Qué archivo comprobar.** En las 39 ejecuciones con marca, el motor
+nativo creó un respaldo después de volver a `inst` y **antes** de abrir
+el temporal. Ese respaldo aún tenía cero marcas. La marca nueva estaba
+en el archivo definitivo de la NAND. En la primera ejecución de `mg438`
+el respaldo era anterior a la carga del minijuego y ambos archivos tenían
+cero marcas. El cliente web desactiva estos respaldos con
+`WP_SAVE_BACKUPS=0`.
+
+[API local, SQLite en memoria] En 40 cuentas independientes se envió
+primero el respaldo y luego el archivo definitivo de la misma ejecución.
+Se recuperaron las 80 revisiones byte por byte, sin nuevos desbloqueos.
+Los 40 intentos de volver a enviar el respaldo con la revisión 1
+recibieron 409 y conservaron intacta la revisión 2.
 
 **Guardado en instrucciones.** [Leído en `inst`] La llamada a
 `0x8000a370` en `0x802fb5c0` registra la selección en memoria. El REL
@@ -2811,6 +2968,13 @@ y omiten la escritura si está activa. De lo contrario llaman a
 `0x8031c5f0(0)` y esperan tanto el inicio como el fin del hilo
 `0x8031c180`. El hilo escribe el resultado en `0x8031c19c` antes de
 quitar la marca de actividad en `0x8031c1a4`.
+
+[Nativo, pila única] En el guion en español de 45 000 cuadros, las dos
+aperturas del temporal precedieron al primer enlace de `mr001`. La
+secuencia `mr001 → inst → mg413 → inst → mr001 → inst` transcurrió sin
+otra apertura de `wiiparty.bin`. Al terminar en instrucciones, el archivo
+de la NAND pasó la validación y aún tenía cero marcas. Esta comprobación
+cubre el regreso al tablero. El guion no llegó a los resultados de Isla.
 
 [Observado en Dolphin, cuatro CPU forzadas] Durante mg426 solo estaba registrado
 mg406. Al volver al tablero ya figuraban los dos. El registro seguía igual al
@@ -3531,7 +3695,8 @@ loop:
 - Doble búfer XFB: XFB1 `*0x802f5e3c`, XFB2 `*0x802f5e40` (back buffer actual `*0x802f5e38`), los dos en **MEM2 ArenaLo** (0x80137360/0x801373c0), tamaño `((fbWidth+15)&~15)·xfbHeight·2` (640×480 → 0x96000 c/u). FIFO GX: `*0x802f5e30` (0x20000 bytes en MEM1 ArenaLo); GXFifoObj* devuelto `*0x802f5e34` (= 0x8028e6a0). Render mode: 0x80247328.
 - Divisor: Gfx_EndFrame usa GetFrameDivisor(): div 1 = 60 Hz (1 retrazo), div 2 = 30 Hz (2 retrazos). Objetivo de retrazo `*0x802f5e44` (inicializado una vez, bandera 0x802f5e48). SetFrameDivisor lo llaman main(1), el HBM (0x8003e4f0: 1 al abrir y restaura al cerrar) y los prolog de los REL (mr001 0x802f8aa0, menu 0x802f8b30 → 1; mr001 tiene más llamadores).
 - Contador de cuadros global del juego: **no encontrado**. El ritmo sale de __VIRetraceCount 0x802f6304 y del objetivo 0x802f5e44. Probé incrementos `+1` de globales SDA en todo all.c y nada se llama desde el bucle; los contadores de tiempo van por tarea (wait en +0x20) con `frames=1` fijo.
-- Escenas REL: no hay un «Calc/Draw» virtual por escena. El prolog del REL (p. ej. mr001 0x802f8aa0) corre los ctores estáticos, crea un objeto‑tarea (`ThreadTask_ctor`, pila 0x8000, montón 0x20000) y lo guarda en un global del REL. Cada cuadro, `Task_RunAll(1)` reanuda con longjmp la corrutina de la escena (vtable+0xC) hasta su próximo `Thread_WaitFrame`. El dibujo de la escena va por el renderer global `*0x802f5e68` (modelos/layouts registrados), no por un Draw de la escena ([Inferido] en cuanto al registro, [Leído] el recorrido).
+- Escenas REL. El prolog de `mr001` pasa a `0x803b7a60` la prioridad de tarea 0x8000, una pila de 0x20000 bytes y cero para el montón propio. En `0x803b7a7c` llama a `ThreadTask_ctor` con esos argumentos. El DOL guarda la prioridad en +0x1e y los límites de pila en +0x18 y +0x24. En las dos capturas de resultados, S tenía esos valores y T tenía prioridad 0x8001 y pila de 0x10000 bytes. El puntero de montón en +4 era nulo en ambas tareas.
+- Cada cuadro, `Task_RunAll(1)` reanuda con longjmp la corrutina de la escena (vtable+0xC) hasta su próximo `Thread_WaitFrame`. El dibujo pasa por el renderer global `*0x802f5e68` ([Inferido] el registro de modelos y layouts, [Leído] el recorrido).
 - Hilos: el dibujo y el cálculo van en el hilo principal. Hilos aparte: error DVD (0x802464e8, prio 8); descompresión de archivos (por carga, entrada 0x800354b0, prio 0x18, pila 0x4000, creado en 0x800361c0 después de DVDReadAsyncPrio); sonido del HBM (0x800793c0); nw4r::snd (0x801115f0 y 0x801160c0); uno del SDK en 0x80142ec0. No hay hilo de dibujo.
 
 #### nw4r y otras bibliotecas en el DOL (rangos aproximados, [Inferido] salvo las anclas)
