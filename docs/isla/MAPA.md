@@ -168,6 +168,14 @@ mediciones no prueban determinismo ni desincronización entre motores web.
 `ptr(S+0x1c8)`, de 0x8a0 bytes. El constructor 0x803b8d70 también deja T+0x1b8 en BSS+0x24.
 Usar enteros big-endian de 32 bits para los punteros y comprobar que la escena siga cargada.
 
+[Disco y Dolphin] En `mr001` sin enlazar, la sección 6 tiene desplazamiento
+cero y tamaño `0x505c`, igual a la longitud de la BSS en la cabecera.
+El byte de sección en +0x33 todavía vale cero. Tras enlazar, localizar el
+módulo M de id 4 en la lista de `0x800030c8` (§6.1). En ambas capturas de
+resultados, `u8(M+0x33)` valía 6 y
+`(u32(ptr(M+0x10)+0x30) & ~1) >>> 0` coincidía con `ptr(ptr(N)+0x10)`,
+con N como en §4. Ambos caminos llevaron a la misma tarea en estado 22.
+
 - Con el tablero activo, B = `ptr(T+0x1d4)`, G = `ptr(B+0x98)`. El contador en B+0xec y el índice
   en G+0x1cc pueden diferir mientras cambia el turno. `0x80325980` busca el asiento en
   G+0x1d0+4×índice y devuelve la ficha F de `ptr(G+0x1c0)` en esa posición. Devuelve cero si
@@ -839,6 +847,66 @@ T+0x899 y se entra en 22. Este estado comprende dos etapas.
    verdadero (sin objeto en C+0x17c o con su byte +0x149 activo). Al volver se
    pasa a 25 y luego a 26. 0x802f9964 activa T+0x89a y excluye el traspaso de §5.1.
 
+**Cómo salir de la gráfica con cuatro CPU.** En las dos capturas de la
+misma ronda, la diferencia entre las lecturas de `VIGetRetraceCount`
+fue de 350 refrescos de vídeo. En ambas T estaba en 22. En la primera,
+la pila volvía a `0x802f9988` y R aún era nulo. En la segunda, volvía a
+`0x802ff324` y después a `0x802f9918`. Ya se estaba esperando una acción
+en la gráfica. Los refrescos de vídeo no dan el número exacto de veces
+que se ejecutó la tarea ni la duración total del estado 22.
+
+[Unicorn, segunda captura] En este punto, el mando que consulta la
+gráfica es el de `u32(ptr(C+0x154)+0x120)`, canal 0 en la captura.
+Sin apuntar, con `s32(R+0x200) = −1` y `u8(C+0x13d) = 0`, pulsar A
+no cerró la gráfica. En un control aparte, alternar A y soltar durante
+300 consultas tampoco la cerró. La secuencia de abajo y A por el canal
+1 dejó intacta la selección. Para continuar desde ese estado con el
+canal 0, seguir estos pasos.
+
+1. Pulsar y soltar **abajo** (`0x0004`) seis veces. La primera selecciona
+   la flecha. Las cinco siguientes llevan el índice de −1 a 4. En el
+   extremo, `0x803416f0` y `0x80341f50` pasan la selección a la salida
+   (`u32(C+0x144) = 2`, con `u8(C+0x13d) = 1`).
+2. Pulsar **A** (`0x0800`). En `0x803424d4` se activa C+0x174. El
+   botón `D = ptr(C+0x17c)` pasa de estado 3 a 4 en D+0x134. En otro
+   ensayo, simular que el puntero estaba sobre el botón permitió
+   confirmar con A sin mover la selección con la cruceta.
+3. Seguir ejecutando cuadros. En `0x80340ad4` se consulta si terminó
+   la animación. Solo entonces `0x80340b3c` activa D+0x149 y la tarea
+   pasa de la espera en `0x802ff320` al cierre en `0x802ff328`.
+
+**También se puede mantener abajo.** Con una muestra válida por consulta
+a 60 Hz, `Pad_UpdateButtons` (0x800676d0) activó la repetición en las
+muestras 1, 31, 37, 43, 49 y 55. La última seleccionó el botón.
+Diez consultas sin muestra después de la primera desplazaron la selección
+a la consulta 65. Conviene comprobar los dos campos de selección antes
+de soltar abajo y pulsar A. Mantener A desde el principio no confirmó.
+
+Al seleccionar el botón, C+0x140 recibió 90. Mientras el cursor de la
+cruceta está activo, `0x80341444–0x8034144c` descuenta una unidad por actualización.
+Con el puntero fuera, la actualización 90 borró C+0x13d en `0x80341478`
+y dejó C+0x144 en 2. Un flanco de A después de 89 actualizaciones
+confirmó la salida. Tras 90, el mismo flanco ya no la confirmó.
+
+**Orden de lectura en el cuadro límite.** [Unicorn, segunda captura]
+El planificador `0x80069ee0` eligió la escena S antes que la tarea T.
+Con el juego sin pausa, S llamó a `0x80063cb0` desde `0x802f8a58`.
+El recorrido de tareas de la escena en `0x800640cc` despachó primero
+el selector C (`0x80342590`) y luego el botón D (`0x803425b0`).
+Cuando T reanuda la lectura de la gráfica en `0x802ff324`, el selector
+ya descontó esa actualización. Si el contador empieza el cuadro en 1
+y el puntero sigue fuera, A llega tarde.
+
+Para repetir la ruta sin puntero, capturar entre cuadros la partida de
+cuatro CPU sin pausa, con la gráfica recién abierta, el botón disponible
+y las corrutinas S y T a la espera de entrada. Ejecutar
+`python3 pipeline/isla/estudio/probar_relevo.py --grafica "$MEM1"`.
+La primera parte recorre ambos planificadores sin cambiar de pila, inyecta
+muestras KPAD y ejecuta por tramos las rutinas de botones y selección
+en el orden observado. Simula el puntero y el final de la animación y
+omite las demás tareas, el dibujo, el sonido y la vibración. Queda
+comprobar la escritura posterior en NAND en una partida continua.
+
 Para distinguir la entrada en resultados de la salida del tablero, observar también
 `mr001@0x802f8a40`. En 0x802f8a64 consulta 0x802f9e60(T), que exige T+0x899
 activo y T+0x898 a cero. En ese caso llama a 0x803b7ea0 y pone T+0x898 a 1
@@ -865,6 +933,28 @@ y en su pila figuraba `mr001@0x803b7fd0`, justo después de ceder el
 cuadro. Es la espera del bit de salida, anterior a la petición en
 `0x803b84c0`. La tarea T de resultados ya estaba en 22. La clasificación
 y la escritura, por tanto, requieren observaciones separadas.
+
+**De la gráfica a la solicitud de guardado.** [Unicorn, segunda captura]
+La segunda parte de `--grafica` recupera de la captura las pilas y los
+registros enteros guardados por S y T. Simula un cuadro de espera de
+la animación de cierre, la gestión de recursos y la creación de avisos.
+En esta ruta sin premios adicionales se observaron tres pasos.
+
+1. Mientras espera la animación, T sigue en 22. Al terminar, borra
+   B+0x58 en `0x802ff3a8`, pasa a 25 y cede el cuadro en `0x802f9984`.
+   Tanto T+0x89a como el bit 0 de `0x802f5d4c` siguen a cero.
+2. En su siguiente ejecución, T pasa a 26 y activa ambas señales.
+   Como S se ejecuta antes que T, solo puede ver el bit a partir de
+   la siguiente pasada del planificador.
+3. Con el fundido terminado, S borra el bit en `0x803b8034` e incrementa
+   la cuenta de partidas en `0x803b8138` (anexo B §3.3). Al llegar
+   a `0x803b84c0`, con r3 = 1, T sigue en 26, T+0x89a vale 1 y se
+   conserva el ganador en B+0x11c. El hilo de guardado sigue inactivo.
+
+Un muestreo espaciado puede perder el estado 25 o el bit de salida.
+Mantener la detección de resultados en 22. La prueba se detiene antes
+de ejecutar la llamada de guardado. Para acreditar la escritura en NAND
+hay que comprobar el resultado del hilo según el anexo B §3.3.
 
 **Diálogo posterior al guardado.** [Leído en `mr001`] En la ruta normal,
 tras la espera de escritura descrita en el anexo B §3.3, 0x803b8518 inicia el
@@ -2678,6 +2768,29 @@ cero guarda la suma en +0x1063c. El lector 0x8000e880 compara allí (0x8000e988)
 El banner y el CRC de §5.1 son independientes. Validar el archivo definitivo después de cerrar
 o mover el temporal. La suma detecta errores accidentales y no acredita al ganador.
 
+**Partidas de Isla.** [DOL, menú y tablero] El contador de Isla es un
+entero de 16 bits en orden big-endian en `+0x10520` (`0x80242288` en
+memoria). El cierre normal llama a `0x80007f20(-1)` desde
+`mr001@0x803b8138`. El −1 elige el modo actual, que en Isla es 0.
+La cuenta aumenta una vez y se detiene en 999. El menú en
+`menu@0x802ff190` consulta `0x80007ff0(0)`. Se comprobaron siete
+lecturas, incluido el paso de 255 a 256.
+
+Con las máscaras `0x10`, `0x20` o `0x400` de `0x802f5d4c`, la escena
+toma otra salida antes del incremento. En cambio, `0x04` por sí sola
+permite incrementar la cuenta en memoria y omite la solicitud de
+guardado posterior. Por eso el valor en RAM no acredita la persistencia.
+Una partida de cuatro CPU también sumó una unidad sin otorgar logros.
+
+[Unicorn, §6.2] Al comparar el escritor iniciado desde la gráfica en 22
+con el iniciado tras el cierre en 26, en los doce pares solo cambiaron
+el contador (de 0 a 1) y la suma. Se cruzaron tres órdenes de ejecución
+del hilo, dos longitudes de escritura y dos condiciones de espacio para
+el banner. Con NAND simulada y SQLite en memoria, el servidor aceptó los
+dos archivos completos del caso de dos sondeos y rechazó ambos cortos.
+Para repetir la comprobación del incremento usar `--grafica` y para
+los límites del contador, `--premios` de `probar_relevo.py`.
+
 **Listas copiadas antes de la suma.** [DOL y REL] En la carga,
 `menu@0x803510a0` llama a `0x800121f0(0)`. Al guardar, `mr001@0x8035f1b0`
 llama a `0x800121f0(1)` antes de actualizar la suma en `0x8035f1c0`.
@@ -2718,6 +2831,26 @@ diálogo y −12 pasó a `0x80311038` sin mostrarlo. Se repitió cada caso
 con cierre correcto y fallido. La prueba con el validador de la cuenta
 aceptó únicamente el contenedor de 0x14000 bytes de esas siete longitudes.
 Conservar esa comprobación de tamaño al importar y al guardar.
+
+**Recarga del contador.** [Unicorn, dos capturas] Con `--resultados`,
+`probar_openmess.py` entrega a `menu@0x80351000` las cuatro salidas del
+escritor en cada captura. Simula la lectura correcta y rellena con ceros
+el final del búfer cuando faltan bytes. Tanto la versión como los datos
+que entran en la suma y la propia suma caben en los primeros 0x10640
+bytes. Por eso el menú aceptó incluso las dos salidas cortas de cada
+captura. Se comprobó la copia de los 0x10640 bytes y la consulta de la
+cuenta de partidas en `0x802ff190`. Al invertir un bit del contador sin
+actualizar la suma, el menú rechazó las ocho copias alteradas y conservó
+intacto el bloque anterior.
+
+[Seis cuentas locales, SQLite en memoria] Cada cuenta partía de una
+revisión válida con el contador a cero. Se probó el archivo generado
+tras cerrar la gráfica de cuatro CPU (§6.2) y se devolvió al menú el
+archivo recuperado de cada cuenta. Las dos escrituras completas dieron
+una partida, incluso cuando faltó espacio para el banner. En las dos
+escrituras cortas (422), la omisión del envío y el envío con revisión
+desactualizada (409), el menú volvió a leer cero. Se usaron los
+manejadores del servidor con la NAND simulada.
 
 **Primer guardado.** [Leído] Cuando falta el archivo, `menu@0x80351200` crea
 primero el destino y después intenta escribir el temporal. Pueden existir dos
@@ -2987,14 +3120,33 @@ big-endian. Para identificar la fila, usar el ID. En los 25 archivos
 sin marca, el modo, el ID y el tipo seguían a cero. Estas mediciones
 corresponden a Juego libre y no prueban una escritura al volver a Isla.
 
-**Contraste entre motores nativos.** En seis selecciones de la segunda
-pasada (`mg423`, `mg424`, `mg428`, `mg430`, `mg431` y `mg432`) se comparó
-el archivo final de la versión con fibras con el de pila única.
-Los 81 920 bytes coincidieron en cada par. Los seis archivos de pila
-única pasaron la validación del servidor, con una sola marca de juego
-y sin desbloqueos. Este cotejo mide la persistencia. Para comparar
-huellas con WebAssembly se necesita la referencia de pila única del
-mismo árbol, como indica [RECOMP](RECOMP.md).
+**Contraste entre motores nativos.** En la segunda pasada de Juego libre
+se revisaron 27 ejecuciones de pila única para 25 selecciones, incluidas
+dos duraciones de `mg437` y `mg443`. En cuentas locales independientes
+se recuperaron los 27 archivos de 81 920 bytes sin cambios. El menú
+aceptó los 27 bloques y rechazó las 27 copias con la suma desactualizada
+en la prueba de §3.3. Hubo 23 archivos con una marca (19 de cuatro y
+4 de uno contra tres). El contador de Isla quedó en cero en los 27,
+sin desbloqueos.
+
+Se emparejaron 23 ejecuciones con otras de la versión con fibras por
+selección y último cuadro muestreado. En 20 pares ambos motores volvieron
+a `inst`, abrieron el temporal y produjeron archivos idénticos con marca.
+Los otros tres pares muestran por qué hay que comprobar también la escena.
+
+- En `mg302` y `mg443` solo la versión con fibras había vuelto a `inst`
+  y guardado la marca. La de pila única seguía en el minijuego.
+- En la ejecución corta de `mg437` los archivos eran idénticos y sin
+  marca. Solo la versión con fibras había vuelto a `inst`, todavía sin
+  abrir el temporal. Al prolongar el guion de pila única de 7 000 a
+  10 500 cuadros desde la orden de comenzar, `mg437` volvió y grabó.
+  Con la misma ampliación, `mg443` seguía en el minijuego. En cada caso
+  coincidieron todas las muestras comunes de las dos duraciones de pila
+  única, 121 en `mg437` y 128 en `mg443`.
+
+El cotejo entre motores mide la persistencia. Para comparar huellas con
+WebAssembly se necesita la referencia de pila única del mismo árbol,
+como indica [RECOMP](RECOMP.md).
 
 **Qué archivo comprobar.** En las 39 ejecuciones con marca, el motor
 nativo creó un respaldo después de volver a `inst` y **antes** de abrir

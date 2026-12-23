@@ -459,6 +459,37 @@ def guardar_resultados(memoria, sondeos=2):
         yield datos, leer(bss + 0x4580, 1)
 
 
+def recargar_resultados(r, memoria, archivos):
+    # Conservar el DOL de la captura y ejecutar el lector de menu.rel en lugar del tablero.
+    r.cpu.mem_write(0x80000000, memoria[:BASE - 0x80000000])
+    r.reg(2, 0x802fe900)
+    r.reg(13, 0x802fd440)
+    buf, guardado = 0x90100000, 0x80231d68
+    r.cpu.mem_map(buf, 0x20000)
+    filas = range(0x80389c88, 0x80389c88 + 28 * 20, 20)
+    isla, = (int.from_bytes(r.cpu.mem_read(p, 4), 'big') for p in filas
+             if r.cpu.mem_read(p + 4, 4) == bytes(4))
+    for (datos, _), alterar in product(archivos, (False, True)):
+        bloque = bytearray(datos)
+        cuenta = int.from_bytes(bloque[0x10520:0x10522], 'big')
+        previa = (cuenta + 2) % 1000  # Distinta tanto de la original como de la alterada.
+        r.cpu.mem_write(guardado + 0x10520, previa.to_bytes(2, 'big'))
+        anterior = r.cpu.mem_read(guardado, 0x10640)
+        if alterar:
+            bloque[0x10521] ^= 1  # La suma deja de coincidir.
+        r.cpu.mem_write(buf, bytes(bloque).ljust(0x14000, b'\0'))
+        r.iniciar(0x80351000)
+        r.simular(0x80048fe0, buf, (0x14000,))
+        r.simular(0x80351ba0, 1, (0x8039dd00, buf, 0x14000))
+        r.hasta(0x803510a4, 800000)
+        assert r.reg(26) == int(not alterar)
+        assert r.cpu.mem_read(guardado, 0x10640) == (anterior if alterar else datos[:0x10640])
+        r.iniciar(0x802ff190, isla)
+        r.hasta(0x10000010)
+        assert r.reg(3) == (previa if alterar else cuenta)
+    print('4 recargas del menú y 4 rechazos por suma incorrecta')
+
+
 def escritura_nand(r, pc):
     for longitud, cierre in product((-1, 0, 1, 0x14000), (-1, 0)):
         r.iniciar(pc, 0x80460000, 0x80480000, 0x14000)
@@ -486,6 +517,7 @@ if __name__ == '__main__':
             resultados = list(guardar_resultados(memoria, sondeos))
             assert resultados == referencia
         print('12 casos de solicitud y escritura con tres órdenes de ejecución')
+        recargar_resultados(Rama(args.rel / 'menu.rel'), memoria, referencia)
     if args.inst:
         inst = Rama(args.rel / 'inst.rel')
         salida_instrucciones(inst)

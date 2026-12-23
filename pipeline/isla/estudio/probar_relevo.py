@@ -12,6 +12,16 @@ def probar_premios(emu, base, leer, escribir, llamar):
     guardado = 0x80231d68
     assert leer(guardado, 2) == 0x1640
 
+    # En Isla, el modo actual (-1) y el índice explícito 0 leen la misma cuenta.
+    partidas = guardado + 0x10520
+    anterior = leer(partidas, 2)
+    for valor in (0, 254, 255, 256, 998, 999):
+        escribir(partidas, valor, 2)
+        assert llamar(0x80007ff0, 0xffffffff) == valor
+        llamar(0x80007f20, 0xffffffff)
+        assert llamar(0x80007ff0, 0) == leer(partidas, 2) == min(valor + 1, 999)
+    escribir(partidas, anterior, 2)
+
     # Cortar antes de preparar los avisos o al salir sin premio.
     niveles = (0x80360540, 0x803606d4)
     desafios = (0x80360218, 0x8036030c)
@@ -725,6 +735,160 @@ def probar_puerta(emu, base, leer, escribir, llamar, tablero, grupo):
     print('16 configuraciones de control, espera automática y pérdida del último humano verificadas')
 
 
+def comprobar_orden_grafica(emu, base, leer, llamar, escena, tarea, control, boton):
+    # Reproducir los dos recorridos sin cambiar de pila ni ejecutar las demás tareas.
+    corrutinas, tareas = [], []
+
+    def registrar(cpu, pc, *_):
+        if pc == 0x80069f7c:
+            corrutinas.append(leer(0x802f5e70))
+            cpu.reg_write(UC_PPC_REG_0 + 3, 1)  # como al volver de setjmp
+        elif pc == 0x800640cc:
+            tareas.append((cpu.reg_read(UC_PPC_REG_0 + 3), cpu.reg_read(UC_PPC_REG_CTR) - base))
+        cpu.reg_write(UC_PPC_REG_PC, pc + 4)
+
+    assert leer(0x802f5e74, 2) == 0 and leer(0x80246cd8) == 0, "Capturar sin pausa ni tareas por insertar"
+    for pc in (0x80069f7c, base + 0x802f8a54, 0x800640cc):
+        emu.hook_add(UC_HOOK_CODE, registrar, None, pc, pc)
+    llamar(0x80069ee0, 1, cortes=(0x80069ff8 - base,))
+    assert corrutinas.index(escena) < corrutinas.index(tarea)
+    llamar(base + 0x803b7f80, escena, cortes=(0x802f8a5c,))
+    assert tareas.index((control + 0x120, 0x80342590)) < tareas.index((boton + 0x120, 0x803425b0))
+
+
+def comprobar_salida_grafica(emu, base, leer, escena, tarea, tablero):
+    # Restaurar solo la parte entera del contexto de Thread_WaitFrame. El retorno de
+    # la gráfica y la tabla de estados utilizan la pila y los registros de la captura.
+    def contexto(objeto, retorno):
+        p = objeto + 0x30
+        sp = leer(p + 8)
+        assert leer(p) == 0x8006a958 and leer(sp + 0x14) == base + retorno, (
+            "Capturar la gráfica entre cuadros, en la espera de entrada")
+        emu.reg_write(UC_PPC_REG_0 + 1, sp)
+        emu.reg_write(UC_PPC_REG_0 + 2, leer(p + 12))
+        emu.reg_write(UC_PPC_REG_0 + 3, 1)
+        for i in range(13, 32):
+            emu.reg_write(UC_PPC_REG_0 + i, leer(p + 0x14 + 4 * (i - 13)))
+        return leer(p)
+
+    def tramo(pc, fin):
+        emu.emu_start(pc, fin, count=100000)
+        assert emu.reg_read(UC_PPC_REG_PC) == fin
+        return emu.reg_read(UC_PPC_REG_LR)
+
+    # Simular la última animación, la liberación de recursos y la reserva de los avisos.
+    respuestas = {0x802ff38c: 0, 0x803b8418: 0, 0x803b8458: 0x10001000, 0x80360aec: 0x10002000}
+
+    def omitir(cpu, pc, *_):
+        if pc - base in respuestas:
+            cpu.reg_write(UC_PPC_REG_0 + 3, respuestas[pc - base])
+        cpu.reg_write(UC_PPC_REG_PC, pc + 4)
+
+    for pc in (*respuestas, 0x802ff330, 0x802ff354, 0x802ff3c0, 0x803b8004, 0x803b8150, 0x803b816c,
+               0x803b83c8, 0x803b8450, 0x80360b0c, 0x80360b40):
+        emu.hook_add(UC_HOOK_CODE, omitir, None, base + pc, base + pc)
+
+    ganador = leer(tablero + 0x11c)
+    partidas = leer(0x80242288, 2)
+    pc = tramo(contexto(tarea, 0x802ff324), 0x8006a940)
+    assert pc == base + 0x802ff378 and leer(tablero + 0x58) and leer(tarea + 0x1bc) == 22
+    respuestas[0x802ff38c] = 1
+    pc = tramo(pc, 0x8006a940)
+    assert pc == base + 0x802f9988 and leer(tablero + 0x58) == 0
+    assert leer(tarea + 0x1bc) == 25 and leer(tarea + 0x89a, 1) == 0 and leer(0x802f5d4c) & 1 == 0
+    tramo(pc, 0x8006a940)
+    assert leer(tarea + 0x1bc) == 26 and leer(tarea + 0x89a, 1) == 1 and leer(0x802f5d4c) & 1
+    tramo(contexto(escena, 0x803b7fd0), base + 0x803b8138)
+    assert emu.reg_read(UC_PPC_REG_0 + 3) == 0xffffffff and leer(0x80242288, 2) == partidas
+    tramo(base + 0x803b8138, base + 0x803b84c0)
+    assert leer(0x80242288, 2) == min(partidas + 1, 999)
+    assert emu.reg_read(UC_PPC_REG_0 + 3) == 1 and leer(0x802f5d4c) & 1 == 0
+    assert leer(tarea + 0x1bc) == 26 and leer(0x802f5e8a, 1) == 0
+    assert leer(tarea + 0x89a, 1) == 1 and leer(tablero + 0x11c) == ganador != 0
+
+
+def probar_grafica(emu, base, leer, escribir, llamar, escena, tarea, tablero):
+    assert leer(tarea + 0x1bc) == 22 and leer(tablero + 0xe8, 1) == 1
+    grafica = leer(tablero + 0x58)
+    assert grafica and leer(grafica + 0x200) == 0xffffffff, "Capturar la gráfica antes de mover el cursor"
+    control = leer(grafica + 0x210)
+    boton = leer(control + 0x17c)
+    canal = leer(leer(control + 0x154) + 0x120)
+    assert canal < 4 and leer(control + 0x178) == 1 and leer(control + 0x13d, 1) == 0
+    assert leer(boton + 0x134) == 2 and leer(boton + 0x149, 1) == 0
+    mando = leer(leer(0x80246d04) + 4 * canal)
+    inicial = bytes(emu.mem_read(0x80000000, 0x1800000))
+    comprobar_orden_grafica(emu, base, leer, llamar, escena, tarea, control, boton)
+
+    # Sin puntero ni salida audiovisual. Omitir también el historial de movimiento del mando.
+    def simular(cpu, pc, *_):
+        if pc in (base + 0x80348400, base + 0x80347200):
+            cpu.reg_write(UC_PPC_REG_0 + 3, 0)
+        cpu.reg_write(UC_PPC_REG_PC, cpu.reg_read(UC_PPC_REG_LR))
+
+    def omitir(cpu, pc, *_):
+        if pc in (base + 0x80340ad4, base + 0x80341508):
+            cpu.reg_write(UC_PPC_REG_0 + 3, animacion_terminada)
+        cpu.reg_write(UC_PPC_REG_PC, pc + 4)
+
+    for pc in (base + 0x80348400, base + 0x80347200, 0x80018e30, 0x800670c0, 0x80043060,
+               0x80043120, 0x800431a0, 0x80068b80, 0x80069200):
+        emu.hook_add(UC_HOOK_CODE, simular, None, pc, pc)
+    for pc in (0x80342244, 0x803423b4, 0x803052c0, 0x803052f0, 0x80340ad4, 0x80341508):
+        emu.hook_add(UC_HOOK_CODE, omitir, None, base + pc, base + pc)
+
+    def muestra(teclas, disponible=True):
+        antes = leer(mando)
+        escribir(mando + 0xa0, teclas)
+        escribir(mando + 0xa4, teclas & ~antes)
+        escribir(mando + 0xa8, antes & ~teclas)
+        escribir(mando + 0xfa0, int(disponible))
+        llamar(0x800676d0, mando)  # Pad_UpdateButtons calcula la repetición.
+        llamar(base + 0x80342590, control + 0x120)
+        llamar(base + 0x803425b0, boton + 0x120)
+        emu.reg_write(UC_PPC_REG_0 + 30, tablero)
+        llamar(base + 0x802ff324, cortes=(0x802ff320,))
+
+    def entrada(tecla, indice, salida=0):
+        muestra(tecla)
+        assert leer(grafica + 0x200) == (indice & 0xffffffff)
+        assert leer(control + 0x174, 1) == salida
+
+    # Cada ensayo arranca en la misma gráfica. Una consulta sin datos no suma una muestra.
+    for animacion_terminada, hueco, espera in product((0, 1), (0, 10), (89, 90)):
+        emu.mem_write(0x80000000, inicial)
+        repeticiones = []
+        for n in range(1, 56 + hueco):
+            muestra(4, not 2 <= n < 2 + hueco)
+            if leer(mando + 12) & 4:
+                repeticiones.append(n)
+        assert repeticiones == [1] + [n + hueco for n in (31, 37, 43, 49, 55)]
+        assert leer(control + 0x144) == 2 and leer(control + 0x140) == 90
+        for n in range(1, espera + 1):
+            entrada(0x800 if n == espera else 0, 4, int(n == espera == 89))
+        assert leer(control + 0x13d, 1) == int(espera == 89)
+
+    emu.mem_write(0x80000000, inicial)
+    for tecla in (0x800, 0, 8, 0, 0x800, 0):
+        entrada(tecla, -1)
+    for indice in range(-1, 5):
+        # La primera pulsación selecciona la flecha. En el extremo se enfoca el botón.
+        entrada(4, indice)
+        entrada(0, indice)
+        assert leer(control + 0x144) == (2 if indice == 4 else 1)
+    assert leer(boton + 0x134) == 3
+    entrada(0x800, 4, 1)
+    assert leer(boton + 0x134) == 4
+    for animacion_terminada in (0, 1):
+        llamar(base + 0x80340a50, boton)
+        assert leer(boton + 0x149, 1) == animacion_terminada
+        emu.reg_write(UC_PPC_REG_0 + 30, tablero)
+        llamar(base + 0x802ff2f0, cortes=(0x802ff320, 0x802ff328))
+        assert emu.reg_read(UC_PPC_REG_PC) == base + (0x802ff328 if animacion_terminada else 0x802ff320)
+    comprobar_salida_grafica(emu, base, leer, escena, tarea, tablero)
+    print(f'Gráfica, canal {canal}: cruceta, plazo de A y estados 22, 25 y 26 verificados hasta la llamada de guardado')
+
+
 def probar_intro(emu, base, leer, escribir, llamar, tarea, tablero):
     assert leer(tarea + 0x1bc) == 2 and leer(tarea + 0x1ec) == 0, "Capturar la introducción de la partida"
     mando = 0x10002000
@@ -764,7 +928,7 @@ def probar_intro(emu, base, leer, escribir, llamar, tarea, tablero):
     print(f'{len(casos)} casos de introducción, con un mínimo de 60 esperas antes del salto')
 
 
-def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=False, ruleta=False, intro=False):
+def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=False, ruleta=False, intro=False, grafica=False):
     if ruta.stat().st_size != 0x1800000:
         raise ValueError("Se requiere un volcado MEM1 de 24 MiB")
     emu = Uc(UC_ARCH_PPC, UC_MODE_PPC32 | UC_MODE_BIG_ENDIAN)
@@ -797,7 +961,7 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
         paradas = [emu.hook_add(UC_HOOK_CODE, lambda cpu, *_: cpu.emu_stop(), None, base + x, base + x)
                    for x in cortes]
         try:
-            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas or pausa or puerta or ruleta or intro else 200)
+            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas or pausa or puerta or ruleta or intro or grafica else 200)
         finally:
             for parada in paradas:
                 emu.hook_del(parada)
@@ -815,8 +979,11 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
     if cajas:
         return probar_cajas(emu, base, leer, escribir, llamar)
 
-    tarea = leer(leer(leer(objeto + 16) + 0x14) + 0x1c8)
+    escena = leer(leer(objeto + 16) + 0x14)
+    tarea = leer(escena + 0x1c8)
     tablero = leer(tarea + 0x1d4)
+    if grafica:
+        return probar_grafica(emu, base, leer, escribir, llamar, escena, tarea, tablero)
     if intro:
         return probar_intro(emu, base, leer, escribir, llamar, tarea, tablero)
     grupo = leer(tablero + 0x98)
@@ -899,6 +1066,7 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     modo = parser.add_mutually_exclusive_group()
+    modo.add_argument('--grafica', action='store_true', help='probar la salida de la gráfica con la cruceta y A')
     modo.add_argument('--intro', action='store_true', help='medir la espera antes de poder saltar la introducción')
     modo.add_argument('--premios', action='store_true', help='probar los desbloqueos en vez de la tirada')
     modo.add_argument('--rondas', action='store_true', help='probar el contador y el cierre en un turno activo')
@@ -911,4 +1079,4 @@ if __name__ == '__main__':
     if not __debug__:
         parser.error("Usar python3 sin -O")
     for archivo in args.mem1:
-        probar(archivo, args.premios, args.rondas, args.pausa, args.cajas, args.puerta, args.ruleta, args.intro)
+        probar(archivo, args.premios, args.rondas, args.pausa, args.cajas, args.puerta, args.ruleta, args.intro, args.grafica)
