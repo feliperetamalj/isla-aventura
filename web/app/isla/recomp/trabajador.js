@@ -10,6 +10,9 @@ import { simWasm } from '../net/simwasm.js';
 import { crearCacheAcotada } from './cache-acotada.js';
 import { conReintentos } from './reintentar.js';
 import { vigilarPartida, vigilarEscena } from './eventos.js';
+import { acelerarWebGL } from './webgl-rapido.js';
+
+acelerarWebGL();   // antes de que el runtime cree su contexto (docs/isla/RENDIMIENTO.md § Dibujo en la GPU del iPhone)
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
@@ -52,8 +55,32 @@ function carpeta(ruta) {
   return dir;
 }
 
-function perezoso(ruta, url) {
-  acotar(M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents);
+// Cada lectura es un XHR síncrono: con la red de un celular (~80 ms por ida y vuelta) el juego quedaba bloqueado 16–26 s en cada escena
+// (isla-iphone, docs/isla/RENDIMIENTO.md). Con el tamaño del manifiesto no se pide el HEAD de Emscripten; un REL se lee entero en un GET
+// sin rango (una petición en vez de una por MB, y el servidor puede mandar su .br). Los trozos siguen pasando por la caché acotada.
+const TROZO = 1 << 20;
+function traer(url, desde, hasta) {
+  const xhr = new XMLHttpRequest();   // el de arriba: con reintentos y contado en ?fps=1
+  xhr.open('GET', url, false);
+  if (desde !== undefined) xhr.setRequestHeader('Range', `bytes=${desde}-${hasta}`);
+  xhr.responseType = 'arraybuffer';
+  xhr.send(null);
+  if (!(xhr.status >= 200 && xhr.status < 300)) throw new Error(`No se pudo leer ${url}: estado ${xhr.status}`);
+  return new Uint8Array(xhr.response);
+}
+function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
+  const c = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents;
+  acotar(c);
+  if (entero) {   // el largo sale del mismo GET que trae los bytes
+    c.cacheLength = function () {
+      let primero = traer(url);
+      Object.assign(this, { _length: primero.length, _chunkSize: Math.max(1, primero.length), lengthKnown: true });
+      this.setDataGetter(() => (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]));
+    };
+  } else if (tamano !== null) {
+    Object.assign(c, { _length: tamano, _chunkSize: TROZO, lengthKnown: true });
+    c.setDataGetter((n) => (c.chunks[n] ??= traer(url, n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1)));
+  }
 }
 
 // ?fps=1: cada método del contexto WebGL2 cuenta llamadas y tiempo; aparte los dibujos, los bytes subidos (≈, texturas a 4 B/píxel),
@@ -126,8 +153,9 @@ const acciones = {
     }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
-    for (const ruta of lista) perezoso('disc/' + ruta, disco + ruta);
-    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`);
+    // manifiesto: lista de rutas o {ruta: bytes}
+    for (const [ruta, tamano] of Array.isArray(lista) ? lista.map((r) => [r, null]) : Object.entries(lista)) perezoso('disc/' + ruta, disco + ruta, { tamano });
+    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true });
     if (sesion) perezoso('sesion.wpin', sesion);
     M.FS.mkdir('/nand');
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);
