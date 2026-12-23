@@ -1,4 +1,4 @@
-"""Pruebas aisladas de relevo, rondas y desbloqueos. Usar MEM1 propio de SUPE01 y Unicorn 2.1.4."""
+"""Pruebas aisladas del tablero de Isla. Usar MEM1 propio de SUPE01 y Unicorn 2.1.4."""
 import argparse
 from itertools import product
 from pathlib import Path
@@ -92,6 +92,15 @@ def probar_premios(emu, base, leer, escribir, llamar):
     print('200 cierres, 12 repeticiones, 8 pares de relevo, 87 registros y 10 controles de suma verificados')
 
 
+def comprobar_ganador(emu, base, leer, llamar, tablero, ficha, victoria):
+    emu.reg_write(UC_PPC_REG_0 + 28, tablero)
+    emu.reg_write(UC_PPC_REG_0 + 29, ficha)
+    llamar(base + 0x802ff970, cortes=(0x802ff98c, 0x802ff990))
+    assert emu.reg_read(UC_PPC_REG_PC) == base + (0x802ff98c if victoria else 0x802ff990)
+    assert leer(tablero + 0xe8, 1) == victoria
+    assert leer(tablero + 0x11c) == (ficha if victoria else 0)
+
+
 def probar_rondas(emu, base, leer, escribir, llamar, tarea, tablero, grupo):
     orden = [leer(grupo + 0x1d0 + 4*i) for i in range(4)]
     fichas = [leer(leer(grupo + 0x1c0) + 4*i) for i in range(4)]
@@ -120,11 +129,7 @@ def probar_rondas(emu, base, leer, escribir, llamar, tarea, tablero, grupo):
         asiento = orden[turno]
         for i, ficha in enumerate(fichas):
             llamar(base + 0x80329030, ficha, int(victoria and i == asiento))
-        emu.reg_write(UC_PPC_REG_0 + 28, tablero)
-        emu.reg_write(UC_PPC_REG_0 + 29, fichas[asiento])
-        llamar(base + 0x802ff970, cortes=(0x802ff98c if victoria else 0x802ff990,))
-        assert leer(tablero + 0xe8, 1) == victoria
-        assert leer(tablero + 0x11c) == (fichas[asiento] if victoria else 0)
+        comprobar_ganador(emu, base, leer, llamar, tablero, fichas[asiento], victoria)
 
         # Aislar el cierre tras volver de la animación. Comparar todo el bloque de traspaso.
         inicio = tarea + 0x1e8
@@ -149,7 +154,339 @@ def probar_rondas(emu, base, leer, escribir, llamar, tarea, tablero, grupo):
     print('200 incrementos o retornos y 32 cierres verificados, 16 con victoria')
 
 
-def probar(ruta, premios=False, rondas=False):
+def probar_pausa(emu, base, leer, escribir, llamar):
+    # Solo los campos del diálogo que usan las ramas de selección, fuera de MEM1.
+    dialogo = 0x10001000
+    jugadores = 0x80231980
+    assert leer(0x80246d08) == 4
+    mandos = [leer(leer(0x80246d04) + 4*i) for i in range(4)]
+    for i in range(4):
+        escribir(jugadores + 48*i, i)
+        assert leer(base + 0x803cea30 + 4*i) == base + 0x80399910 + 0x40*i
+
+    def ejecutar(pc, fin):
+        llamar(base + pc, cortes=(fin,))
+
+    def abrir(asiento, cpu, mascara, cuenta=4):
+        for i, mando in enumerate(mandos):
+            llamar(0x8000fc60, i, int(i == asiento and cpu))
+            escribir(mando + 0xfbd, 1, 1)
+            escribir(mando + 0x98, 0)
+        escribir(0x8024238c, cuenta, 1)
+        escribir(dialogo + 0x38c, mascara, 2)
+        emu.reg_write(UC_PPC_REG_0 + 31, dialogo)
+        ejecutar(0x803986e4, 0x8039875c)
+        for i in range(4):
+            opcion = 1 + ((mascara >> i) & 1) if 0 < i < cuenta else 0
+            assert leer(dialogo + 0x390 + 4*i) == opcion
+            assert leer(dialogo + 0x3a0 + i, 1) == int(i == asiento and cpu)
+        escribir(dialogo + 0x3b8, 2)
+
+    def decidir(asiento, destino):
+        emu.reg_write(UC_PPC_REG_0 + 26, dialogo)
+        ejecutar(0x80399130, destino)
+        assert emu.reg_read(UC_PPC_REG_0 + 27) == asiento
+
+    casos = product(range(1, 4), range(2), range(2), range(2), range(2))
+    for i, original, habilitado, cambio, desconectado in casos:
+        abrir(i, original, 0x0e if habilitado else 0x0e ^ (1 << i))
+        antes = emu.mem_read(jugadores, 4*48)
+        if cambio:
+            llamar(leer(base + 0x803cea30 + 4*i))
+        actual = original ^ cambio
+        esperado = antes[:]
+        esperado[48*i + 12] = actual
+        assert emu.mem_read(jugadores, 4*48) == esperado
+        if desconectado:
+            escribir(mandos[i] + 0x98, 0xffffffff)
+        # Detener antes de la interfaz. En los avisos retomar solo la escritura de estado.
+        estado = 2
+        if not habilitado and not original and desconectado:
+            decidir(i, 0x80399190)
+            ejecutar(0x80399274, 0x803998b4)
+            estado = 6
+        elif not habilitado and cambio:
+            decidir(i, 0x803992a4)
+            ejecutar(0x80399324, 0x803998b4)
+            estado = 9
+            esperado = antes
+        elif habilitado and not actual and desconectado:
+            if original:
+                decidir(i, 0x8039937c)
+                ejecutar(0x80399404, 0x803998b4)
+                estado = 8
+                esperado = antes
+            else:
+                decidir(i, 0x80399420)
+                ejecutar(0x80399504, 0x803998b4)
+                estado = 6
+        else:
+            decidir(4, 0x80399534)
+        assert leer(dialogo + 0x3b8) == estado
+        if estado != 2:
+            assert leer(dialogo + 0x388) == i
+        assert emu.mem_read(jugadores, 4*48) == esperado and leer(0x8024238c, 1) == 4
+        if estado == 6:
+            for conectado in (False, True):
+                if conectado:
+                    escribir(mandos[i] + 0x98, 0)
+                fin_espera = 0x80399644 if conectado else 0x8039977c
+                llamar(base + 0x8039962c, dialogo, cortes=(fin_espera,))
+
+    # Un mando desconectado en J1 obliga a esperar. La marca del sondeo también importa.
+    abrir(0, 0, 0xe)
+    escribir(mandos[0] + 0x98, 0xffffffff)
+    decidir(0, 0x80399190)
+    escribir(mandos[0] + 0xfbd, 0, 1)
+    decidir(4, 0x80399534)
+
+    # El botón alterna el control. La escritura directa admite repeticiones.
+    abrir(1, 0, 0xe)
+    for esperado in (1, 0):
+        llamar(leer(base + 0x803cea34))
+        assert leer(jugadores + 48 + 12, 1) == esperado
+    for _ in range(2):
+        llamar(0x8000fc60, 1, 1)
+        assert leer(jugadores + 48 + 12, 1) == 1
+
+    # Abrir de nuevo tras el relevo de J2. Con la cuenta reducida, J4 queda fuera.
+    for cuenta in (3, 4):
+        abrir(1, 1, 0xe, cuenta)
+        escribir(mandos[3] + 0x98, 0xffffffff)
+        decidir(3, 0x80399420 if cuenta == 4 else 0x80399534)
+    print('48 decisiones de pausa, espera de J1, doble escritura y dos límites de cuenta verificados')
+
+
+def probar_cajas(emu, base, leer, escribir, llamar):
+    selector, evento, ficha = 0x10001000, 0x10001500, 0x10001600
+    generador = 0x802f5e78
+
+    def rama(pc, *cortes, args=()):
+        llamar(base + pc, *args, cortes=cortes)
+        return emu.reg_read(UC_PPC_REG_PC) - base
+
+    def evaluar():
+        emu.reg_write(UC_PPC_REG_0 + 31, selector)
+        return rama(0x8037c494, 0x8037c584, 0x8037c4b4, 0x8037c5b4, args=(selector,))
+
+    def elegir(asiento, semilla, cpu, intercalar):
+        llamar(0x8000fc60, asiento, cpu)
+        escribir(generador, semilla)
+        escribir(ficha + 4, asiento)
+        emu.reg_write(UC_PPC_REG_0 + 24, evento)
+        emu.reg_write(UC_PPC_REG_0 + 25, ficha)
+        inicio = rama(0x8033b77c, 0x8033b7a4, 0x8033b808)
+        assert inicio == (0x8033b808 if cpu else 0x8033b7a4)
+        opcion = emu.reg_read(UC_PPC_REG_0 + 21)
+        assert opcion in ((0, 1) if cpu else (0xffffffff,))
+        antes = leer(generador)
+        assert (antes != semilla) == bool(cpu)
+
+        # Sustituir la construcción del selector y entrar al estado activo a 60 Hz.
+        escribir(selector, base + 0x803de618)
+        escribir(selector + 0x38c, asiento)
+        escribir(selector + 0x390, opcion)
+        escribir(selector + 0x380, 30)
+        if not cpu:
+            for _ in range(3):
+                assert evaluar() == 0x8037c584
+            assert leer(selector + 0x380) == 30
+            llamar(0x8000fc60, asiento, 1)
+        for _ in range(29):
+            assert evaluar() == 0x8037c5b4
+        assert leer(selector + 0x380) == 1 and evaluar() == 0x8037c4b4
+        # Simular el resultado de la consulta a la interfaz, primero ocupada y luego lista.
+        rama(0x8037c4c8, 0x8037c5b4, args=(0,))
+        assert leer(generador) == antes and evaluar() == 0x8037c4b4
+        if intercalar:
+            llamar(0x8006b500, 2)
+        despacho = rama(0x8037c4c8, 0x8037c510, 0x8037c540, 0x8037c57c, args=(1,))
+        assert despacho == ((0x8037c510, 0x8037c540)[opcion] if cpu else 0x8037c57c)
+        botones = emu.reg_read(UC_PPC_REG_0 + 4)
+        elegido = [leer(botones), leer(botones + 4)].index(emu.reg_read(UC_PPC_REG_0 + 6))
+        assert not cpu or elegido == opcion
+        estado = leer(generador)
+        rama(0x8033a0dc, 0x8033a0f8)
+        lado = emu.reg_read(UC_PPC_REG_0 + 14)
+        paso = leer(emu.reg_read(UC_PPC_REG_0 + 1) + 0x2e0)
+        return elegido, estado, lado, paso, leer(generador)
+
+    for intercalar in (False, True):
+        diferencias = 0
+        peligros = set()
+        for n in range(64):
+            semilla = ((n + 1) * 0x9e3779b1) & 0xffffffff
+            inicial = elegir(n % 4, semilla, 1, intercalar)
+            tardia = elegir(n % 4, semilla, 0, intercalar)
+            assert inicial[1:] == tardia[1:], (n, intercalar)
+            diferencias += inicial[0] != tardia[0]
+            peligros.add(inicial[2:4])
+        assert peligros == set(product(range(2), range(3)))
+        assert diferencias == (34 if intercalar else 0)
+        print(f'Sorteo intermedio {int(intercalar)} · {diferencias}/64 elecciones distintas, mismo peligro')
+
+
+def probar_puerta(emu, base, leer, escribir, llamar, tablero, grupo):
+    # Los dados y su lista son de prueba. Las caras y las ramas proceden del REL enlazado.
+    dados, lista = 0x10001000, 0x10001200
+    assert grupo and leer(grupo + 0x1c0), 'Falta el grupo de fichas'
+    fichas = [leer(leer(grupo + 0x1c0) + 4*i) for i in range(4)]
+    mapa = leer(tablero + 0xa0)
+    puerta = llamar(base + 0x8032afb0, mapa, 96)
+    assert puerta and puerta == llamar(base + 0x8032b180, mapa, 0x400)
+    assert leer(0x802f5d4c) & 0x08000000 == 0, 'Desactivar el control de depuración'
+    escribir(grupo + 0x1bc, dados)
+    escribir(dados + 0x18, lista)
+
+    def fijar(i, v):
+        emu.reg_write(UC_PPC_REG_0 + i, v)
+
+    def valor(i):
+        return emu.reg_read(UC_PPC_REG_0 + i)
+
+    def tramo(pc, *fin, args=()):
+        llamar(base + pc, *args, cortes=fin)
+        return emu.reg_read(UC_PPC_REG_PC) - base
+
+    def tirar(tipos, caras, acumulado=0):
+        escribir(dados + 0x1c, len(caras))
+        escribir(dados + 0x6c, acumulado)
+        escribir(dados + 0x35, 0, 2)
+        for j, (tipo, cara) in enumerate(zip(tipos, caras)):
+            dado = 0x10001400 + 0x200*j
+            escribir(lista + 0x20*j, dado)
+            escribir(dado + 0x15c, tipo)
+            escribir(dado + 0x162, cara, 1)
+            fijar(29, dado)
+            tramo(0x803337fc, 0x80333820)
+        fijar(31, dados)
+        fijar(7, lista)
+        fin = tramo(0x80330ba0, 0x80330c34, 0x803311c4)
+        a, b = leer(dados + 0x35, 1), leer(dados + 0x36, 1)
+        assert 1 <= a <= 6 and (len(caras) == 1) == (b == 0)
+        assert leer(dados + 0x6c) == acumulado + a + b
+        assert (fin == 0x80330c34) == (a == b and not acumulado)
+        if not acumulado:
+            assert leer(dados + 0x75, 1) == (a == b)
+        return a, b
+
+    def resolver(ficha, suma):
+        # Omitir la espera y la animación, sin tocar la comparación ni la suma.
+        escribir(ficha + 0x326, 0, 1)
+        escribir(tablero + 0xe8, 0, 1)
+        escribir(tablero + 0x11c, 0)
+        tramo(0x80313ed4, 0x80313fdc, 0x80314028, args=(dados,))
+        assert valor(22) == suma and valor(21) == min(suma, 6)
+        assert valor(20) == int(suma < 6)
+        exito = tramo(0x803141c0, 0x80315024, 0x803141c8) == 0x803141c8
+        assert exito == (suma >= 6)
+        if exito:
+            fijar(30, ficha)
+            tramo(0x80314fa0, 0x80314fb8)
+            assert leer(ficha + 0x2fc) == 15
+        assert leer(ficha + 0x326, 1) == exito
+        comprobar_ganador(emu, base, leer, llamar, tablero, ficha, exito)
+        return exito
+
+    for puesto in (None, 0, 1, 2, 3):
+        # None simula llegar durante la marcha. Los demás casos empiezan en la puerta.
+        ficha = fichas[puesto or 0]
+        escribir(ficha + 0x300, 0)
+        llamar(base + 0x80327cc0, ficha, puesto or 0)
+        llamar(base + 0x80327d30, ficha, puerta)
+        llamar(base + 0x803290d0, ficha)
+        assert leer(ficha + 0x33e, 1) == 1
+        if puesto is None:
+            escribir(ficha + 0x33e, 0, 1)
+        fijar(30, ficha)
+        pc = tramo(0x80313e2c, 0x80313e68, 0x80313e88)
+        assert pc == (0x80313e68 if puesto is None else 0x80313e88)
+        extra = valor(5)
+        assert valor(4) == 0 and extra == (0xffffffff if puesto in (None, 3) else puesto + 1)
+        tipos = (0,) if extra == 0xffffffff else (0, extra)
+        # El tipo del dado normal se guarda en pila+8. Omitir la creación de modelos.
+        escribir(0x10008008, valor(4), 1)
+        fijar(27, dados)
+        tramo(0x80331f40, 0x80331f64)
+        # La puerta anula otras dos opciones de la tirada y permite los dobles.
+        escribir(dados + 0x76, 0x0101, 2)
+        tramo(0x80313e8c, 0x80313eb8)
+        assert leer(dados + 0x76, 2) == 0
+        dobles_activos = leer(dados + 0x74, 1)
+        assert dobles_activos == 1
+        casos = dobles = exitos = 0
+        for caras in product(range(6), repeat=len(tipos)):
+            escribir(dados + 0x74, dobles_activos, 1)
+            a, b = tirar(tipos, caras)
+            if puesto == 0 and caras == (5, 4):
+                assert (a, b) == (6, 1)
+            if a != b:
+                casos += 1
+                exitos += resolver(ficha, a + b)
+                continue
+            # Saltar el aviso. Comprobar que la nueva tirada conserva la suma en r8.
+            dobles += 1
+            tramo(0x80330f08, 0x80330f1c, 0x80330f44, args=(dados,))
+            tramo(0x80330f80, 0x80330fa4)
+            assert (valor(5), valor(6), valor(7), valor(8)) == (0, 0xffffffff, 0xffffffff, a + b)
+            tramo(0x80330fa8, 0x80330fac)
+            assert leer(dados + 0x74, 1) == 0
+            for cara in range(6):
+                c, _ = tirar((0,), (cara,), a + b)
+                exitos += resolver(ficha, a + b + c)
+                casos += 1
+        assert (casos, dobles) == ((6, 0) if len(tipos) == 1 else (66, 6))
+        etiqueta = 'Llegada' if puesto is None else f'Puesto {puesto + 1}'
+        print(f'{etiqueta} · casos {casos}, dobles {dobles}, victorias {exitos}')
+
+    # Comparar el orden antes de marcar la victoria y al preparar la gráfica.
+    anterior = llamar(base + 0x8032d7a0, puerta)
+    salida = llamar(base + 0x8032b070, mapa)
+    nodos = (puerta, anterior, salida)
+    distancias = [llamar(base + 0x8032c5e0, mapa, nodo) for nodo in nodos]
+    assert 0 <= distancias[0] < distancias[1] < distancias[2] < 100
+    for ganador in range(4):
+        rivales = [i for i in range(4) if i != ganador]
+        escribir(tablero + 0x11c, fichas[ganador])
+        for indices in product(range(3), repeat=3):
+            posiciones = list(indices)
+            posiciones.insert(ganador, 0)
+            for ficha, pos in zip(fichas, posiciones):
+                escribir(ficha + 0x2e8, nodos[pos])
+            orden = [ganador] + sorted(rivales, key=posiciones.__getitem__)
+            puestos = [0 if i == ganador else 1 + sum(p < posiciones[i] for p in indices)
+                       for i in range(4)]
+            for inicio, fin, offset in ((0x802fea84, 0x802febe0, 0x18), (0x802fef58, 0x802ff0b8, 8)):
+                fijar(30, tablero)
+                tramo(inicio, fin, args=(tablero,))
+                pila = valor(1) + offset
+                assert [leer(grupo + 0x1f4 + 4*i) for i in range(4)] == [distancias[p] for p in posiciones]
+                assert [leer(pila + 4*i) for i in range(4)] == orden
+                assert [leer(pila + 0x10 + 4*i) for i in range(4)] == puestos
+    print('108 clasificaciones verificadas en las dos rutinas de resultados')
+
+    # El primer diálogo de resultados decide una sola vez si debe esperar un mando.
+    def controles(mascara):
+        for i in range(4):
+            escribir(0x8023198c + 48*i, (mascara >> i) & 1, 1)
+
+    for mascara in range(16):
+        controles(mascara)
+        rama = tramo(0x802fee08, 0x802fee48, 0x802fee60)
+        if mascara == 15:
+            assert rama == 0x802fee48
+            for cuadro in range(1, 181):
+                fin = tramo(0x802fee40, 0x802feeb4, 0x802feebc)
+                assert valor(27) == cuadro and (fin == 0x802feebc) == (cuadro == 180)
+        else:
+            assert rama == 0x802fee60
+            controles(15)  # El último humano se va después de elegir la rama.
+            tramo(rama, 0x802feeb4)
+            assert tramo(0x802feeb8, 0x802fee48, 0x802fee60) == rama
+    print('16 configuraciones de control, espera automática y pérdida del último humano verificadas')
+
+
+def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=False):
     if ruta.stat().st_size != 0x1800000:
         raise ValueError("Se requiere un volcado MEM1 de 24 MiB")
     emu = Uc(UC_ARCH_PPC, UC_MODE_PPC32 | UC_MODE_BIG_ENDIAN)
@@ -182,7 +519,7 @@ def probar(ruta, premios=False, rondas=False):
         paradas = [emu.hook_add(UC_HOOK_CODE, lambda cpu, *_: cpu.emu_stop(), None, base + x, base + x)
                    for x in cortes]
         try:
-            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas else 200)
+            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas or pausa or puerta else 200)
         finally:
             for parada in paradas:
                 emu.hook_del(parada)
@@ -192,10 +529,16 @@ def probar(ruta, premios=False, rondas=False):
 
     if premios:
         return probar_premios(emu, base, leer, escribir, llamar)
+    if pausa:
+        return probar_pausa(emu, base, leer, escribir, llamar)
+    if cajas:
+        return probar_cajas(emu, base, leer, escribir, llamar)
 
     tarea = leer(leer(leer(objeto + 16) + 0x14) + 0x1c8)
     tablero = leer(tarea + 0x1d4)
     grupo = leer(tablero + 0x98)
+    if puerta:
+        return probar_puerta(emu, base, leer, escribir, llamar, tablero, grupo)
     dados = leer(grupo + 0x1bc)
     turno = leer(tablero + 0xec)
     assert leer(tarea + 0x1bc) == 14 and turno == leer(grupo + 0x1cc) < 4, "Falta el turno activo"
@@ -273,9 +616,12 @@ if __name__ == '__main__':
     modo = parser.add_mutually_exclusive_group()
     modo.add_argument('--premios', action='store_true', help='probar los desbloqueos en vez de la tirada')
     modo.add_argument('--rondas', action='store_true', help='probar el contador y el cierre en un turno activo')
+    modo.add_argument('--pausa', action='store_true', help='probar la selección de CPU y la desconexión en pausa')
+    modo.add_argument('--cajas', action='store_true', help='comparar el relevo antes y después de abrir el selector de cajas')
+    modo.add_argument('--puerta', action='store_true', help='probar dados, puerta, clasificación y espera de resultados')
     parser.add_argument('mem1', type=Path, nargs='+')
     args = parser.parse_args()
     if not __debug__:
         parser.error("Usar python3 sin -O")
     for archivo in args.mem1:
-        probar(archivo, args.premios, args.rondas)
+        probar(archivo, args.premios, args.rondas, args.pausa, args.cajas, args.puerta)

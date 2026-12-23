@@ -183,6 +183,9 @@ Usar enteros big-endian de 32 bits para los punteros y comprobar que la escena s
 | Ronda, s32 | +4 | 0x802f93f0, estado 5, se satura en 99 |
 | Índice del turno, s32 | +8 | 0x80302770 lee B+0xec |
 | Retorno de evento, u8 | +0xc | 0x802f93f0, estado 14 |
+| Intento pendiente de resolver en la bola de pinchos, u8 | +0x25 | 0x802fd270 lee E+0x11e |
+| Umbral de la bola de pinchos, u8 | +0x26 | 0x802fd230 lee E+0x11d |
+| Éxito en la bola de pinchos, u8 | +0x27 | 0x802fd250 lee E+0x11f |
 | Casilla, palabra por asiento i | +0x30 + 0x1a0×i | 0x802fd290, serializada en 0x802f9ba0 |
 | Nodo de referencia, palabra por asiento i | +0x34 + 0x1a0×i | 0x802fd2d0 → 0x80328f10 lee el nodo de F+0x2f0 |
 | Byte de la ficha F+0x33d | +0x38 + 0x1a0×i | 0x802fd310 → 0x803290c0, significado pendiente |
@@ -207,7 +210,18 @@ asiento. Con B+0x70 a cero, `0x802fd390` busca ambos nodos con `0x8032afb0`
 y los asigna mediante `0x80327d30` y `0x80327da0`. Los índices en B sirven
 para inicializar las fichas y pueden quedar atrasados durante el turno.
 Con `ptr(B+0x98)` válido, `0x802fced0 → 0x803290b0` repone el byte F+0x33d.
+Sin grupo de fichas, 0x802fced0 omite la escritura y 0x802fd310 devuelve 1.
+La instrucción de 0x802f9bf4 escribe solo un byte en T+0x220+0x1a0×i.
+En el traspaso de la ronda 8, leer una palabra desde P+0x38+0x1a0×i daba
+resultados distintos entre asientos aunque el byte valía 1 para los cuatro.
 La comprobación de la puerta en `0x803290d0` usa el byte contiguo F+0x33e.
+
+[Medido en ramas PowerPC aisladas] En tres capturas de la ronda 8 se probaron
+las 16 combinaciones de ceros y unos de los cuatro asientos. Se aplicó
+0x802fced0 por asiento y se ejecutó 0x802f9ba0 hasta 0x802f9c04. En todos
+los casos se conservaron los tres bytes siguientes, el byte de la puerta y
+los índices de posición y referencia. También se comprobó el caso sin grupo.
+El ensayo confirma el formato del campo. Su efecto en el juego sigue pendiente.
 
 [Observado en Dolphin con cuatro CPU forzadas] En dos capturas de la ronda 4,
 J4 estaba en el nodo 124 de la cueva (tipo 9, bandera 0x20000 activa) y su
@@ -228,6 +242,51 @@ reprodujo los cuatro valores de la ronda 4. Al sustituir la referencia de J4
 por la posición de cada una de las otras tres fichas, su distancia pasó a
 coincidir con la de esa ficha en los tres casos. Asignar la referencia al volcán
 a las fichas de la ruta principal dejó intactas sus distancias.
+
+**Salida de la cueva.** [Leído y contrastado con los manejadores enlazados en
+Dolphin] `0x802f9fc0` distingue el paso por un nodo (mensaje 0x21,
+`0x80301950`) de la llegada (0x23, `0x80301770`). Ambos caminos pasan por
+`0x80307cf0`. Para comprobar el método elegido, recorrer los punteros desde
+`ptr(E+0xc)`, con E = `ptr(B+0x9c)` y cantidad en E+0x10. En cada objeto
+comparar fase, tipo y máscara en +0xc, +4 y +8 y leer el método en +0xc
+de su tabla virtual.
+
+- Al pasar por un nodo de tipo 9 con máscara 0x80000, la fase 0 ejecuta
+  `0x8031c9c0`. Al caer en la casilla de tipo 4 con máscara 0x100000,
+  la fase 1 ejecuta `0x8031ce20`. Las dos funciones recuperan la referencia
+  con `0x80328f10` y recolocan la ficha con `0x80327d30`. Esta última actualiza
+  el nodo actual, copia su ID a F+0x2f4 y, si quedan pasos en F+0x300, llama
+  a `0x803281b0`. El avance de casilla tiene su propia comprobación de
+  0x80000 en `0x8030bb80`.
+- [Observado en Dolphin, ronda 6] Tras Descenso tormentoso, J4 partió del
+  nodo 123. Su primer enlace llevaba al 132 de tipo 9, con la marca de paso.
+  En el gestor de dados D = `ptr(G+0x1bc)`, D+0x35 y D+0x36 daban 4 y 1, D+0x6c sumaba
+  5 y D+0x39 identificaba a J4. Cinco pasos desde la referencia 19 llevaban
+  al 25, donde ya estaba la ficha. F+0x2f4 aún valía 19. Al comenzar el turno
+  siguiente J4 estaba en el 30. Para leer la posición en vivo usar el nodo
+  de F+0x2e8. El ID en F+0x2f4 puede quedar atrasado y la referencia en
+  F+0x2f0 puede persistir fuera de la cueva.
+- [Observado en Dolphin, ronda 8] Al volver de Helicópteros rivales, J3
+  estaba una casilla antes que J4 en el ejemplo anterior. Desde el 122, el
+  primer paso llevaba al 123 y el siguiente enlace al nodo de paso 132.
+  Con dados 3 y 5, J3 llegó al 47, a siete pasos de su referencia 114.
+  F+0x300 ya estaba en cero y F+0x2f4 aún indicaba 114. La cuenta coincide
+  con gastar un paso dentro de la cueva y ninguno en el nodo de paso.
+- [Leído y observado] En el cruce, `0x8033dc30` pide otro dado. Si sale
+  menos de tres, coloca la ficha en el nodo con marca 0x40000 y guarda
+  como referencia el resultado de seguir tres veces la primera salida desde
+  el inicio del cruce (`0x8032d0c0` y luego `0x80327da0`). En el turno de J3
+  hubo dobles de 2 antes del cruce. En el cruce la ficha estaba en el 81,
+  quedaban ocho pasos y el dado individual dio 1. Al cambiar el turno J3
+  estaba en la cueva, sin pasos pendientes y con referencia 114, la prevista
+  por esos tres enlaces. El dato de D+0x6c correspondía al dado del cruce.
+  Para identificar la tirada hay que comprobar también el evento activo.
+
+[Comprobación del historial] Antes de cerrar la ronda 6, el cálculo desde
+la referencia de J3 dio 29 y desde la posición actual de J4 dio 37. En la
+transición a Carritos y globitos, P ya indicaba ronda 7 y su CRC era válido.
+Las dos entradas de la ronda 6 coincidieron con la predicción. Usar la
+referencia de J4 fuera de la cueva habría dado todavía 47.
 
 [Observado en Dolphin] En la presentación del tablero y al anunciar la primera ronda,
 las dos rutas para localizar T dieron el mismo puntero. Desde B y G se pudieron recorrer
@@ -253,7 +312,7 @@ y verificar también en qué fase está la escena.
    `menu@0x802fd830(n)` pone CPU en los asientos i ≥ n. `0x802fe0c0` fija el total (0x80007560)
    y los humanos (0x8000dd50), busca el REL por modo en 0x80389880 y pasa su nombre a 0x802fdc40.
    `0x8032d5f0` guarda el nivel elegido con 0x80007700. `0x802fdc40` lo lee de 0x80231d78
-   y lo copia a 0x802f5d50 vía 0x800075e0. `0x802f8a40` empuja la escena con 0x80029270.
+   y lo copia a 0x802f5d50 vía 0x800075e0. `menu@0x802f8a40` empuja la escena con 0x80029270.
 3. **Tablero `mr001`** (módulo 4). Secuencia de minijuego `mr001@0x80355430`:
    - Elegir: `mr001@0x80353cd0(this, tipo, …, forzado)` → candidatos del tipo con `0x80007a90` (tabla del DOL
      0x801dd0e0, 88 filas de 32 B; excluye los de solo-modo-5 0x80208078 y solo-modo-7 0x80208098) → filtro por historial
@@ -387,6 +446,10 @@ En la tercera ronda se observó otra etapa de la carga. El tope de la pila decí
 aún era nulo. En las dos capturas siguientes, N y el tope indicaban `mg415` y el
 módulo activo era el 72. La lista por sí sola tampoco confirma la escena activa.
 
+En la ronda 9, `mg401` (Fotógrafo) tenía el módulo 59 tanto en la escena
+activa como en la cabeza de la lista. Filtrar por números de módulo a partir
+de 64 excluiría un juego válido.
+
 1. Para una escena con nombre `mg` y tres dígitos, comprobar que el número coincide con
    `u32(0x80235d8c)`. Ese es el minijuego activo. El ID del encabezado REL es otro número.
    `wp::loaded_module_names()` toma la primera coincidencia de ID. Hay alias, incluso entre
@@ -424,10 +487,46 @@ distinta de J1, la salida a tablero y la restauración tras rollback.
 
 ### 6.2 Capturas de ruleta, retos y puerta final
 
-[Leído en el REL y contrastado con cuatro estados y un volcado. Pendiente de ejecución.]
+Las observaciones en Dolphin, las pruebas por tramos y los casos pendientes se distinguen abajo.
 Usar una copia desechable de la partida y un perfil de prueba aislado. Anotar cada intervención
 en la captura. Recalcular A, inicio de `mr001.text`, tras cada enlace. Todos los puntos siguientes
 detienen la CPU **antes** de ejecutar la instrucción indicada.
+
+**Bola de pinchos y fase final.** [Leído] Con E = `ptr(B+0x9c)`, leer el umbral
+en E+0x11d mientras está activo el tablero. El valor inicial es 5. Con cero,
+0x80318a70 omite el obstáculo. En otro caso, activa E+0x11e y pide un dado.
+Si el resultado alcanza el umbral, mantiene los pasos pendientes y pone a 1
+E+0x11f. Al resolver el intento, 0x803010a0 desactiva E+0x11e. Deja el umbral
+en cero tras el éxito o lo reduce en uno hasta un mínimo de 2 tras un fallo.
+La selección de la ronda siguiente consulta el umbral, no el último dado.
+
+Si falla, 0x80318a70 toma el nodo actual de cada ficha con 0x80328ef0.
+La incluye si 0x8032d710 encuentra cualquiera de las marcas 0x80, 0x100 o
+0x200. Borra los pasos pendientes de la ficha activa con 0x80328de0.
+Para hallar el destino común, 0x8032b180 busca la marca 0x200 y 0x8032d7a0
+toma el primer enlace de retroceso del nodo encontrado. La colocación de
+cada ficha afectada pasa por 0x80327d30.
+
+Los tres bytes de §5.1 se copian en 0x802f9ba0. En la vuelta, 0x802f8d10
+los restaura con 0x802fd0d0, 0x802fd090 y 0x802fd0b0, respectivamente.
+El bloque P puede conservar la ronda anterior incluso con un CRC válido.
+Comprobar que E existe antes de interpretar un cero. Si falta, los tres
+lectores de §5.1 devuelven cero.
+
+[Observado en Dolphin con cuatro CPU forzadas] En la ronda 8, J2 tenía
+cinco pasos pendientes al llegar al nodo 113. La tabla de eventos enlazada
+asociaba la fase de paso, el tipo 9 y la máscara 0x80 con 0x80318a70.
+El dado individual dio 1 frente al umbral 5. El intento seguía pendiente
+y el indicador de éxito estaba a cero. J1 y J3 estaban en casillas con
+la marca 0x100. J4 estaba fuera del tramo. El único nodo con la marca 0x200
+era el 102 y su primer enlace de retroceso llevaba al 114.
+
+Al anunciar la ronda 9, J1, J2 y J3 compartían el nodo 114. E+0x11d ya
+valía 4 y E+0x11e y E+0x11f valían cero. P aún indicaba ronda 8 y umbral 5.
+Al enlazar Fotógrafo, P pasó a ronda 9 y umbral 4. El historial de la ronda
+8 coincidió con el de T para los cuatro asientos. Ambos bloques de traspaso
+pasaron la comprobación de CRC. Falta observar el éxito y la primera elección
+del último en una partida completa.
 
 **Ruleta de fase final.** Empezar antes del sorteo de una ronda ordinaria posterior a la primera.
 En `A+0xcf0` (0x802f95f0), poner r3 a cero una vez. Es el retorno de `0x802fd230`, que salta
@@ -475,6 +574,46 @@ la pareja. Empezar cada caso desde una copia independiente, con el camino normal
   Seguir `0x80329030`, el byte de victoria F+0x326 y el fin de partida en B+0xe8.
   Cambiar únicamente r22 invalidaría la comparación visual de los dados.
 
+**Entrada en la puerta.** [Leído] Si la ficha comienza allí, 0x80327e60 inicia el
+turno con F+0x304 a cero. En 0x80327520, con F+0x324 a cero y F+0x33e activo,
+el estado de F+0x2fc pasa de 1 a 10. Con F+0x31d a cero, escribe el mensaje 0x23
+en F+0x334 y pasa a 11. 0x80328840 entrega el nodo de F+0x2e8. La ruta de llegada
+de §5.1 despacha el evento. En las capturas de rondas 2, 8 y 9, el nodo 96 y el
+manejador de fase 1 coincidieron en tipo 0 y máscara 0x400. El método enlazado era
+0x803137c0. La espera del tablero en 0x80325a70 consulta F+0x304. Para localizar
+una espera antes de la tirada, registrar también F+0x2fc y D+0x30 por separado.
+
+**Dados de la puerta.** [Leído] Al llegar durante la marcha, 0x80313e68 solicita
+solo el dado normal. Si la ficha empezó el turno en la puerta (F+0x33e), 0x80313e88
+solicita además el dado de F+0x2e4, ausente para el cuarto puesto. La preparación
+en 0x80331f40 habilita los dobles en D+0x74. Las dos llamadas desde 0x80313e8c
+limpian D+0x76 y D+0x77 y dejan intacto D+0x74.
+
+0x803337fc convierte el índice de cara según el tipo de dado. 0x80330ba0 suma
+los valores en D+0x6c. Si coinciden dos valores no nulos, 0x80330c30 marca los
+dobles en D+0x75. En 0x80330fa4, r8 lleva la suma a la tirada de un único dado
+normal. 0x80330fa8 desactiva los dobles. En 0x80313f60, r22 conserva la suma
+completa. La decisión en 0x803141c0 usa r21, limitado a 6. Con menos de 6 salta
+a 0x80315024. Al ganar, 0x80314fa0–0x80314fb4 marca F+0x326 y fija F+0x2fc en 15.
+
+[Prueba aislada] Con la instalación de §7.2 y una captura propia del tablero
+con cuatro fichas a 60 Hz, ejecutar
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py --puerta "$MEM1"
+```
+
+En tres capturas de las rondas 2, 8 y 9 se obtuvieron los mismos 210 casos por
+captura. Hubo seis al llegar y seis para el cuarto puesto. Para cada uno de los
+tres primeros puestos hubo 30 pares sin dobles y seis pares con dobles, cada uno
+con seis continuaciones. Los 18 pares con dobles dieron lugar al tercer dado,
+incluso cuando la suma ya alcanzaba 6. En los 139 éxitos, la rutina de confirmación
+guardó el puntero a la ficha ensayada y activó el byte de victoria. En los 71 fallos
+ambos campos quedaron a cero. Estas cantidades no miden la probabilidad de ganar
+porque solo los dobles se desglosan en seis continuaciones.
+La prueba usa dados de ensayo con índices de cara elegidos, ejecuta tramos del
+módulo y omite las esperas y animaciones. Queda por observar la secuencia completa.
+
 **Confirmación del ganador.** [Leído] Con `mr001` enlazado (módulo 4), detenerse en
 `A+0x708c` (0x802ff98c). En ese punto r28 contiene B y r29 contiene F. Tras consultar
 F+0x326 con 0x80329040, 0x802ff984 escribe el byte 1 en B+0xe8 y 0x802ff988 guarda
@@ -493,8 +632,53 @@ en `0x802f5d48+i` vale 1 (anexo B §3.4). La victoria por sí sola no acredita u
 las cuatro marcas estaban a cero. En el primer turno tras mg406, leer una palabra
 big-endian en B+0xe8 daba 2 por el contenido de B+0xeb. Esa lectura daría un falso
 positivo al comprobar si la palabra es distinta de cero. 0x802fa180 y 0x802fa18c
-inicializan por separado los bytes de victoria y de evento. Falta contrastar el caso
-positivo al pasar la puerta.
+inicializan por separado los bytes de victoria y de evento.
+
+[Observado en Dolphin con cuatro CPU forzadas] Se colocó a J3 en el nodo 96
+antes del primer turno al regresar al tablero. Cuatro sondeos dieron estado 14
+en T+0x1bc, turno 0 en B+0xec y victoria 0 en B+0xe8. En los dos siguientes
+el estado era 22, el turno seguía en 0 y la victoria valía 1. La traza confirma
+la transición a resultados. Faltan las caras de los dados y el puntero del ganador.
+Guardar al detectar la marca aunque se pierda un punto de parada de los dados.
+
+**Resultados.** [Leído] De 19 se pasa por 20 a 21 sin esperar un cuadro entre
+20 y 21. En 0x802f98ec, 0x802fe930 registra el primer puesto. Al volver se activa
+T+0x899 y se entra en 22. Este estado comprende dos etapas.
+
+1. 0x802fedb0 abre la primera pantalla. En 0x802fee08 comprueba los cuatro
+   asientos una sola vez para elegir entre esperar A o avanzar automáticamente.
+   Si hay humanos, cada vuelta consulta solo sus canales válidos y exige una
+   pulsación nueva de A (0x800). Si todos son CPU, espera `SecToFrames(3.0)`.
+   El salto de 0x802feeb8 vuelve a 0x802fee40 y conserva la decisión inicial.
+   Si en esa espera se retira el último humano, convertirlo en CPU no inicia
+   el temporizador. La sala debe cerrar por abandono al quedar sin jugadores.
+2. 0x802fef40 prepara la gráfica en `R = ptr(B+0x58)` con la ronda inicial y
+   el historial hasta la ronda en curso. En 0x802ff2e8 comprueba el objeto
+   `C = ptr(R+0x210)`. Para salir exige C+0x174 activo y que 0x80342560 devuelva
+   verdadero (sin objeto en C+0x17c o con su byte +0x149 activo). Al volver se
+   pasa a 25 y luego a 26. 0x802f9964 activa T+0x89a y excluye el traspaso de §5.1.
+
+Para distinguir la entrada en resultados de la salida del tablero, observar también
+`mr001@0x802f8a40`. En 0x802f8a64 consulta 0x802f9e60(T), que exige T+0x899
+activo y T+0x898 a cero. En ese caso llama a 0x803b7ea0 y pone T+0x898 a 1
+mediante 0x802f9e90. Estos bytes señalan una solicitud ya atendida una vez.
+Para acreditar un desbloqueo sigue haciendo falta la transición del guardado
+del anexo B. Dejar de consultar T al cambiar de módulo.
+
+**Clasificación y empates.** 0x802fea84 y 0x802fef58 llaman a 0x80326a60(G,0).
+Esta función guarda en G+0x1f4+4×i la distancia a la puerta. En la cueva toma
+la referencia de F+0x2f0. El ganador de B+0x11c ocupa el índice 0 incluso si
+otras fichas esperan en la puerta. Para cada rival se calcula 1 más el número
+de otros rivales con menor distancia. Con distancias iguales se comparte ese
+índice. Al formar la lista para presentar los resultados, las fichas empatadas
+ocupan las primeras posiciones libres en orden de asiento.
+
+[Prueba aislada] `--puerta` compara ambas listas y sus índices antes de 0x802febe0
+y 0x802ff0b8. En cada una de las tres capturas coincidieron 108 casos por rutina
+(cuatro ganadores y tres ubicaciones posibles para cada rival). En las 16
+combinaciones de control, solo cuatro CPU desde el inicio activaron el avance
+automático en la evaluación 180 a 60 Hz. Las otras 15 mantuvieron la espera de
+A al cambiar todos los asientos a CPU después de elegir la rama.
 
 **Prueba aislada del cierre de ronda.** Usar la instalación de §7.2 y una captura
 propia de MEM1 durante un turno ordinario, con T en estado 14, sin pausa,
@@ -672,8 +856,9 @@ cada asiento, el dado ya estaba en estado 3. Comparar solo los índices de dos d
 estos turnos consecutivos daría un relevo tardío. Excluir +0x7040 aunque los dos
 índices hayan avanzado juntos. Al perder un cuadro de cálculo, descartar el par.
 
-**Abandono.** [Leído] La pausa nativa (`at_play016/017`, `mr001@0x80398f80`) usa
-`0x8000fc60(i,1)` para ceder a la CPU un asiento habilitado de J2 a J4. Esa función solo escribe
+**Abandono.** [Leído] El botón de la pausa nativa alterna el control de un asiento
+de J2 a J4. Para asignar la CPU de forma explícita, usar `0x8000fc60(i,1)`.
+Esta función solo escribe
 el byte en `0x8023198c + 0x30×i`. Conserva el Mii y el canal. El nivel individual en
 `0x80231988 + 0x30×i` lo vuelve a calcular `inst` (§6). La cantidad de humanos en 0x8024238c
 queda en caché. 0x8000dd70 y 0x800075f0 solo cuentan de nuevo si vale cero. Si coincide con
@@ -684,9 +869,10 @@ Queda por validar el relevo en una partida en línea y durante un minijuego.
 
 ### 7.1 Contrato para un abandono confirmado
 
-[Leído] El menú inicializa 0x8024238c con 0x8000dd50. En el tablero la pausa automática
-`0x80398f80` recorre los índices desde cero hasta ese límite y cambia el byte de CPU con
-0x8000fc60. No llama al setter de la cuenta. En el reinicio, 0x803b7f80 y 0x803b8a30
+[Leído] El menú inicializa 0x8024238c con 0x8000dd50. En el tablero el diálogo de
+juego automático (`0x80398f80`) recorre los índices desde cero hasta ese límite.
+Puede restaurar el control con 0x8000fc60 y deja intacta la cuenta.
+En el reinicio, 0x803b7f80 y 0x803b8a30
 reconstruyen el reparto comparando el índice con esa misma cuenta. Si abandona J2 en una
 partida de cuatro personas, reducir el límite a tres dejaría a J4 fuera del recorrido.
 
@@ -714,6 +900,44 @@ ficha entrante porque la máscara aún puede ser la del cierre del turno anterio
 
 [Observado] En presentación y en las dos capturas de inicio de ronda 1, la máscara
 permitía J2 a J4 y el bit de suspensión estaba a cero. Falta observar la pausa abierta.
+
+**Desconexión dentro del diálogo.** [Leído] Al abrirlo, `0x803985a0` copia
+la máscara a U+0x38c (u16), donde U es el objeto del diálogo. Guarda el control
+inicial en U+0x3a0+i (u8) y la opción en U+0x390+4×i (u32). La opción es 0
+para J1 o un canal fuera del límite, 1 si el bit está apagado y 2 si está
+encendido. En la tabla de 0x803cea30, el método de cada botón es
+`0x80399910 + 0x40×i`. Lee el control actual y escribe su inverso. La entrada
+para J1 existe en la tabla pero el diálogo omite su botón.
+
+En el estado 2 de U+0x3b8, `0x80398f80` revisa los asientos en orden.
+`Pad_IsDisconnected` exige a la vez el byte del mando +0xfbd activo y
+el resultado de sondeo −1 en +0x98. Al entrar en un aviso se guarda el
+índice en U+0x388. La primera condición aplicable decide la salida.
+
+| Condición | Estado siguiente | Efecto |
+|---|---|---|
+| J1 desconectado, o bien opción 1 con control inicial humano y mando desconectado | 6 | Espera la reconexión antes de cerrar el aviso |
+| Opción 1 con el control cambiado | 9 | 0x8039932c repone el byte de apertura |
+| Opción 2, ahora humano, mando desconectado y control inicial CPU | 8 | 0x8039940c repone la CPU |
+| Opción 2, ahora humano, mando desconectado y control inicial humano | 6 | Espera la reconexión |
+
+**Prueba aislada en PowerPC.** Usar la instalación de §7.2 y una captura
+propia del tablero con cuatro mandos. El ensayo prepara en memoria los campos
+del diálogo, ejecuta la inicialización desde 0x803986e4 y el recorrido desde
+0x80399130. Omite la creación y animación de los avisos y comprueba las
+escrituras de control, el asiento y la rama de espera.
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py --pausa "$MEM1"
+```
+
+[Medido] En una captura de la ronda 2 y dos de la 7 pasaron, por captura,
+48 combinaciones de asiento, control inicial, permiso, pulsación y desconexión.
+En J2, dos pulsaciones devolvieron el control humano. Dos llamadas a
+`0x8000fc60(1,1)` mantuvieron la CPU. Al reabrir con J2 ya en CPU, el
+recorrido detectó la desconexión de J4 con cuenta 4 y la omitió con cuenta 3.
+El control de J1 entró en la rama de espera únicamente con los dos indicadores
+de desconexión activos. Queda probar la interfaz completa en sala.
 
 [Observado en una prueba forzada] Al comparar el comienzo de la primera ronda con
 cuatro humanos y la variante con cuatro CPU de `flujo.py cpus`, solo cambiaron los
@@ -807,11 +1031,29 @@ el selector se sortea una opción en 0x8037c54c. El contador en +0x380 parte de
 `SecToFrames(0,5 s)` en 0x8037bfe0.
 
 Las dos llamadas usan respectivamente 0x8006b590 y 0x8006b500 con límite 2.
-Ambas avanzan el generador de 0x802f5e78. [Inferencia] Cambiar el asiento en mitad
-del diálogo puede alterar el orden de consumo respecto de otros sorteos. En una
-prueba de abandono, registrar en qué cuadro se aplica el cambio y cuál de las dos
-llamadas se ejecuta. Repetir desde el mismo cuadro anterior y comparar la elección
-y los dos sorteos del obstáculo descritos en [CATALOGO §3](CATALOGO.md#3-reglas-del-tablero-leído-en-mr001).
+Ambas avanzan el generador de 0x802f5e78. Para repetir el ensayo, usar el entorno
+de §7.2 con una captura propia del tablero para cuatro mandos.
+
+```sh
+python3 pipeline/isla/estudio/probar_relevo.py --cajas "$MEM1"
+```
+
+[Medido en ramas PowerPC aisladas] Se comparó la CPU desde la apertura con el
+relevo después de tres evaluaciones humanas. Se preparó el selector con el contador
+en 30 y se simuló la respuesta de la interfaz. Las evaluaciones humanas conservaron
+el contador. La CPU consultó la disponibilidad en la evaluación 30. Si estaba
+ocupada, volvió a consultar en la siguiente sin consumir otro sorteo durante la espera.
+
+Con 64 semillas repartidas entre los cuatro asientos, las elecciones coincidieron
+en los 64 pares. Al insertar una llamada a `0x8006b500(2)` justo antes de que la
+interfaz aceptara la elección en ambas ejecuciones, cambiaron **34 de 64** elecciones.
+Dentro de cada par coincidieron el estado final del generador, el lado peligroso y
+el paso de caída. Se cubrieron las seis combinaciones de lado y paso. La llamada
+intercalada fue un control del ensayo. Falta observar si ocurre en una partida.
+
+En sala, repetir desde el mismo cuadro anterior al abandono. Comparar el cuadro
+del relevo, cuál de las dos llamadas se ejecuta, la elección y los dos sorteos
+del obstáculo descritos en [CATALOGO §3](CATALOGO.md#3-reglas-del-tablero-leído-en-mr001).
 
 ### 7.2 Cómo comprobar el relevo en el siguiente turno
 
@@ -1666,6 +1908,15 @@ Lectura estática de SUPE01. Cada desplazamiento corresponde a un byte de `wiipa
 - **Equilibrio de regalos en Desafío** (MG503) se abre al quedar registrado el minijuego MG404. La comprobación lee `+0xeb82` y cambia `+0x10481` de 0 a 1. El aviso usa `mr_re160`.
 - **Cazatramposos** se abre cuando están registrados los 41 minijuegos de cuatro jugadores. El byte `+0x104b8` pasa de 0 a 2. El menú en `menu@0x80325100` exige al menos 2. El aviso usa `mr_re150`.
 
+**Umbral de Cazatramposos.** [Medido en PowerPC] En una copia de MEM1 con
+`menu` activo, variar solo el byte de 0x80242220. Ejecutar desde 0x80325d74
+hasta 0x80325d88 (disponible) o 0x80325db0 (bloqueado). Repetir desde
+0x80336ab8 hasta 0x80336adc o 0x80336acc, respectivamente. Las dos ramas
+coincidieron en los 256 valores. Interpretan el byte **con signo** y exigen
+`readInt8(0x104b8) >= 2`. El 1 y los valores de 128 a 255 quedan bloqueados.
+Son controles sintéticos. La ruta de Isla observada en el código escribe 2
+directamente. Al comparar dos guardados, aplicar el mismo umbral a ambos.
+
 **Victoria y dificultad.** En `mr001@0x802fe930` el primer puesto se marca con `0x8000dd10(i,1)`. Los cuatro bytes temporales en `0x802f5d48+i` se limpian con `0x8000dd30`. Al terminar, `mr001@0x803b7f80` llama a `0x80360c10 → 0x80360450`. Esta rutina exige que `0x8000e240(-1)` devuelva 0 (se cumple en Isla) y que algún asiento tenga tanto `Player_IsCpu(i) == 0` como marca de victoria distinta de cero (`0x8000dd20`). Consulta `0x800075f0`, que devuelve 0 cuando la cuenta de humanos en `0x8024238c` coincide con el total en `0x80231d74`. La cuenta se recalcula si vale cero. Una partida de cuatro humanos no habilita niveles.
 
 El selector `menu@0x8032d6a0` ofrece 3, 4 o 5 niveles según `+0x10486` valga 0, 1 o 2. Los accesores de escritura y lectura son `0x8000db50/70` para el selector, `0x8000db90/b0` para Experto y `0x8000dbd0/f0` para Maestro. Al escoger uno de los dos niveles nuevos, `menu@0x8032d5f0` escribe 3 en su marca individual. Para los logros conviene detectar la primera transición de cero a un valor habilitado en un guardado válido y evitar repetir el premio al pasar de 1 a 3. Las marcas son globales al archivo. Para atribuir una victoria a una cuenta se necesita identificar al ganador durante la partida.
@@ -1678,8 +1929,12 @@ entrar en las instrucciones de la tercera ronda y durante mg415. Al volver al
 tablero por tercera vez ya figuraban los tres. El CRC del traspaso fue válido
 en las once capturas y los cuatro indicadores de premio seguían a cero.
 En la cuarta ronda, tres capturas durante mg439 mantenían las tres marcas y
-tres capturas posteriores en el tablero ya incluían la cuarta. Esta prueba
-observa el registro en memoria antes de guardar.
+tres capturas posteriores en el tablero ya incluían la cuarta. En la ronda 8
+se pudo acotar el cambio. En tres capturas durante Helicópteros rivales había
+siete marcas. Al regresar a `inst` ya figuraba la octava, correspondiente a
+mg422. Continuó activa en dos capturas tras volver a `mr001`. Los cuatro
+indicadores de premio siguieron a cero. Esta prueba observa el registro en
+memoria antes de guardar.
 
 En `mr001@0x803601b0`, llamado por `0x80360c00`, se comprueban los desafíos con `0x8000a3c0` y `0x8000c6c0`. Se usa `0x8000c6a0(2,1)` para MG503. Los otros tres desafíos dependen de minijuegos de dos contra dos, fuera de la selección de Isla. Para Cazatramposos, `0x800078d0(0)` recorre las 88 filas y exige una marca para cada fila de tipo 0. El estado se lee con `0x8000dc30(0x11)` y se escribe con `0x8000dc10(0x11,2)`. También hay comprobaciones en `inst@0x802f8eb0` y `inst@0x80301450`, esta última compara el ID actual para los desafíos. Los premios de `mr001@0x8035fcb0` exigen los modos 5, 6 o 22 y quedan fuera de Isla.
 

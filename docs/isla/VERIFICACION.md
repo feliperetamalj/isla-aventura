@@ -20,8 +20,8 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | Inicio de ronda y sorteo ordinario | — | — | — | — | — | Banco WebGL2, ronda 1. Media de 7,27/255 en Chrome entre 104 candidatos. Falta alinear cámara y agua en el mismo cuadro. Distinguir el sorteo automático de la elección del último. |
 | Instrucciones y práctica | — | — | — | — | — | — |
 | Regreso al tablero y orden de juego | — | — | — | — | — | En Dolphin, tras mg426 se enlazaron inst y mr001. Comprobar que la postura vuelve a la del tablero aunque siga presente el ID del minijuego. |
-| Tirada normal, dados extra y dobles | — | — | — | — | — | — |
-| Casilla de avance | — | — | — | — | — | — |
+| Tirada normal, dados extra y dobles | — | — | — | — | — | Dolphin, ronda 6. Se observaron 4 y 1 para J4 y dobles de 2 para J3. Falta capturar la tirada adicional antes del cruce. |
+| Casilla de avance | — | — | — | — | — | Dolphin, ronda 6. J4 llegó a una casilla de avance y apareció cinco casillas más adelante al cambiar el turno. |
 | Casilla de retroceso | — | — | — | — | — | — |
 | Duelo | — | — | — | — | — | — |
 | Uno contra tres | — | — | — | — | — | — |
@@ -29,18 +29,18 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | Cambio temporal del camino | — | — | — | — | — | — |
 | Dinosaurio | — | — | — | — | — | — |
 | Tornado | — | — | — | — | — | — |
-| Caída al volcán y salida de la cueva | — | — | — | — | — | Dolphin, ronda 4 con cuatro CPU. J4 cayó a la cueva. La distancia del historial se calculó desde el volcán. [Posición y referencia](MAPA.md#51-tablero-en-memoria-y-traspaso-a-instrucciones). Falta observar la salida. |
+| Caída al volcán y salida de la cueva | — | — | — | — | — | Dolphin con cuatro CPU. J4 cayó en la ronda 4 y salió en la 6 por el nodo de paso. [Posición y referencia](MAPA.md#51-tablero-en-memoria-y-traspaso-a-instrucciones). Falta observar la salida al caer en la casilla de evento. |
 | OVNI | — | — | — | — | — | — |
 | Muro | — | — | — | — | — | — |
 | Liana | — | — | — | — | — | Comparar los pasos pendientes antes y después del salto con dado normal. |
-| Camino de cajas | — | — | — | — | — | Probar ambas opciones con puntero y A. Registrar la elección antes del sorteo del peligro y repetir con CPU según [MAPA §7.1](MAPA.md#71-contrato-para-un-abandono-confirmado). |
-| Cruce del volcán | — | — | — | — | — | — |
-| Bola de pinchos | — | — | — | — | — | — |
+| Camino de cajas | — | — | — | — | — | Dolphin, ronda 7. J4 pasó de la entrada con cinco pasos pendientes a la salida sin pasos. Falta capturar la elección. Probar ambas opciones con puntero y A y verificar el relevo según [MAPA §7.1](MAPA.md#71-contrato-para-un-abandono-confirmado). |
+| Cruce del volcán | — | — | — | — | — | Dolphin, ronda 6. J3 sacó 1, perdió los pasos restantes y pasó a la cueva. Falta comprobar el éxito. |
+| Bola de pinchos | — | — | — | — | — | Dolphin, ronda 8. J2 sacó 1 contra 5. J1, J2 y J3 retrocedieron al mismo punto y el umbral bajó a 4. Falta comprobar el éxito y el mínimo de 2. |
 | Fase final, ruleta y elección del último | — | — | — | — | — | [MAPA §6.2](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final) describe cómo preparar las capturas de ruleta, retos y puerta. |
-| Puerta final | — | — | — | — | — | [Prueba aislada del cierre](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). En dos capturas, 16 victorias simuladas por captura identificaron al ganador correcto. Falta pasar la puerta en el juego completo. |
-| Pausa entre turnos y reanudación | — | — | — | — | — | Dolphin, ronda 2 con cuatro CPU. Se observaron dos cambios de turno ordinarios. Falta probar pausa y reanudación. Ver [MAPA §7](MAPA.md#7-pausa-y-sustitución-en-línea). |
+| Puerta final | — | — | — | — | — | Dolphin con cuatro CPU. Tras colocar a J3 en la puerta se activó la victoria y se pasó a resultados. Faltan las caras y el puntero de la ficha ganadora. [210 casos aislados por captura](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). |
+| Pausa entre turnos y reanudación | — | — | — | — | — | Dolphin, ronda 2 con cuatro CPU. Se observaron dos cambios de turno ordinarios. En [la prueba aislada del diálogo](MAPA.md#71-contrato-para-un-abandono-confirmado) pasaron 48 casos por captura. Falta pausar y reanudar en sala. |
 | Desconexión y relevo por CPU | — | — | — | — | Falla | En Node persistió una sacudida tras el corte y una entrada futura reactivó el canal. Tras corregir la espera de archivos, las ocho exportaciones conservaron el relevo. [Casos y prueba aislada del dado](MAPA.md#72-cómo-comprobar-el-relevo-en-el-siguiente-turno). Pendiente repetir en sala con el juego completo. |
-| Resultados y desbloqueos | — | — | — | — | — | [Prueba aislada de las cuatro condiciones y la suma](MAPA.md#35-prueba-aislada-de-los-cuatro-desbloqueos) sobre dos capturas. Falta verificar la victoria, el guardado y los logros por cuenta en la partida completa. |
+| Resultados y desbloqueos | — | — | — | — | — | Dolphin llegó al estado 22. [108 clasificaciones y 16 configuraciones de control](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final) por captura en pruebas aisladas. [Cuatro condiciones y suma](MAPA.md#35-prueba-aislada-de-los-cuatro-desbloqueos). Falta contrastar la presentación, el guardado y los logros por cuenta. |
 | Guardado y regreso al menú | — | — | — | — | — | — |
 
 ## Cuatro jugadores (41)
@@ -48,7 +48,7 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | Escena o minijuego | Carga y termina en wasm | Imagen = nativo/Dolphin | Sonido | Controles (pose y botones) | En línea | Notas |
 |---|---|---|---|---|---|---|
 | mg400 · Carrera de caballos | — | — | — | — | — | — |
-| mg401 · Fotógrafo | — | — | — | — | — | — |
+| mg401 · Fotógrafo | — | — | — | — | — | Dolphin, ronda 9. Coincidieron el módulo activo y el solicitado. El traspaso conservó el nuevo umbral de la bola y el historial de las cuatro fichas con CRC válido. |
 | mg402 · Pica que pica | — | — | — | — | — | — |
 | mg403 · Camina y adivina | — | — | — | — | — | — |
 | mg404 · Equilibrio de regalos | — | — | — | — | — | — |
@@ -67,7 +67,7 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | mg419 · Mii a la carta | — | — | — | — | — | — |
 | mg420 · Goles a montones | — | — | — | — | — | — |
 | mg421 · Cronómetro mental | — | — | — | — | — | — |
-| mg422 · Helicópteros rivales | — | — | — | — | — | — |
+| mg422 · Helicópteros rivales | — | — | — | — | — | Dolphin, ronda 8. El módulo activo coincidió con el solicitado y el CRC fue válido. La marca de juego apareció en inst antes del regreso al tablero y se conservó en mr001. |
 | mg423 · Reconfigura | — | — | — | — | — | — |
 | mg424 · Plumas al viento | — | — | — | — | — | — |
 | mg426 · Juntos y revueltos | — | — | — | — | — | Dolphin, ronda 2 con cuatro CPU. Se observó la carga, el módulo activo y el regreso al tablero. Falta repetir en wasm. |
@@ -79,14 +79,14 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | mg433 · Bolas choconas | — | — | — | — | — | — |
 | mg434 · Columpio de la selva | — | — | — | — | — | — |
 | mg436 · Lucha intergaláctica | — | — | — | — | — | — |
-| mg437 · Descenso tormentoso | — | — | — | — | — | Dolphin, ronda 6 con cuatro CPU. Coincidieron el minijuego solicitado y el módulo cargado. El traspaso conservó el avance de J4 en la cueva. |
+| mg437 · Descenso tormentoso | — | — | — | — | — | Dolphin, ronda 6 con cuatro CPU. Coincidieron el minijuego solicitado y el módulo cargado. Al volver, el registro incluía mg437 y J4 conservó la posición en la cueva. |
 | mg438 · Carrera intergaláctica | — | — | — | — | — | — |
 | mg439 · Canción de cuna | — | — | — | — | — | En Dolphin, ronda 4, se observó el minijuego activo y su registro al volver al tablero. |
 | mg440 · Rebaño revoltoso | — | — | — | — | — | — |
 | mg441 · Arrebato de estrellato | — | — | — | — | — | — |
 | mg442 · Domina las dominadas | — | — | — | — | — | — |
 | mg443 · Vías de la suerte | — | — | — | — | — | — |
-| mg445 · Carritos y globitos | — | — | — | — | — | — |
+| mg445 · Carritos y globitos | — | — | — | — | — | Dolphin, ronda 7. Coincidieron el minijuego solicitado y el módulo activo. Se conservaron las distancias previstas de J3 y J4 y el registro incluyó mg445 al volver al tablero. |
 | mg446 · Retaguardia | — | — | — | — | — | En tres ejecuciones nativas se enlazó y se volvió al tablero. Ver [MAPA §6.1](MAPA.md#61-identificar-el-rel-activo-y-la-postura-de-cada-asiento). |
 
 ## Duelo (11)
