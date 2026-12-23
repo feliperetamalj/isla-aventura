@@ -20,8 +20,20 @@ let M = null;
 let entradaPtr = 0;
 let audioPtr = 0;
 let grabador = null;
+// ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
+let diag = null;
+const nuevoDiag = () => ({ sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
-if (globalThis.XMLHttpRequest) globalThis.XMLHttpRequest = conReintentos(XMLHttpRequest);
+if (globalThis.XMLHttpRequest) {
+  const ConReintentos = conReintentos(XMLHttpRequest);
+  globalThis.XMLHttpRequest = class extends ConReintentos {
+    send(cuerpo) {   // con ?fps=1: cuántas lecturas del disco/REL hubo y cuánto bloquearon el juego
+      if (!diag) return super.send(cuerpo);
+      const t = performance.now();
+      try { return super.send(cuerpo); } finally { diag.disco++; diag.discoMs += performance.now() - t; diag.discoKB += (this.response?.byteLength ?? 0) / 1024; }
+    }
+  };
+}
 const acotar = crearCacheAcotada();   // los trozos leídos del disco no crecen sin límite en una partida larga (isla-rend)
 let firmaGuardado = null;
 let vigilar = null;
@@ -44,6 +56,45 @@ function perezoso(ruta, url) {
   acotar(M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents);
 }
 
+// ?fps=1: cada método del contexto WebGL2 cuenta llamadas y tiempo; aparte los dibujos, los bytes subidos (≈, texturas a 4 B/píxel),
+// las llamadas que esperan a la GPU (get*, is*, check*, read*, finish, clientWaitSync) y las compilaciones de sombreadores
+const TIPO_GL = (k) => (/^draw/.test(k) ? 1 : /^(get(?!Extension$)|is[A-Z]|check|read|finish$|clientWaitSync$)/.test(k) ? 2
+  : /^(buffer(Sub)?Data|(compressed)?[tT]ex(Sub)?Image[23]D)$/.test(k) ? 3 : /^(compileShader|linkProgram)$/.test(k) ? 4 : 0);
+function bytesSubidos(k, a) {
+  if (/^buffer/.test(k)) {
+    const i = [...a].findIndex((x) => ArrayBuffer.isView(x));
+    if (i < 0) return typeof a[1] === 'number' && k === 'bufferData' ? a[1] : 0;
+    // WebGL2: bufferData(t, vista, uso, desde, largo) y bufferSubData(t, pos, vista, desde, largo) (Emscripten pasa el heap entero)
+    const [desde, largo] = k === 'bufferData' ? [a[i + 2], a[i + 3]] : [a[i + 1], a[i + 2]];
+    return ((largo > 0 ? largo : a[i].length - (desde ?? 0)) || 0) * a[i].BYTES_PER_ELEMENT;
+  }
+  const [w, h, d] = /Sub/.test(k) ? (/3D/.test(k) ? [a[5], a[6], a[7]] : [a[4], a[5], 1]) : /3D/.test(k) ? [a[3], a[4], a[5]] : [a[3], a[4], 1];
+  return (+w || 0) * (+h || 0) * (+d || 1) * 4;
+}
+let gpu = '';
+function contarGL(ctx) {
+  try { const e = ctx.getExtension('WEBGL_debug_renderer_info'); gpu = String(ctx.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : ctx.RENDERER)); } catch { /* sin nombre */ }
+  for (let o = Object.getPrototypeOf(ctx); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+    for (const k of Object.getOwnPropertyNames(o)) {
+      const f = ctx[k];
+      if (typeof f !== 'function' || Object.hasOwn(ctx, k) || k === 'constructor') continue;
+      const tipo = TIPO_GL(k);
+      ctx[k] = function () {
+        const t = performance.now();
+        const r = f.apply(ctx, arguments);
+        if (!diag) return r;
+        const ms = performance.now() - t;
+        diag.gl++; diag.glMs += ms;
+        if (tipo === 1) diag.dibujos++;
+        else if (tipo === 2) { diag.sinc++; diag.sincMs += ms; diag.sincNombres[k] = (diag.sincNombres[k] ?? 0) + 1; }
+        else if (tipo === 3) diag.bytes += bytesSubidos(k, arguments);
+        else if (tipo === 4) diag.sombr++;
+        return r;
+      };
+    }
+  }
+}
+
 function huella() {
   return ((BigInt(M._wp_huella(1) >>> 0) << 32n) | BigInt(M._wp_huella(0) >>> 0)).toString(16).padStart(16, '0');
 }
@@ -61,8 +112,18 @@ function audio() {
 }
 
 const acciones = {
-  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [] }) {
+  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false }) {
     if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
+    if (diagnostico) diag = nuevoDiag();
+    // el runtime crea su contexto al primer dibujo (video_web.cpp): se envuelve al nacer, con sus mismos atributos
+    const original = canvas?.getContext;
+    if (original && diagnostico) {
+      canvas.getContext = function (tipo, attrs) {
+        const c = original.call(this, tipo, attrs);
+        if (c && tipo === 'webgl2' && !c.__contado) { c.__contado = 1; contarGL(c); }
+        return c;
+      };
+    }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     for (const ruta of lista) perezoso('disc/' + ruta, disco + ruta);
@@ -93,6 +154,7 @@ const acciones = {
     const t = performance.now();
     M._wp_cuadro();
     const ms = performance.now() - t;
+    if (diag) diag.wasm += ms;
     const eventos = vigilar();
     const pcm = audio();
     const transferir = pcm.map((p) => p.buffer);
@@ -143,7 +205,13 @@ acciones['red.paso'] = (d) => {
 
 onmessage = async ({ data }) => {
   try {
+    const t = performance.now();
     const { transferir = [], ...r } = await acciones[data.tipo](data);
+    if (diag) {   // ?fps=1: lo acumulado desde la respuesta anterior (incluye el plan B: grabar)
+      diag.trabajo += performance.now() - t;
+      r.diag = { ...diag, ancho: M?.canvas?.width ?? 0, alto: M?.canvas?.height ?? 0, gpu };
+      diag = nuevoDiag();
+    }
     if (grabador) {   // lo que se grabó en esta llamada (cuadro, iniciar, restaurar…) va con la respuesta
       const g = grabador.tomar();
       if (g.cmds.length) { r.grabacion = { cmds: g.cmds }; transferir.push(...g.transferir); }

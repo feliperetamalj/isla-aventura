@@ -32,29 +32,47 @@ export async function crearIsla({
   const pendientes = new Map();
   let siguiente = 0;
   let gl = null, reproductor = null;
+  // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
+  const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
+  const D0 = () => ({ sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+  let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
+    const t = diagnostico ? performance.now() : 0;
     if (data.grabacion) {   // plan B: el cuadro grabado se dibuja aquí, en la misma tarea en que se lee la captura
       reproductor.ejecutar(data.grabacion);
       if (data.capturar) data.png = leerLienzo(gl);
+      if (diagnostico) { D.planB += performance.now() - t; D.planBCmds += data.grabacion.cmds.length; }
     }
     const p = pendientes.get(data.id);
     pendientes.delete(data.id);
+    if (data.diag) {
+      const { ancho, alto, gpu, sincNombres, ...n } = data.diag;
+      for (const k in sincNombres) D.sincNombres[k] = (D.sincNombres[k] ?? 0) + sincNombres[k];
+      for (const k in n) D[k] += n[k];
+      D.resp++; D.ida += t - p.t;
+      Object.assign(fijo, { ancho, alto }, gpu ? { gpu } : {});
+    }
     if (data.ok) p.resolver(data);
     else p.fallar(new Error(data.error));
   };
   trabajador.onerror = (e) => alEvento({ tipo: 'error', error: e.message });
   const llamar = (tipo, datos = {}, transferir = []) => new Promise((resolver, fallar) => {
     const id = ++siguiente;
-    pendientes.set(id, { resolver, fallar });
+    pendientes.set(id, { resolver, fallar, t: diagnostico ? performance.now() : 0 });
     trabajador.postMessage({ id, tipo, ...datos }, transferir);
   });
 
+  const forzado = new URLSearchParams(location.search).get('isla') === 'dibujo-pagina';
+  const t0 = performance.now();
   const [lista, rels, enTrabajador] = await Promise.all([
     fetch(disco + 'manifiesto.json').then((r) => r.json()),
     fetch(base + 'rel/lista.json').then((r) => r.json()),
-    canvas && dibujo === 'auto' && new URLSearchParams(location.search).get('isla') !== 'dibujo-pagina' ? webgl2EnTrabajador() : false,
+    canvas && dibujo === 'auto' && !forzado ? webgl2EnTrabajador().then((ok) => { fijo.deteccion = performance.now() - t0; return ok; }) : false,
   ]);
   const modo = !canvas ? null : dibujo === 'auto' ? (enTrabajador ? 'trabajador' : 'pagina') : dibujo;
+  // por qué se eligió el camino (lo muestra ?fps=1)
+  fijo.motivo = modo !== 'pagina' ? '' : forzado ? '?isla=dibujo-pagina' : dibujo !== 'auto' ? 'pedido' : typeof OffscreenCanvas === 'undefined' ? 'sin OffscreenCanvas'
+    : fijo.deteccion >= 2900 ? 'detección sin respuesta' : 'sin WebGL2 en trabajador';
   let info = null;
   if (modo === 'pagina') {   // los mismos atributos que video_web.cpp
     gl = canvas.getContext('webgl2', { alpha: false, depth: false, stencil: false, antialias: false, preserveDrawingBuffer: false,
@@ -68,7 +86,7 @@ export async function crearIsla({
   // copias: lo transferido queda desprendido y quien llama conserva sus bytes
   const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
   await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
-    archivos: pares }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
+    archivos: pares, diagnostico }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
   const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
 
   const entradas = [null, null, null, null];
@@ -79,7 +97,9 @@ export async function crearIsla({
     // corre hasta el próximo retrace; dibujar=false para los cuadros que el rollback vuelve a simular
     async cuadro({ dibujar, captura } = {}) {
       const r = await llamar('cuadro', { entradas, dibujar, captura });
+      const t = diagnostico ? performance.now() : 0;
       if (salida && dibujar !== false) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
+      if (diagnostico) D.audio += performance.now() - t;
       if (r.guardado && alGuardar) alGuardar(new Uint8Array(r.guardado));
       for (const ev of r.eventos) alEvento(ev);   // {tipo:'nueva'} y {tipo:'fin', puesto} de la partida local (eventos.js)
       return { ms: r.ms, png: r.png };
@@ -98,6 +118,13 @@ export async function crearIsla({
       return r;
     },
     cerrar() { trabajador.terminate(); salida?.cerrar(); },
+    // ?fps=1: sumas desde la llamada anterior + lo fijo (camino de dibujo y su motivo, búfer, GPU); null sin ?fps=1
+    diag() {
+      if (!diagnostico) return null;
+      const r = { ...D, ...fijo, dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null };
+      D = D0();
+      return r;
+    },
   };
 }
 

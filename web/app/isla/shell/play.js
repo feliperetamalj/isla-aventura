@@ -39,7 +39,7 @@ export function renderIslaPlay(app, params = {}) {
   const aviso = h('div', { 'data-isla-aviso': '', hidden: true, role: 'note', style: { position: 'absolute', left: '50%', top: '10px', transform: 'translateX(-50%)', zIndex: 7, maxWidth: 'min(560px, 90%)',
     background: 'rgba(255,255,255,.94)', color: '#12384f', borderRadius: '14px', padding: '8px 14px', fontWeight: 700, fontSize: '.85rem', textAlign: 'center', boxShadow: '0 4px 14px rgba(0,0,0,.25)' } },
     'En pruebas: puede fallar. Todavía falta: partidas en línea, revisar todos los minijuegos y afinar el rendimiento en celulares.');
-  const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 12px monospace', color: '#fff', background: 'rgba(0,0,0,.55)', padding: '2px 6px', borderRadius: '6px' } }, '— FPS') : null;
+  const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 11px/1.35 monospace', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '2px 6px', borderRadius: '6px', whiteSpace: 'pre', pointerEvents: 'none' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
   const enLinea = params.enLinea ?? null;
@@ -63,7 +63,7 @@ export function renderIslaPlay(app, params = {}) {
     Object.assign(canvas.style, { left: `${(r.width - w) / 2}px`, top: `${(r.height - alto) / 2}px`, width: `${w}px`, height: `${alto}px` });
     girar.hidden = !(matchMedia('(pointer: coarse)').matches && r.height > r.width);
     // el motor dibuja en un búfer del tamaño de la caja en píxeles reales (factorDeDibujo: 2× con tope de 1920 de ancho, 1280 en pantallas táctiles; ?res=N lo fuerza); el simulador no tiene tamano()
-    if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
+    if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); factorUsado = k; isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
@@ -175,24 +175,45 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
     else if (ev.tipo === 'fin') resultadoLocal(ev);
   };
-  let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false;
+  let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
+  const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
+  // ?fps=1: el letrero (docs/isla/RENDIMIENTO.md § iPhone). Promedios por cuadro del juego; «msj» = ida y vuelta al trabajador menos su trabajo
+  const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '—');
+  function letrero(ahora) {
+    const o = ms.sort((a, b) => a - b), n = o.length, seg = (ahora - ultimoFps) / 1000, d = isla?.diag?.() ?? null;
+    const lineas = [`${Math.round(n / seg)} FPS · cuadro ${f1(o[n >> 1])} ms (p95 ${f1(o[Math.floor(n * 0.95)])}) · rAF ${Math.round(R.ticks / seg)} Hz`,
+      `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms`];
+    if (d) {
+      lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
+        d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` :
+          `GL/cuadro ${Math.round(d.gl / n)} llam · ${Math.round(d.dibujos / n)} dib · ${f1(d.bytes / n / 1048576)} MB · sombr ${d.sombr}`,
+        `sinc ${Math.round(d.sinc / n)}/cuadro ${f1(d.sincMs / n)} ms: ${Object.entries(d.sincNombres ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, v]) => `${k} ${f1(v / n)}`).join(', ')}`,
+        `disco ${Math.round(d.disco / seg)}/s ${Math.round(d.discoKB / seg)} KB/s ${Math.round(d.discoMs)} ms · ${d.dibujo ?? 'sin imagen'}${d.motivo ? ` (${d.motivo})` : ''}`,
+        `${d.ancho}×${d.alto} (×${f1(factorUsado)}, dpr ${f1(devicePixelRatio)})${performance.memory ? ` · JS ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : ''}${d.gpu ? ` · ${d.gpu.slice(0, 32)}` : ''}`);
+    }
+    fps.textContent = lineas.join('\n');
+    ms.length = 0; ultimoFps = ahora; Object.assign(R, { ticks: 0, ocupados: 0, recup: 0, perdido: 0 });
+  }
   // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
+    if (fps) { R.ticks++; R.perdido += Math.max(0, acum + (t - antes) - 250); if (ocupado) R.ocupados++; }
     acum = Math.min(acum + (t - antes), 250); antes = t;
     const congelado = pausa && !enLinea;   // en línea el tiempo es el del servidor: el menú no detiene la partida
     if (congelado || !isla || ocupado) { if (congelado || !isla) acum = 0; return; }
     ocupado = true;
+    let corridos = 0;
     try {
       while (acum >= CUADRO_MS && !(pausa && !enLinea) && !destroyed) {
+        if (fps && ++corridos === 2) R.recup++;
         acum -= CUADRO_MS;
         for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
         const t0 = performance.now();
         if (await isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
         cargando.hidden = true;
         cuadro++;
-        if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 500) { const o = ms.sort((a, b) => a - b); fps.textContent = `${Math.round(o.length * 1000 / (ahora - ultimoFps))} FPS · ${o[o.length >> 1].toFixed(1)} ms (p95 ${o[Math.floor(o.length * 0.95)].toFixed(1)})`; ms.length = 0; ultimoFps = ahora; } }
+        if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
       }
     } catch (e) { fallo(e); } finally { ocupado = false; }
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
@@ -229,7 +250,7 @@ export function renderIslaPlay(app, params = {}) {
       conectarControles();
       caja(); enviarUi();
       loading.remove();
-      antes = performance.now(); raf = requestAnimationFrame(tick);
+      isla.diag?.(); ultimoFps = antes = performance.now(); raf = requestAnimationFrame(tick);
     } catch (err) {
       if (!destroyed && err?.sinJuego) { loading.replaceChildren(h('div', { style: { position: 'absolute', inset: '0', overflow: 'auto', background: 'var(--sky-50, #f3fbff)' } }, panelConstruccion(app, asientos))); return; }
       fallo(err);
