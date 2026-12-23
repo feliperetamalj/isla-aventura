@@ -13,6 +13,7 @@ import { montarTactil } from '../input/tactil.js';
 import { baseMiis } from './miis.js';
 import { crearMotor } from './motor.js';
 import { enlaceCodigo } from './menu.js';
+import { panelConstruccion } from './construccion.js';
 
 const CUADRO_MS = 1000 / 60;
 const aBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -67,28 +68,32 @@ export function renderIslaPlay(app, params = {}) {
   const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui() }); };
   offs.push(entrada.alCambiar(enviarUi), app.ws.on('pair.joined', (m) => celulares.some((a) => a.slot === m.slot) && enviarUi()));
 
-  // ---- los controles de cada persona entran por su asiento (1–4); los puestos del shell llegan en `slot`
-  const teclas = [];
-  asientos.forEach((a, i) => {
-    if (!a.humano) return;
-    const as = entrada.asiento(i + 1);
-    if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa) as.rm(m); }));
-    else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, pose: () => entrada.pose, activo: () => !pausa })); });
-    else if (a.control === 'teclado') teclas.push(as);
-    else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
-  });
-  // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
-  const tecla = (e, abajo) => { if (pausa || /^(Escape|p|P)$/.test(e.key)) return; for (const as of teclas) if (as.tecla(e.code, abajo)) e.preventDefault(); };
-  const kd = (e) => tecla(e, true), ku = (e) => tecla(e, false);
-  if (teclas.length) {
-    addEventListener('keydown', kd); addEventListener('keyup', ku);
-    offs.push(() => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); });
-    const mover = (e) => { const r = canvas.getBoundingClientRect(); for (const as of teclas) as.puntero(...punteroDe(e.clientX, e.clientY, r)); };
-    canvas.addEventListener('pointermove', mover);
-    canvas.addEventListener('pointerleave', () => { for (const as of teclas) as.puntero(null); });
-    canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, true); });
-    canvas.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, false); });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // ---- los controles de cada persona entran por su asiento (1–4); los puestos del shell llegan en `slot`. Se conectan cuando el motor está listo
+  // (con «En construcción» no hay nada que controlar: ni la palanca táctil ni el teclado)
+  function conectarControles() {
+    const teclas = [];
+    asientos.forEach((a, i) => {
+      if (!a.humano) return;
+      const as = entrada.asiento(i + 1);
+      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa) as.rm(m); }));
+      else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, pose: () => entrada.pose, activo: () => !pausa })); });
+      else if (a.control === 'teclado') teclas.push(as);
+      else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
+    });
+    // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
+    const tecla = (e, abajo) => { if (pausa || /^(Escape|p|P)$/.test(e.key)) return; for (const as of teclas) if (as.tecla(e.code, abajo)) e.preventDefault(); };
+    const kd = (e) => tecla(e, true), ku = (e) => tecla(e, false);
+    if (teclas.length) {
+      addEventListener('keydown', kd); addEventListener('keyup', ku);
+      offs.push(() => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); });
+      const mover = (e) => { const r = canvas.getBoundingClientRect(); for (const as of teclas) as.puntero(...punteroDe(e.clientX, e.clientY, r)); };
+      canvas.addEventListener('pointermove', mover);
+      canvas.addEventListener('pointerleave', () => { for (const as of teclas) as.puntero(null); });
+      canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, true); });
+      canvas.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') for (const as of teclas) as.mouse(e.button, false); });
+      canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
+
   }
 
   // ---- pausa del sitio (+, HOME, Esc o P); el juego no avanza mientras el menú está abierto
@@ -125,25 +130,29 @@ export function renderIslaPlay(app, params = {}) {
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
   };
 
-  (async () => {
+  const arrancar = async (simulador = false) => {
     try {
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
       const [guardado] = await Promise.all([leerGuardado()]);
-      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar, alEvento, asientos });
+      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar, alEvento, asientos, simulador });
       if (destroyed) { motor.isla.cerrar(); return; }
       ({ isla, simulado } = motor);
       chip.hidden = !simulado;
       aviso.hidden = simulado;   // el simulador ya dice «En construcción»; el juego de verdad dice qué le falta
       if (!simulado) setTimeout(() => { aviso.hidden = true; }, 12000);
       btnPausa.hidden = false; listo = true;
+      conectarControles();
       caja(); enviarUi();
       loading.remove();
       antes = performance.now(); raf = requestAnimationFrame(tick);
     } catch (err) {
+      if (!destroyed && err?.sinJuego) { loading.replaceChildren(h('div', { style: { position: 'absolute', inset: '0', overflow: 'auto', background: 'var(--sky-50, #f3fbff)' } }, panelConstruccion(app, asientos))); return; }
       if (!destroyed) loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', err?.message ?? 'Error desconocido'),
-        h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'), enlaceCodigo()));
+        h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
+        h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
     }
-  })();
+  };
+  arrancar();
 
   return {
     el, remoteScreen: 'game', remoteData: entrada.ui(),
