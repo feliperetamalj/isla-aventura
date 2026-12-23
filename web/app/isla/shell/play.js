@@ -14,6 +14,7 @@ import { cargarTabla } from '../input/tabla.js';
 import { montarTactil } from '../input/tactil.js';
 import { montarIndicacion } from '../input/indicacion.js';
 import { baseMiis } from './miis.js';
+import { ordenDeJuego } from './asientos.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
@@ -129,6 +130,9 @@ export function renderIslaPlay(app, params = {}) {
   // (perfil); los invitados lo guardan en este navegador (shell/jugadoresLocales.js). Una vez por partida: el id es de esta pantalla.
   const idNuevo = () => `local:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
   let idPartida = idNuevo(), contado = false;
+  // el juego numera sus jugadores por canal: las personas primero (sin huecos), luego las CPU (asientos.js ordenDeJuego); sus resultados vienen en ese orden
+  // (en línea la red cuenta por asiento de la sala, no por canal: ahí no se compacta)
+  const orden = enLinea ? [0, 1, 2, 3] : ordenDeJuego(asientos);
   // una partida nueva en la misma pantalla (el juego reinicia desde los resultados: mismo REL) vuelve a contar; el motor lo avisa con {tipo:'nueva'}, y salir de los resultados a un minijuego o al tablero también
   const partidaNueva = () => { if (contado) { contado = false; idPartida = idNuevo(); } };
   // `fin` del motor: { puesto: [por asiento, desde 1, con empates] } (el juego) o { puestos: [asiento que terminó i-ésimo] } (simulador)
@@ -136,7 +140,7 @@ export function renderIslaPlay(app, params = {}) {
     const q = Array.isArray(ev.puesto) && ev.puesto.length === 4 && ev.puesto.every((n) => Number.isInteger(n) && n >= 1 && n <= 4) ? ev.puesto : null;
     const o = !q && Array.isArray(ev.puestos) && ev.puestos.length === 4 && ev.puestos.every((s) => Number.isInteger(s) && s >= 0 && s <= 3) ? ev.puestos : null;
     if (contado || !(q || o)) return;
-    const puestoDe = q ? (asiento) => q[asiento] : (asiento) => o.indexOf(asiento) + 1 || null;
+    const puestoDe = q ? (asiento) => q[orden.indexOf(asiento)] : (asiento) => o.indexOf(orden.indexOf(asiento)) + 1 || null;
     if (![0, 1, 2, 3].some((s) => puestoDe(s) === 1)) return;
     contado = true;
     const personas = asientos.filter((a) => a.humano).length;
@@ -208,7 +212,7 @@ export function renderIslaPlay(app, params = {}) {
       while (acum >= CUADRO_MS && !(pausa && !enLinea) && !destroyed) {
         if (fps && ++corridos === 2) R.recup++;
         acum -= CUADRO_MS;
-        for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
+        for (let c = 0; c < 4; c++) isla.entrada(c, asientos[orden[c]]?.humano ? entrada.paquete(orden[c] + 1, cuadro, t) : null);   // canal c del juego ← asiento orden[c]
         const t0 = performance.now();
         if (await isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
         cargando.hidden = true;
@@ -239,7 +243,7 @@ export function renderIslaPlay(app, params = {}) {
       if (arrancado++) { const n = nuevoLienzo(); canvas.replaceWith(n); canvas = n; }   // un lienzo ya transferido al trabajador no sirve para otro motor
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
       const [guardado] = await Promise.all([enLinea ? null : leerGuardado()]);   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
-      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar: enLinea ? null : alGuardar, alEvento, asientos, simulador, semilla: enLinea?.start?.seed ?? 1 });
+      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed) { motor.isla.cerrar(); return; }
       ({ isla, simulado } = motor);

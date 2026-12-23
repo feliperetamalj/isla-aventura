@@ -32,3 +32,13 @@ export function resumenAsientos(asientos) {
   const n = asientos.filter((a) => a.humano).length, cpu = ASIENTOS - n;
   return `${n} ${n === 1 ? 'persona' : 'personas'}${cpu ? ` y ${cpu} CPU del juego` : ''}`;
 }
+
+/**
+ * Orden de los jugadores DENTRO del juego: el juego cuenta los mandos desde el canal 1 sin huecos (menu.rel cuenta consecutivos hasta el primer
+ * ausente), así que las personas ocupan los primeros canales, en el orden de los asientos, y las CPU los últimos.
+ * → [índice de asiento en cada canal 0…3]; canal c ← asiento orden[c]. Con 1 persona en J3: [2, 0, 1, 3].
+ */
+export function ordenDeJuego(asientos) {
+  const idx = asientos.map((_, i) => i);
+  return [...idx.filter((i) => asientos[i].humano), ...idx.filter((i) => !asientos[i].humano)];
+}

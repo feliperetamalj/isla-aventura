@@ -38,6 +38,11 @@ console.log(`${escenaMg} corre desde el cuadro ${inicio}`);
 // la tabla real no está en git: con un minijuego de prueba basta (solo agitar, sin botones), que es lo que tiene que lograr el atajo
 const tabla = crearTabla({ [mg]: { tipo: '4', nombre: 'prueba', roles: [{ rol: 0, cont: 0, pose: 'vertical', botones: [], mov: ['agitar'] }] } });
 const u32 = (p) => leer(p, 4) >>> 0;
+const f32 = (p) => { const d = new DataView(new ArrayBuffer(4)); d.setUint32(0, u32(p)); return d.getFloat32(0); };
+// lo que ve el juego del mando del canal 0 (MAPA anexo D A.3): Pad = vector 0x80246d04 [0]; Swing* en +0xfcc: u8 IsSwung (+0), cuenta (+0x2584),
+// fuerza (+0x25c4); KPADStatus[0] en +0xa0: magnitud del acelerómetro (Pad_GetAccValue, +0xb8)
+const pad = () => { const v = u32(0x80246d04); return v ? u32(v) : 0; };
+const vista = () => { const P = pad(), S = P && u32(P + 0xfcc); return P && S ? { swung: leer(S, 1) & 0xff, cuenta: u32(S + 0x2584) | 0, fuerza: f32(S + 0x25c4), mag: f32(P + 0xb8) } : null; };
 const resultado = () => [0, 1, 2, 3].map((i) => ({ puntaje: u32(0x80231980 + 0x30 * i + 0x24) | 0, gano: u32(0x80231980 + 0x30 * i + 0x28) | 0 }));
 
 for (const v of variantesTxt.split(',')) {
@@ -47,6 +52,7 @@ for (const v of variantesTxt.split(',')) {
   if (v === 'bit') a.agitar(true);
   if (v === 'boton') a.boton('A', true);
   let c = 0, ultimo = resultado();
+  const st = { swung: 0, cuentaMax: 0, fuerzaMax: 0, mag15: 0, magMax: 0, n: 0 };
   for (; c < tope && escena() === escenaMg; c++) {
     if (v === 'toques' && c % 15 === 0) a.sacudir();
     let m = e.paquete(1, c, 0);
@@ -55,7 +61,10 @@ for (const v of variantesTxt.split(',')) {
     for (let s = 1; s < 4; s++) poner(s, filas[inicio + c]?.[s] ?? null);
     M._wp_cuadro();
     if (escena() === escenaMg) ultimo = resultado();
+    const w = vista();
+    if (w) { st.n++; st.swung += w.swung ? 1 : 0; st.cuentaMax = Math.max(st.cuentaMax, w.cuenta); st.fuerzaMax = Math.max(st.fuerzaMax, w.fuerza || 0); st.magMax = Math.max(st.magMax, w.mag || 0); st.mag15 += w.mag > 1.5 ? 1 : 0; }
   }
+  console.log(`${v.padEnd(7)} mando del canal 0: IsSwung ${st.swung}/${st.n} cuadros · cuenta máx ${st.cuentaMax} · fuerza máx ${st.fuerzaMax.toFixed(2)} · |acc| máx ${st.magMax.toFixed(2)} g, >1,5 g en ${st.mag15} cuadros`);
   for (let k = 0; k < 120; k++) { for (let s = 0; s < 4; s++) poner(s, filas[inicio + c + k]?.[s] ?? null); M._wp_cuadro(); }   // ya en instrucciones/resultados
   const fmt = (rs) => rs.map((r, i) => `J${i + 1} ${r.puntaje}/${r.gano}`).join('  ');
   console.log(`${v.padEnd(7)} ${c} cuadros · en el minijuego: ${fmt(ultimo)} · después: ${fmt(resultado())}`);
