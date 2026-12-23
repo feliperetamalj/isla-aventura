@@ -10,10 +10,19 @@ import { simWasm } from '../net/simwasm.js';
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
+// NAND efectiva del perfil canónico (wp_iniciar la recrea): ahí van el guardado y los Mii de la cuenta, y de ahí sale el guardado nuevo
+const NAND = '/nand/online/check/nand/';
+const GUARDADO = NAND + 'title/00010000/53555045/data/wiiparty.bin';
 let M = null;
 let entradaPtr = 0;
 let audioPtr = 0;
 let grabador = null;
+let firmaGuardado = null;
+
+// el juego escribe /tmp/wiiparty.bin y lo renombra: cambia el inodo o la fecha del definitivo
+function firma() {
+  try { const st = M.FS.stat(GUARDADO); return `${st.ino}:${+st.mtime}:${st.size}`; } catch { return null; }
+}
 
 function carpeta(ruta) {
   let dir = '';
@@ -45,7 +54,7 @@ function audio() {
 }
 
 const acciones = {
-  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion }) {
+  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [] }) {
     if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
@@ -55,6 +64,12 @@ const acciones = {
     M.FS.mkdir('/nand');
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);
     if (r) throw new Error(`wp_iniciar: ${r}`);
+    // antes del primer cuadro: el juego abre estos archivos recién al leerlos
+    for (const [ruta, bytes] of archivos) {
+      carpeta(NAND.slice(1) + ruta);
+      M.FS.writeFile(NAND + ruta, new Uint8Array(bytes));
+    }
+    firmaGuardado = firma();
     entradaPtr = M._malloc(MUESTRA * 4);
     audioPtr = M._malloc(AUDIO_MAX * 4);
     return {};
@@ -72,6 +87,13 @@ const acciones = {
     const ms = performance.now() - t;
     const pcm = audio();
     const transferir = pcm.map((p) => p.buffer);
+    let guardado = null;
+    const f = firma();
+    if (f && f !== firmaGuardado) {
+      firmaGuardado = f;
+      guardado = M.FS.readFile(GUARDADO).slice().buffer;
+      transferir.push(guardado);
+    }
     // captura del lienzo en la misma tarea del cuadro (sin preserveDrawingBuffer, después se borra): solo para pruebas
     let png = null;
     const gl = captura && M.canvas && !grabador ? M.canvas.getContext('webgl2') : null;   // el mismo contexto que usa el runtime
@@ -85,7 +107,7 @@ const acciones = {
       png = { w, h, rgba: rgba.buffer };          // RGBA de abajo hacia arriba
       transferir.push(rgba.buffer);
     }
-    return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, transferir };
+    return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, guardado, transferir };
   },
   tamano: ({ ancho, alto }) => {
     if (grabador) grabador.tamano(ancho, alto);

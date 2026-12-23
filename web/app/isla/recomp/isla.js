@@ -23,6 +23,8 @@ export async function crearIsla({
   sesion = null,                  // URL de un .wpin (pruebas): reemplaza la entrada
   env = {},                       // WP_* extra (pruebas y diagnóstico)
   dibujo = 'auto',                // 'trabajador' | 'pagina' | 'auto' (?isla=dibujo-pagina fuerza 'pagina')
+  archivos = {},                  // NAND de la cuenta: ruta → Uint8Array ('title/00010000/53555045/data/wiiparty.bin', 'shared2/menu/FaceLib/RFL_DB.dat')
+  alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
   alEvento = () => {},
 } = {}) {
   const trabajador = new Worker(new URL('./trabajador.js', import.meta.url), { type: 'module' });
@@ -62,8 +64,10 @@ export async function crearIsla({
   const lienzo = modo === 'trabajador' ? canvas.transferControlToOffscreen() : null;
   const envFinal = { ...ENV, WP_NET_LANGUAGE: idioma, ...(sesion ? { WP_INPUT_REPLAY: '/sesion.wpin' } : {}), ...env };
   const abs = (u) => new URL(u, location.href).href;
-  await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion) },
-    lienzo ? [lienzo] : []);
+  // copias: lo transferido queda desprendido y quien llama conserva sus bytes
+  const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
+  await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
+    archivos: pares }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
   const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
 
   const entradas = [null, null, null, null];
@@ -75,6 +79,7 @@ export async function crearIsla({
     async cuadro({ dibujar, captura } = {}) {
       const r = await llamar('cuadro', { entradas, dibujar, captura });
       if (salida && dibujar !== false) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
+      if (r.guardado && alGuardar) alGuardar(new Uint8Array(r.guardado));
       return { ms: r.ms, png: r.png };
     },
     // tamaño del búfer de dibujo en píxeles (p. ej. el del lienzo en CSS × devicePixelRatio); el engine lo lee en cada cuadro
