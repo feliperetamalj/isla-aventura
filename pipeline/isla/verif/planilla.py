@@ -7,6 +7,11 @@ MD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../docs/isl
 ch = {m["n"]: m for m in json.load(open(f"{S}/multi/chromium-resumen.json"))["minijuegos"]}
 wk = {m["n"]: m for m in json.load(open(f"{S}/multi/webkit-resumen.json"))["minijuegos"]} if os.path.exists(f"{S}/multi/webkit-resumen.json") else {}
 extra = json.load(open(f"{S}/planilla-extra.json")) if os.path.exists(f"{S}/planilla-extra.json") else {}   # {mgNNN: {"celdas": {col: texto}, "nota": texto}}
+npila = {}   # nativo de pila única (nativo-pila.sh): {mgNNN: (carga, resultados, errores, "huellas nativo=wasm a/b")}
+if os.path.exists(f"{S}/nativo-pila.txt"):
+    for l in open(f"{S}/nativo-pila.txt"):
+        m = re.match(r"(mg\d+)L? .*carga=(\w+) resultados=(\w+).*errores=(\d+) \| (.*)$", l)
+        if m: npila[m[1]] = m.groups()[1:]
 def iguales(n):
     a, b = f"{S}/multi/chromium-{n}/huellas.txt", f"{S}/multi/webkit-{n}/huellas.txt"
     if not (os.path.exists(a) and os.path.exists(b)): return None
@@ -30,6 +35,9 @@ for i, l in enumerate(filas):
         nota += f", resultados ≈ {c['resultados']}; Chromium = WebKit en {ig[0]}/{ig[1]} huellas." if ig else f", resultados ≈ {c['resultados']}."
     else:
         nota += f"; no llegó a resultados en {c['hasta']} cuadros (en estudio)."
+    if n in npila:
+        cg, rs, er, hu = npila[n]
+        nota += f" Nativo (pila única, 115 REL): carga={cg}, resultados={rs}, {er} errores; {hu}."
     e = extra.get(n, {})
     if e.get("nota"): nota += " " + e["nota"]
     cel = {0: "OK" if ok else resto[0]}
