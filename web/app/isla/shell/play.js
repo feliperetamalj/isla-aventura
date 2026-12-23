@@ -7,6 +7,7 @@ import { sound } from '../../shell/sound.js';
 import { pantallaCarga } from '../../shell/carga.js';
 import { menuPausa, textoSalir } from '../../shell/pausaOpciones.js';
 import { confirmSheet } from '../../shell/chrome.js';
+import { registrarLocal } from '../../shell/jugadoresLocales.js';
 import { getPairing } from '../../shell/pairing.js';
 import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
@@ -120,6 +121,19 @@ export function renderIslaPlay(app, params = {}) {
     }
     app.go(enLinea ? 'islaOnline' : 'isla');
   }
+  // fin de la partida LOCAL: el juego dice quién terminó 1.º, 2.º… (puestos[i] = asiento que terminó i-ésimo). La cuenta de J1 manda su resultado al servidor
+  // (perfil); los invitados lo guardan en este navegador (shell/jugadoresLocales.js). Una vez por partida: el id es de esta pantalla.
+  const idPartida = `local:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
+  let contado = false;
+  function resultadoLocal(puestos) {
+    if (contado || !puestos.every((s) => Number.isInteger(s) && s >= 0 && s <= 3)) return;
+    contado = true;
+    const puestoDe = (asiento) => puestos.indexOf(asiento) + 1 || null;
+    const personas = asientos.filter((a) => a.humano).length;
+    const j1 = asientos[0], p1 = puestoDe(0);
+    if (j1?.humano && p1 && app.user) app.api.islaPartida({ id: idPartida, puesto: p1, jugadores: personas }).catch(() => {});
+    registrarLocal(app, 'isla', asientos.flatMap((a, s) => (a.humano && s > 0 && puestoDe(s) ? [{ slot: a.slot, resultado: puestoDe(s) === 1 ? 'victoria' : 'derrota' }] : [])));
+  }
   // fin de la partida en línea: resultado del servidor y salir
   function finEnLinea(m) {
     if (pausa) cerrarMenu();
@@ -143,6 +157,7 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'red') avisoRed(ev);
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
+    else if (ev.tipo === 'fin' && Array.isArray(ev.puestos)) resultadoLocal(ev.puestos);
   };
   let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro

@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { uniqueCode, normalizeCode, wsFail } from '../hub.js';
 import { fail, readBody } from '../http.js';
 import { parseMii } from '../auth.js';
+import { crearEstadisticasIsla } from './estadisticas.js';
 import { hexValido, NEUTRO } from '../../web/app/isla/net/rollback.js';
 
 export const VISIBILITIES = ['friends', 'public', 'private'];
@@ -39,7 +40,10 @@ export const TICK_MS = 16;
 export const islaActiva = (env = process.env) => env.WSR_ISLA_RED !== '0';
 
 // alTerminar(sala, resultado, jugadores) lo pone quien la crea (logros, estadísticas): solo se llama con consenso
-export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () => {}, activo = islaActiva(), tick = true, alTerminar = () => {} }) {
+export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () => {}, activo = islaActiva(), tick = true, alTerminar = () => {}, rankingHide = [] }) {
+  // perfil y ranking (estadisticas.js): cada resultado por consenso escribe una fila por persona; alTerminar de quien crea la sala va además
+  const estadisticas = crearEstadisticasIsla({ db, clock, rankingHide });
+  const alFinal = (sala, resultado, asientos) => { estadisticas.alTerminar(sala, resultado, asientos); alTerminar(sala, resultado, asientos); };
   const byCode = new Map(), byUser = new Map();
   const isFriend = db.prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'accepted'");
   const findUser = db.prepare('SELECT user_id, username FROM players WHERE username = ?');
@@ -184,7 +188,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (sala.status !== 'playing') return;
     sala.status = 'lobby';
     clearInterval(sala.timer);
-    if (resultado) { try { alTerminar(sala, resultado, sala.asientos); } catch (e) { log(`isla: no se pudo registrar: ${e.message}`); } }
+    if (resultado) { try { alFinal(sala, resultado, sala.asientos); } catch (e) { log(`isla: no se pudo registrar: ${e.message}`); } }
     sala.fin = { t: 'il.fin', partida: sala.partida, motivo, resultado };
     sala.regs = null; sala.foto = null;
     todos(sala, sala.fin);
@@ -433,12 +437,14 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     avanzar: (code) => { const s = byCode.get(normalizeCode(code)); if (s?.status === 'playing') avanzar(s); },
     roomOf: (userId) => byUser.get(userId)?.code ?? null,
     leave,
+    estadisticas,
   };
   return api;
 }
 
 // Rutas de /api/isla/instantanea para server/app.js (`...rutasIsla(islaSalas)`): la referencia sube (POST, gzip opaco) y quien espera baja (GET)
 export const rutasIsla = (isla) => [
+  ...isla.estadisticas.rutas,   // GET /api/isla/ranking y POST /api/isla/partida (estadisticas.js)
   { method: 'POST', path: '/api/isla/instantanea', auth: 'user', async handler(c) {
     const partida = Number(c.query.get('partida')), f = Number(c.query.get('f'));
     const bytes = await readBody(c.req, MAX_INSTANTANEA);
