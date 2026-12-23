@@ -12,6 +12,8 @@ import { openDb } from '../db.js';
 import { WsFail } from '../hub.js';
 import { createIslaSalas, DT, RECONEXION_MS } from './salas.js';
 import { crearRedIsla } from '../../web/app/isla/net/red.js';
+import { islaEnLinea } from '../../web/app/isla/net/enlinea.js';
+import { accionesRed } from '../../web/app/isla/net/trabajadorRed.js';
 import { crearSimFalso } from '../../web/app/isla/net/simfalso.js';
 import { empaquetar } from '../../web/app/isla/input/muestra.js';
 import { crearRng } from '../../web/app/tanques/sim/rng.js';
@@ -19,7 +21,7 @@ import { crearRng } from '../../web/app/tanques/sim/rng.js';
 // n personas (el resto CPU); red = { ms, jitter, perdida (‰ de mensajes que se retransmiten), desfase, tirones };
 // corte = [ms, duración] de la pantalla 1; abandono = ms en que la pantalla n−1 sale; pausa = [ms, duración] (la pide el anfitrión);
 // carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1
-export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, rondas = 3, maxS = 240 } = {}) {
+export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, puente = [], rondas = 3, maxS = 240 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -69,7 +71,7 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
       const habia = enVuelo;
       cola.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
       while (cola.length && cola[0][0] <= t) cola.shift()[2]();
-      if (habia || enVuelo) await new Promise(setImmediate);   // deja correr las promesas del transporte (también la que se resolvió recién)
+      if (habia || enVuelo || puente.length) await new Promise(setImmediate);   // deja correr las promesas del transporte (también la que se resolvió recién)
       cada();
     }
   };
@@ -95,7 +97,17 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
       const tengo = (a) => { if (!carga || p.k !== Math.min(2, n - 1)) return true; if (!tiene.has(a)) tiene.set(a, t + carga); tCarga = t; return t >= tiene.get(a); };
       globalThis.setInterval = (fn) => { p.temporizador = fn; return 0; };
       p.sim = crearSimFalso({ semilla: st.seed, humanos: st.humanos, rondas, tengo });
-      p.red = crearRedIsla({ ws: p.ws, start: st, yo, sim: p.sim, entrada: (f) => bot(p, f), transporte: p.transporte, now: () => p.ws.now() });
+      if (puente.includes(p.k)) {
+        // como en el navegador con el wasm: la red dentro del «trabajador» (accionesRed), la página solo reenvía (islaEnLinea); copia estructurada
+        const acc = accionesRed(() => p.sim, { transporte: p.transporte, ahora: () => p.ws.now() });
+        const motor = { red: async (tipo, d) => structuredClone(acc['red.' + tipo](structuredClone(d))), cerrar() {} };
+        p.motor = await islaEnLinea({ isla: motor, ws: p.ws, start: st, yo, ahora: () => p.ws.now() });
+        p.red = acc.red;
+        Object.assign(p, { paso: () => { p.motor.entrada(yo, bot(p, p.red.rb.cuadro + 2)); p.motor.cuadro(); }, pausa: (q) => p.motor.pausa(q), salir: () => p.motor.cerrar() });
+      } else {
+        p.red = crearRedIsla({ ws: p.ws, start: st, yo, sim: p.sim, entrada: (f) => bot(p, f), transporte: p.transporte, now: () => p.ws.now() });
+        Object.assign(p, { paso: () => p.red.paso(), pausa: (q) => p.red.pausa(q), salir: () => p.red.salir() });
+      }
       p.red.on('aviso', (a) => p.avisos.push(a.tipo));
       p.yo = yo; p.proximo = t;
       // desvío: el simulador de la pantalla 1 se equivoca en un cuadro (como un motor que calcula distinto): sale igual en cada rollback
@@ -115,16 +127,16 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
     if (t % 100 === 0) for (const p of pantallas) if (!p.salio) p.temporizador?.();
     if (corte && t === en(corte[0])) { pantallas[K].cortar(); pantallas[K].salio = corte[1] > RECONEXION_MS; }
     if (corte && t === en(corte[0]) + corte[1] && !pantallas[K].salio) pantallas[K].volver();
-    if (abandono && t === en(abandono)) { const p = pantallas[n - 1]; p.salio = true; p.red.salir(); }
+    if (abandono && t === en(abandono)) { const p = pantallas[n - 1]; p.salio = true; p.salir(); }
     // salto del reloj de pared del servidor (WSL lo corrige de golpe): las pantallas, con reloj monótono, quedan adelantadas
     if (salto && t === en(salto[0])) for (const p of pantallas) p.salto += salto[1];
-    if (pausa && t === en(pausa[0])) A.red.pausa(true);
-    if (pausa && t === en(pausa[0]) + pausa[1]) A.red.pausa(false);
+    if (pausa && t === en(pausa[0])) A.pausa(true);
+    if (pausa && t === en(pausa[0]) + pausa[1]) A.pausa(false);
     for (const p of pantallas) {
       if (p.salio || t < p.proximo) continue;
       if (tirones && azar(1000) < tirones) { p.proximo = t + 150 + azar(450); continue; }
       p.proximo = t + DT;
-      p.red.paso();
+      p.paso();
     }
     if (pantallas.every((p) => p.fin || p.salio)) t = fin;
   });
@@ -141,6 +153,7 @@ const casos = [
   { nombre: 'corte sin vuelta (más de 60 s) → CPU', semilla: 9, corte: [5000, RECONEXION_MS + 5000], rondas: 6 },
   { nombre: 'desvío forzado → instantánea de la referencia', semilla: 11, ms: 50, jitter: 30, desvio: 9000 },
   { nombre: 'el reloj del servidor salta 1,2 s (WSL): las pantallas se recalibran', semilla: 13, ms: 100, jitter: 20, salto: [7000, 1200] },
+  { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
 ];
 const barrido = process.env.ISLA_RED_SEMILLAS?.split('-').map(Number);
 if (barrido) for (let s = barrido[0]; s <= barrido[1]; s++) casos.push({ nombre: `semilla ${s}`, semilla: s, n: 1 + (s % 4), ms: 40 + (s % 4) * 30, jitter: 10 + (s % 3) * 20, perdida: (s % 3) * 15, desfase: (s % 5) * 200, tirones: (s % 3) * 3, corte: s % 4 === 0 ? [5000, 3000] : null, carga: s % 5 === 0 ? 2000 : 0 });

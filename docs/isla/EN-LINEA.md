@@ -76,6 +76,20 @@ red.on('fin', (m) => …);    // il.fin del servidor
 red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
 ```
 
+## En el sitio (23-12)
+- **Entrar y la sala** (`web/app/isla/net/sala.js`, rutas `islaOnline` e `islaSala` en `main.js`, invitación `il.invited`): molde de
+  Tanques BR con los paneles de `shell/online.js` (crear pública/amigos/privada, código, salas abiertas, volver a la partida en curso) y
+  una caja por asiento (Mii, listo, ping, «Tu control», invitar). Al `il.start` abre `islaPlay` con los asientos de la partida (mismos
+  Mii en el mismo orden en cada pantalla) y `{ enLinea: { start, yo, reanudar } }`.
+- **Motor en línea** (`web/app/isla/net/enlinea.js`, `islaEnLinea({ isla, ws, start, yo })`): misma interfaz que el motor de
+  `shell/motor.js` (play.js no cambia). Con el simulador (`isla.sim` + `isla.dibujar`) la red corre en la página. Con el wasm la red
+  corre **dentro del trabajador** (`net/trabajadorRed.js` + `net/simwasm.js`, versión del navegador del `simwasm.mjs` de isla-vm): el
+  rollback llama al juego síncrono y la página solo reenvía los `il.*`, la muestra propia y lo que la red manda al servidor
+  (`isla.red(tipo, datos)`). Probado en `server/isla/red.test.js` (dos pantallas por el puente, con copia estructurada como `postMessage`).
+- Falta enganchar: `recomp/trabajador.js` → `Object.assign(acciones, accionesRed(() => simWasm(M, { audio })))`; `recomp/isla.js` →
+  `red: (tipo, datos) => llamar('red.' + tipo, datos)` alimentando la salida de audio con `pcm`; `shell/play.js` → `islaEnLinea` si
+  `params.enLinea`; `shell/menu.js` → «En línea» con `?isla=enlinea`; `shell/simulada.js` → devolver `{ sim, dibujar }`.
+
 ## Pendiente
 - Tablero: lockstep con retraso fijo en vez de rollback si el rollback del wasm cuesta mucho (decidir con los números de isla-vm:
   costo de `state::mark/rewind` y ms por cuadro rehecho). Hoy: rollback en todo, `RETRASO` 2.
