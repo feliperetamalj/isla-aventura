@@ -97,7 +97,10 @@ export function leerArranque(leer) {
         eleccion: u32(aviso + 0x33c) | 0,
         resultadoNand: u32(bss + 0x4434) | 0,
       };
-      if (alta) estado.aviso.escritura = leer(bss + 0x4430, 1);
+      if (alta) {
+        estado.aviso.escritura = leer(bss + 0x4430, 1);
+        estado.aviso.direccionEleccion = alta + 0x33c;
+      }
     }
   }
   if (pantalla === 7) {

@@ -67,7 +67,9 @@ for (const [id, desplazamiento] of [[1, 0x22f8], [2, 0x1d08], [7, 0x6d90]]) {
     ram.set(aviso + 0x37c, 2).set(aviso + 0x33c, 0xffffffff);
     for (const escritura of [0, 1]) {
       ram.set(bss + 0x4430, escritura);
-      assert.deepEqual(ver().aviso, { tipo: 'alta', fase: 2, eleccion: -1, resultadoNand: 0, escritura });
+      assert.deepEqual(ver().aviso, {
+        tipo: 'alta', fase: 2, eleccion: -1, resultadoNand: 0, escritura, direccionEleccion: aviso + 0x33c,
+      });
     }
     transicion(aviso, datos + 0x3060);
     transicion(cuenta + 4, aviso);
