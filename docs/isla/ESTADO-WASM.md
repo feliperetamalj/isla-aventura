@@ -98,6 +98,15 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
 - Prueba nativa: `WP_ROLLBACK=N:K` (N cuadros, K con un punto por cuadro y la huella de memoria, vuelta al primero, los mismos K: las
   huellas deben coincidir), con tiempos de `mark`/`rewind` y páginas por cuadro.
 
+## 2b. El en línea con el juego real
+`pipeline/isla/recomp/estado/simwasm.mjs` pone el wasm detrás de la interfaz de `net/simfalso.js` (la que usan `net/rollback.js` y
+`net/red.js`). Parche 6: `wp_entrada` (igual que el 0007 de isla-recomp), `wp_leer`/`wp_escribir8` (la escritura va por `wr8` y entra
+al registro de páginas) y `wp_exportar`/`wp_importar` (runtime + MEM1 + MEM2). Medido en Node: la entrada inyectada por cuadro da las
+mismas huellas que la reproducción del runtime (30/30), rollback por el adaptador 60/60, exportar 92,4 MB en 214 ms (19,6 MB con
+zlib nivel 1: para resincronizar por red conviene una diferencia contra un estado común o bajarla del servidor, no subirla entera).
+`cpu(s)` aplica el relevo seguro del MAPA § 7.1 en el primer cuadro sin veto. Pendiente: la partida virtual de 2–4 pantallas de
+isla-red con el juego real (preludio .wpin hasta el tablero), retardo, vaivén y abandono, y el costo del rollback por cuadro.
+
 ## 3. Determinismo Node = Chrome = WebKit
 Medido (ver § 1 «Medido»): nativo x86 = Node = Chromium = WebKit con la sesión grabada. La entrada debe entrar siempre por el camino de
 reproducción/inyección por cuadro (sin grabación, ni el runtime de fibras es determinista entre corridas). Plan original: el modo determinista del runtime (`WP_DETERMINISTIC=1`, reloj virtual, hash de memoria por página) en los tres motores con
