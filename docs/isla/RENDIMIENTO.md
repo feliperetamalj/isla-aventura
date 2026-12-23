@@ -78,14 +78,59 @@ Cuadro rehecho sin dibujo en el A18 ≈ 2,5 ms p50 / 6 ms p95; volver ≈ 0,1 ms
 cuadro visible (~2,5 juego + 3–4 GX web) quedan ~10 ms: caben 3–4 rehechos por cuadro. Con `RETRASO` 2 y 100 ms de ida y vuelta el
 rollback típico es de 1–3 cuadros. Un rollback de 8 (~20 ms) se come un cuadro; para que quepa entero haría falta ~1,2 ms por
 cuadro rehecho (2× más rápido): no hay un cambio chico que lo dé (ver experimentos).
+Pegamento web (`trabajador.js`): hoy cada cuadro es un mensaje de ida y vuelta con el trabajador; un rollback de 8 serían 8 viajes en
+serie más los de `guardar`. Conviene un mensaje que rehaga K cuadros sin dibujar y devuelva el punto y la huella en la misma respuesta.
 
-## Memoria
-Pico de memoria en jsc con el guion: monolito 2,37 GB, por REL 2,23 GB (RSS máx ~1,1–1,25 GB). En Node (por REL, 3000 cuadros):
-RSS 1,4 GB, de los que ~330 MB son el disco y los REL que el arnés carga enteros en MEMFS (dos copias) y 512 MB la memoria inicial
-del wasm (la Wii ocupa ~88 MB; el hueco entre MEM1 y MEM2 no se toca). En el navegador el disco llega por fetch y los REL al
-enlazarse, así que debería ser bastante menos, pero **hay que mirarlo en el iPhone** (Safari cierra pestañas que pasan su límite):
-medirlo en la prueba de Felipe con `?fps=1`.
+## Memoria (meta de isla-opus: pico ≤ 700 MB en el navegador; Safari de iOS cierra pestañas desde ~1,5 GB)
+Medido en el jsc del Neo (motor del iPhone) con el build por REL, guion de Isla; `footprint` es lo que cuenta iOS (incluye lo
+comprimido). Arnés: `ISLA_GC=1` (fullGC cada tramo), `ISLA_ESPERA=1` (25 s al final para `footprint <pid>`).
+
+| Momento | Footprint | WebKit malloc | Gigacage (memoria del wasm + ArrayBuffer) | Código JIT |
+|---|---|---|---|---|
+| sin GC forzado, 33 000 cuadros | pico **2,23 GB** (RSS máx ~1 GB) | | | |
+| con GC, 33 000 cuadros | pico 0,83 GB | | | |
+| cuadro 3 (principal + menú cargados) | 440 MB | 226 MB | 206 MB | 4 MB |
+| cuadro 26 700 (tras el tablero, antes de mg446) | 706 MB | 443 MB | 232 MB | 26 MB |
+| cuadro 28 500 (mg446 corriendo) | 781 MB | 510 MB | 232 MB | 35 MB |
+| cuadro 33 000 (de vuelta en el tablero) | 771 MB | 500 MB | 232 MB | 35 MB |
+
+Lo que muestra:
+- **La memoria de la Wii no es el problema:** de los 512 MB del wasm solo ~90 MB son residentes (el hueco de 232 MB entre MEM1 y MEM2
+  nunca se toca) y no crece en todo el guion. Compactar MEM1+MEM2 o achicar `INITIAL_MEMORY` no baja el footprint.
+- **El pico de 2,2 GB era basura de JS que JSC no recogía** (casi no hay asignaciones que disparen el GC), sobre todo copias de los
+  archivos en el arnés. En el navegador hay que evitar soltar ArrayBuffer grandes sin que corra el GC (o dejarlos vivos a propósito).
+- **Cada REL que se ejecuta deja ~11–13× su tamaño en wasm en memoria de JSC** (metadatos de IPInt/BBQ por función y por punto de
+  llamada; igual sin OMG): mg446 (5,5 MB) suma ~75 MB. Instanciar el módulo solo no cuesta (probado: 8 instancias de mg446 = 37 MB):
+  es lo que se compila al correrlo. **Como el runtime nunca descarga un REL (dlopen sin dlclose, `RTLD_GLOBAL`), una partida con
+  10–20 minijuegos distintos sumaría 0,75–1,5 GB**: es el riesgo principal.
+- Los ~163 MB de archivos del arnés (disco + REL en MEMFS) equivalen a la caché de `createLazyFile` del trabajador web, que tampoco
+  suelta nada: crece con cada archivo leído.
+
+**Descarga de REL hecha (23-12 00:30, `rend/2-descargar-rel.patch`).** Al volver `run_frame` (pila vacía) el runtime suelta los REL
+que ya no están en la lista de módulos de la Wii (tabla de funciones y su espejo `wasmTableMirror` a null, GOT sin definir, fuera de
+LDSO; en nativo `dlclose`) y los recarga si el juego los vuelve a enlazar. Huellas iguales en el guion hasta el cuadro 39 000; V8 y
+JSC recogen los 6 REL descargados. Footprint en jsc con GC (incluye ~163 MB de archivos en MEMFS del arnés):
+
+| Cuadro | Sin descarga | Con descarga |
+|---|---|---|
+| 26 700 (tras el tablero) | 706 MB | 626 MB |
+| 28 500 (mg446 corriendo) | 781 MB | **549 MB** |
+| 33 000 | 771 MB | 583 MB |
+| 39 000 (tablero recargado) | 776 MB | 676 MB |
+
+La memoria queda en base + REL activo y ya no crece con cada minijuego nuevo. Sin la caché del arnés: ~400–520 MB. El pico de
+~800 MB es el arranque del arnés (carga todos los archivos a la vez); en el navegador el disco llega por partes.
+
+Propuestas que quedaban (por orden de efecto; huellas iguales siempre):
+1. **Descargar el REL cuando el juego lo desenlaza** (OSUnlink): dejar su instancia inalcanzable (sacar sus funciones de la tabla y del
+   espacio global de símbolos: `dlopen` con `RTLD_LOCAL`, entradas de la tabla a `null`, olvidar el `LDSO`) para que JSC libere su
+   código y metadatos; volver a cargarlo si se vuelve a enlazar. Dueñas: isla-recomp (modules.cpp, parche 0006) e isla-vm.
+2. **Caché acotada en el trabajador web** (`createLazyFile` guarda cada trozo para siempre): presupuesto global (~32 MB) con
+   desalojo de lo menos usado; los `rel/*.wasm` se pueden soltar apenas se compilan. Dueña: isla-recomp (`trabajador.js`).
+3. Con 1 y 2: guion ≈ 440 MB de base + el REL activo (~75 MB por minijuego, ~250 MB tablero) + caché ≈ 600–700 MB.
+4. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
 
 ## Pendiente
+- Caché acotada en `trabajador.js` (después del plan B de isla-gx) y medir en Safari del iPhone con el build web.
 - Memoria real en Safari del iPhone con el build web.
 - wasm-opt -O3 del monolito de 10 REL no cabe en el tope de 8 GB (~8,3 GB): se mide con enlace -O1 y se compara relativo.

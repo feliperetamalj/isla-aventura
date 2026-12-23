@@ -21,8 +21,9 @@ globalThis.ISLA_ARCHIVOS = (function* () { for (const r of rutas) yield [r.endsW
 globalThis.ISLA_ENV = { WP_DETERMINISTIC: '1', WP_DETERMINISTIC_TURBO: '1', WP_SAVE_BACKUPS: '0', WP_INPUT_REPLAY: '/sesion.wpin',
   ...Object.fromEntries(extra.split(',').filter(Boolean).map((kv) => kv.split('='))) };
 const crear = (await import(`${dir}/wiiparty.js`)).default;
-const M = await crear({ wasmBinary: leer(`${dir}/wiiparty.wasm`), print: () => {}, printErr: () => {} });
+const M = await crear({ wasmBinary: leer(`${dir}/wiiparty.wasm`), print: () => {}, printErr: (t) => /released|cannot load|loaded .*rel/.test(t) && console.log(`  [wasm] ${t}`) });
 globalThis.ISLA_ARCHIVOS = null;
+globalThis.ISLA_SOLTADOS = [];   // los REL que el runtime descarga (WeakRef), para ver si el motor los recoge
 const huella = () => ((BigInt(M._wp_huella(1) >>> 0) << 32n) | BigInt(M._wp_huella(0) >>> 0)).toString(16).padStart(16, '0');
 const t0 = ahora();
 const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disco', '/nand/nand']);
@@ -31,7 +32,23 @@ console.log(`iniciado en ${(ahora() - t0).toFixed(0)} ms`);
 let n = 0;
 const cuadro = () => { globalThis.ISLA_CUADRO = ++n; const a = ahora(); M._wp_cuadro(); return ahora() - a; };
 const pct =(t, q) => t[Math.min(t.length - 1, Math.floor(q * t.length))].toFixed(2);
-if (rollback) {
+const ciclos = extra.split(',').find((x) => x.startsWith('ISLA_CICLOS='))?.slice(12);
+if (ciclos) {
+  // ISLA_CICLOS=N:desde:hasta — juega hasta «desde», guarda un punto y repite N veces «desde → hasta» volviendo al punto: cada vuelta
+  // vuelve a cargar y descargar los REL del tramo (prueba de memoria de muchas visitas a minijuegos sin un guion largo)
+  const [nc, desde, hasta] = ciclos.split(':').map(Number);
+  for (let i = 0; i < desde; i++) cuadro();
+  let punto = M._wp_guardar();
+  for (let v = 1; v <= nc; v++) {
+    for (let i = desde; i < hasta; i++) cuadro();
+    await new Promise((ok) => setTimeout(ok, 0));
+    if (jsc) fullGC(); else globalThis.gc?.();
+    const s = globalThis.ISLA_SOLTADOS ?? [];
+    console.log(`vuelta ${v}: cuadro ${hasta} huella ${huella()} · REL descargados ${s.length}, aún vivos ${s.filter(([, w]) => w.deref()).length}${jsc ? '' : ` · rss ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB`}`);
+    M._wp_restaurar(punto);
+    punto = M._wp_guardar();
+  }
+} else if (rollback) {
   const [n, k] = rollback.split(':').map(Number);
   for (let i = 0; i < n; i++) cuadro();
   const primero = M._wp_guardar(), huellas = [];
@@ -61,7 +78,12 @@ if (rollback) {
     if (i % cada === 0) {
       // ISLA_SOLTAR_REL=1: borra de MEMFS el .wasm de cada REL ya enlazado (como una caché acotada en el trabajador web)
       if (extra.includes('ISLA_SOLTAR_REL=1')) for (const [, nombre] of globalThis.ISLA_RELS ?? []) try { globalThis.ISLA_FS.unlink(`/disco/rel/${nombre}.wasm`); } catch { /* ya no está */ }
-      if (jsc && extra.includes('ISLA_GC=1')) fullGC();   // diagnóstico: ¿el pico es basura de JS?
+      if (extra.includes('ISLA_GC=1')) {   // diagnóstico: ¿el pico es basura de JS? ¿se recogen los REL descargados?
+        await new Promise((ok) => setTimeout(ok, 0));   // un WeakRef no se suelta dentro del mismo trabajo
+        if (jsc) fullGC(); else globalThis.gc?.();
+        const s = globalThis.ISLA_SOLTADOS ?? [];
+        if (s.length) console.log(`  REL descargados ${s.length}, aún vivos: ${s.filter(([, w]) => w.deref()).map(([r]) => r).join(' ') || 'ninguno'}`);
+      }
       const t = tiempos.slice(-cada).sort((x, y) => x - y);
       const rels = (globalThis.ISLA_RELS ?? []).filter(([c]) => c > i - cada).map(([c, r]) => `${r}@${c}`).join(' ');
       console.log(`cuadro ${i} huella ${huella()} · tramo p50 ${pct(t, 0.5)} p95 ${pct(t, 0.95)} máx ${pct(t, 1)} ms${jsc ? ` · montón JS ${(gcHeapSize() / 1048576).toFixed(0)} MB` : ` · externa ${(process.memoryUsage().external / 1048576).toFixed(0)} MB`}${rels && ` · ${rels}`}`);
@@ -89,3 +111,5 @@ if (rollback) {
   }
   console.log(`${N} cuadros: p50 ${pct(tiempos, 0.5)} ms, p95 ${pct(tiempos, 0.95)} ms, p99 ${pct(tiempos, 0.99)} ms, media ${media.toFixed(2)} ms; total ${((ahora() - t0) / 1000).toFixed(1)} s`);
 }
+// ISLA_ESPERA=1 (jsc): GC y 25 s de espera al final para mirar el proceso con vmmap/footprint
+if (jsc && extra.includes('ISLA_ESPERA=1')) { fullGC(); console.log('esperando'); const fin = ahora() + 25000; while (ahora() < fin); }
