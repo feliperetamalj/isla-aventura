@@ -24,17 +24,6 @@ export const factorDeDibujo = ({ dpr = 1, ancho, tactil = false, res = null }) =
   Math.min(res > 0 ? Math.min(res, 3) : Math.min(dpr || 1, 2), (tactil && !(res > 0) ? 1280 : 1920) / ancho);
 export const resDeLaUrl = () => +new URLSearchParams(globalThis.location?.search).get('res') || null;
 
-// Pila única (isla-verif-b 10:31): con los canales 1–3 conectados DESDE EL CUADRO 1 el juego se queda en el menú principal; conectados después del título
-// (cuadro ≥ 700) llega al tablero igual que con un solo canal. Respaldo del sitio mientras el runtime no lo arregle (solo en local: en línea la red manda la entrada).
-export const CUADRO_CANALES = 700;
-export function conexionTardia(isla, desde = CUADRO_CANALES) {
-  const entrada = isla.entrada.bind(isla), cuadro = isla.cuadro.bind(isla);
-  let n = 0;
-  isla.entrada = (asiento, muestra) => entrada(asiento, asiento > 0 && n < desde ? null : muestra);
-  isla.cuadro = async (...a) => { const r = await cuadro(...a); if (r !== false) n++; return r; };
-  return isla;
-}
-
 // El juego avisa guardados vacíos (archivo recién creado o a medias): al servidor no se mandan (respondería 400)
 export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
 
@@ -42,13 +31,13 @@ export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.
  * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
-export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, canalesTardios = false }) {
+export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1 }) {
   if (!simulador && !quiereSimulador() && await hayWasm()) {
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
       const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido: contextoAudio(), archivos, alGuardar: soloConDatos(alGuardar), alEvento });
-      return { isla: canalesTardios ? conexionTardia(isla) : isla, simulado: false };
+      return { isla, simulado: false };
     } catch (e) { console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }
   if (!simulador && !quiereSimulador()) throw Object.assign(new Error('El juego todavía no está en el sitio'), { sinJuego: true });
