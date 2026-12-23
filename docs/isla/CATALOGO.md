@@ -17,7 +17,15 @@ Las direcciones de `mr001` usan la base de análisis del [mapa](MAPA.md). La com
 - El DOL `0x80007a90` recorre 88 registros de 32 bytes desde `0x801dd0e0`. Exige tipo coincidente en `+8` y byte no nulo en `+0x19`. Para modos inferiores a 18 aplica las exclusiones de `0x80208078` salvo en el modo 5 y de `0x80208098` salvo en el 7. En el modo 0 ninguna exclusión quita candidatos de los tres tipos anteriores.
 - En `0x80353cd0`, según el contador `0x80240924` sea 0, 1 o al menos 2, hay un 30 %, 70 % o 100 % de probabilidad de **intentar primero una entrada sin marcar**. `0x80354358–68` pasa los argumentos 0 y 1 a `0x80354910`, que consulta `0x8000a3c0`. El byte por fila en `0x802408c0` lo marca `0x8000a370` desde `inst@0x802fb500`. Al confirmar, `mr001@0x80355430` pone el contador a cero si la entrada estaba sin marcar, o lo incrementa si ya estaba marcada.
 - Si se omite ese intento o faltan opciones, `0x80354320` prueba umbrales 99, 5, 3 y 1 en orden. `0x80354910` acepta ausentes del historial o índices mayores o iguales al umbral. `0x8000a1c0` busca desde el más reciente y `0x8000a020` registra también el alias si existe. La longitud en `0x801de014 + 4 × tipo` es 20 para la ronda (índice 5), 6 para duelos y 3 para uno contra tres. Con más de dos candidatos, la mezcla consume 20 intercambios aleatorios por candidato antes de `Rand_U32() % n`.
-- **Fase final.** Al superar la bola de pinchos, `0x80318a70` marca el éxito y `0x803010a0` deja en cero el umbral del obstáculo. En la siguiente selección de ronda, `0x802fd230 → 0x80308910` lee ese cero. `0x80302050` calcula el último, con preferencia por humanos entre los empatados y sorteo dentro del grupo. `0x803539f0` activa `selector+0x308`. `0x80353cd0` pide una opción de cada subcategoría A/B/C y `0x80355430` sustituye la elección provisional por el resultado de la interfaz.
+- **Fase final.** Al superar la bola de pinchos, `0x80318a70` marca el éxito y `0x803010a0` deja en cero el umbral del obstáculo. En la siguiente selección de ronda, `0x802fd230 → 0x80308910` lee ese cero. `0x80302050` elige a quien esté más lejos de la puerta. A igual distancia, queda detrás quien tenga más camino pendiente dentro de la cueva. Si persiste el empate, se sortea entre los humanos empatados o, si todos son CPU, entre esas CPU. Incluso un candidato único consume un sorteo.
+- **Elección del último.** `0x803539f0` activa `selector+0x308`. `0x80353cd0` pide una opción de cada subcategoría A/B/C. La CPU espera de 12 a 41 evaluaciones a 60 Hz y elige al azar cuando la interfaz queda libre. `0x8035583c` sustituye el ID provisional por el elegido. Los [ensayos de la ruleta](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final) cubren los empates y el relevo a CPU.
+
+**Contraste con Juego libre.** En el menú en español se identificó cada casilla
+por el rótulo que aparece al apuntarla. Al comparar los identificadores por tipo
+con la salida de `catalogo.py`, coincidieron los 41 de cuatro jugadores, los 11
+duelos y los 5 de uno contra tres, sin duplicados. Para reproducir una selección
+hay que usar la página, fila y columna observadas. El orden numérico de los
+identificadores no corresponde al de la cuadrícula.
 
 ## 3. Reglas del tablero [Leído en mr001]
 
@@ -33,6 +41,7 @@ Las direcciones de `mr001` usan la base de análisis del [mapa](MAPA.md). La com
 - **Puerta final.** Se gana con una suma de al menos 6. Al llegar se tira un dado normal. Si la ficha empieza el turno en la puerta, `0x803290d0` detecta la marca `0x400` y los tres primeros puestos suman su dado extra. Con dobles se tira un tercer dado normal y se conserva la suma anterior. `0x803141c0` compara con 6 y, si se alcanza el umbral, `0x80329030` marca `ficha+0x326`. Véase la [prueba de los dados de la puerta](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final).
 - **Resultados.** Quien abre la puerta queda primero. `0x802fe930` y `0x802fef40` ordenan al resto por distancia a la meta. Con la misma distancia, comparten puesto y se presentan en orden de asiento. Para las fichas de la cueva se usa la referencia del volcán. [Comprobación de empates](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final).
 
+- **Puente colgante.** `0x802fb620 → 0x803369b0` registra las marcas de los dos extremos. La acción `0x80337890` sigue el primer enlace de salida con `0x800000` o el primero de entrada con `0x1000000` (`0x8032d0c0` y `0x8032d760` respectivamente). Al terminar el cruce, `0x80327d30` coloca la ficha en destino. En el tablero de la ronda 2 se comprobó la conexión del nodo 101 al 103 y la vuelta del 103 al 101.
 - **Liana.** `0x802fb620` registra la marca `0x200000` y `0x80336200` muestra la instrucción `m001_120e` cuando corresponde. `0x80334ed0` pide a `0x80327fb0` un solo dado normal sin bonificación. Al terminar, guarda el resultado de `0x80332380` en el evento +0x28. Sigue el primer enlace una vez y luego una vez por punto del dado. Conserva los pasos pendientes de la ficha (+0x300), los pone a cero durante el salto y los repone con `0x80328de0` tras colocarla en destino.
 - **Camino de cajas.** En la travesía con elección, `0x80339fb0` llama a `0x8033b460`. La instrucción `m001_130e` indica apuntar y pulsar A. `0x8037bfe0` asigna al selector el canal del asiento y registra dos opciones. `0x8037c650` marca la primera y confirma, `0x8037c660` confirma la segunda. Tras la salida del selector se copia la elección a evento+0x4c. Recién entonces `0x8033a0e0` sortea el lado peligroso entre dos y `0x8033a0ec` el paso entre tres. Si coinciden lado y paso y existe el objeto de caída, se borran los pasos pendientes. La rama sin elección omite esos dos sorteos.
 
@@ -58,6 +67,49 @@ Si falta la ficha, `node pipeline/isla/input/tabla-controles.mjs` escribe el JSO
 estándar. Guardarlo fuera del repositorio. El verificador admite como argumentos la raíz
 del material y la ruta a ese JSON. Por defecto busca `~/WiiPartyRE` y
 `~/wsr-assets-isla/input/minijuegos.json`. Solo lee archivos y escribe en la salida estándar.
+
+Para generar la lista de módulos de [MAPA §6.1](MAPA.md) con el índice dinámico
+de una compilación propia, definir `BUILD` con su directorio y ejecutar
+
+```sh
+python3 -B pipeline/isla/estudio/catalogo.py --wasm "$BUILD/games/wiiparty/modules_index_isla.cpp" > ~/WiiPartyRE/re-isla/modulos.txt
+```
+
+Se imprime un nombre por línea, sin extensión. El orden de los descriptores
+determina qué binario se carga cuando se comparte código. En H2 se obtuvieron
+62 nombres. Comprobar además que cada archivo exista en el paquete. El índice
+también enumera módulos que podrían haberse omitido de la compilación.
+
+Para preparar una copia de prueba del disco, generar localmente las dependencias
+por escena y la lista de rutas relativas a la raíz del disco extraído.
+
+```sh
+python3 -B pipeline/isla/estudio/catalogo.py --carpetas > ~/WiiPartyRE/re-isla/carpetas.txt
+python3 -B pipeline/isla/estudio/catalogo.py --archivos > ~/WiiPartyRE/re-isla/archivos.txt
+```
+
+`--carpetas` da una línea por escena con su REL y las carpetas propias o
+referenciadas por rutas literales en el código. La fila `main` incluye las
+carpetas comunes completas, también las miniaturas, idiomas y sonido, porque
+hay rutas que se construyen en ejecución. La fila `alineacion` añade archivos
+vecinos alcanzados al redondear una lectura a 32 bytes. Para calcularlos se usa
+el orden físico de `sys/fst.bin` y el desplazamiento en palabras de cada entrada.
+Un vecino leído de esta forma no requiere otro módulo WebAssembly.
+
+`--archivos` reúne esas rutas y `sys/`. En SUPE01 se obtuvieron 4359 archivos
+(785 032 342 bytes), incluidos 11 vecinos. El generador conserva los REL que pide
+el juego aunque dos escenas usen el mismo binario WebAssembly. La lista cubrió
+las 481 rutas distintas de `files/` observadas en cinco registros nativos.
+En otros 14 ensayos de Juego libre se revisaron 8697 lecturas de 653 rutas
+distintas. Todas estaban en el recorte y ninguna se registró como ausente.
+Los registros solo sirvieron para contrastar la selección.
+
+[Medido en Chromium con GPU] Con el disco recortado y 62 módulos WebAssembly,
+el guion de 30 000 cuadros llegó a los resultados de *Suerte pirotécnica*.
+Coincidieron con la referencia nativa las 223 huellas disponibles. Esta prueba
+cubre ese recorrido. Para comprobar los demás, mantener el FST original y
+probar el recorte en una copia aparte. Al faltar un archivo, `disc::read`
+puede dejar ceros en el destino. Revisar también los avisos de archivos ausentes.
 
 Cada entrada local incluye el nombre, los roles, la dirección exacta de la fila, la subcategoría
 y la confirmación de elegibilidad. El verificador compara los IDs y tipos con el DOL y
