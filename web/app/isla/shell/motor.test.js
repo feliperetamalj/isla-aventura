@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, factorDeDibujo, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, conexionTardia, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -46,4 +46,14 @@ test('resolución de dibujo: iPhone Pro Max apaisado ≈ 1280 de ancho; escritor
   assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 1 }), 1, '?res=1: un píxel de dibujo por píxel CSS');
   assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 2 }), 2, '?res=2 sobre el tope táctil');
   assert.equal(factorDeDibujo({ dpr: 1, ancho: 1500, res: 5 }), 1920 / 1500, 'nunca más de 1920 de ancho');
+});
+
+test('conexión tardía: los canales 2–4 llegan al juego solo desde el cuadro 700; el 1 desde el principio', async () => {
+  const visto = [];
+  const isla = { entrada: (a, m) => { visto.push([a, m]); }, cuadro: async () => true };
+  conexionTardia(isla, 3);
+  const mu = new Uint8Array(15);
+  for (let c = 0; c < 5; c++) { visto.length = 0; for (let a = 0; a < 4; a++) isla.entrada(a, mu); await isla.cuadro(); assert.deepEqual(visto.map(([, m]) => !!m), c < 3 ? [true, false, false, false] : [true, true, true, true], `cuadro ${c}`); }
+  const esperando = { entrada() {}, cuadro: async () => false };
+  conexionTardia(esperando, 1); await esperando.cuadro(); // un cuadro que espera un archivo no avanza el reloj
 });
