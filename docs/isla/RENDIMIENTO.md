@@ -144,13 +144,12 @@ igual. Extrapolado a 20 visitas: ~745 MB en el arnés, **~615 MB en el navegador
 Recomendado para el build web: `WP_REL_RETENER: 'mr001,mr011,inst,loading'` en el ENV de `crearIsla`.
 
 Estado de las propuestas (huellas iguales siempre):
-1. **Descargar el REL al desenlazarlo**: hecho, `rend/2-descargar-rel.patch` con `WP_REL_RETENER`; falta que isla-recomp lo integre.
-2. **Caché acotada en el trabajador web**: módulo listo (`web/app/isla/recomp/cache-acotada.js`); falta el enganche en `trabajador.js`.
+1. **Descargar el REL al desenlazarlo**: hecho, `rend/2-descargar-rel.patch` con `WP_REL_RETENER`; en el build web v4 (instalado en
+   el Pro el 23-12 05:41): e2e en Chrome GPU 15/15 (1800 cuadros) y **250/250 huellas = nativo (30 000 cuadros)**.
+2. **Caché acotada en el trabajador web**: `web/app/isla/recomp/cache-acotada.js`, enganchada en `trabajador.js` en la v4.
 3. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
 
 ## Pendiente
-- Caché acotada: módulo listo en `web/app/isla/recomp/cache-acotada.js` (prueba `rend/probar-cache-acotada.mjs`); falta el enganche
-  de 3 líneas en `trabajador.js` (reservado por isla-recomp) y medir en Safari del iPhone con el build web.
-- `WP_REL_RETENER` en el ENV de `crearIsla` (isla-recomp) y medir la partida completa en Safari del iPhone.
+- Publicar la v4 (isla-opus) y medir memoria y FPS de una partida completa en Safari del iPhone (Felipe, `?fps=1`).
 - Memoria real en Safari del iPhone con el build web.
 - wasm-opt -O3 del monolito de 10 REL no cabe en el tope de 8 GB (~8,3 GB): se mide con enlace -O1 y se compara relativo.
