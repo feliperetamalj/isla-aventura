@@ -21,12 +21,13 @@ test('mando: A abajo y B a la derecha en los íconos de cada familia', () => {
 test('cada control dice solo lo que pide el minijuego', () => {
   const agitar = rol('vertical', [], ['agitar']);
   assert.deepEqual(texto(filasDe(agitar, 'teclado')), [['¡Agita!', ['Espacio', 'Enter']]]);
-  assert.deepEqual(texto(filasDe(agitar, 'gamepad', 'xbox')), [['¡Agita!', ['A', 'RB', 'Stick derecho']]]);
+  assert.deepEqual(texto(filasDe(agitar, 'gamepad', 'xbox')), [['¡Agita!', ['A', 'RB', 'Cualquier stick']]]);
   assert.deepEqual(texto(filasDe(agitar, 'tactil')), [['¡Agita!', ['Botón ¡Agita!']]]);
   assert.deepEqual(texto(filasDe(agitar, 'celular')), [['¡Agita!', ['Agita el celular']]]);
   const lado = rol('lado', ['cruz', '2']);
   assert.deepEqual(texto(filasDe(lado, 'teclado')), [['Cruceta', ['Flechas']], ['2', ['X']]]);
   assert.deepEqual(texto(filasDe(lado, 'gamepad', 'playstation')), [['Cruceta', ['Cruceta', 'Stick izquierdo']], ['2', ['□', '△']]]);
+  assert.deepEqual(texto(filasDe(rol('apuntar', ['A'], ['girar']), 'gamepad', 'xbox')), [['Apuntar', ['Stick derecho']], ['A', ['A']], ['Girar', ['Stick izquierdo']]]);
   assert.deepEqual(texto(filasDe(rol('apuntar', ['A']), 'wiimote')), [['Apuntar', ['Apunta con el Wii Remote']], ['A', ['A']]]);
   assert.deepEqual(texto(filasDe(rol('lado', [], ['inclinar']), 'teclado')), [['Inclinar', ['A', 'D', 'W', 'S']]]);
   assert.equal(poseDe(lado, 'wiimote'), 'De lado');

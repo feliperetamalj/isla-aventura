@@ -2,7 +2,7 @@
 // Sale de la misma tabla que la entrada (input/tabla.js + input/mando.js + TECLAS): aquí no hay nada escrito por minijuego. Íconos y textos propios.
 //   const g = montarGuia({ host, entrada, jugadores: [{ n: 1, control: 'gamepad', familia: () => 'playstation' }] }); g.destroy()
 import { B, nombreBoton } from '../../shell/mando.js';
-import { stickAgita } from '../../shell/mando/isla.js';
+import { stickAgita, sticksIguales, giraAparte } from '../../shell/mando/isla.js';
 import { TECLAS, agitaCon } from '../input/entrada.js';
 import { mapeoMando } from '../input/mando.js';
 
@@ -35,10 +35,11 @@ function como(que, min, control, familia) {
     return [k('boton', { 1: 'ONE', 2: 'TWO' }[que] ?? que), ...(que === 'A' && min.pose === 'apuntar' ? [t('Clic')] : [])];
   }
   if (control === 'gamepad') {
+    const stick = sticksIguales(min) ? 'Cualquier stick' : 'Stick derecho';
     if (esBoton) return mapeoMando(min)[que].map((i) => fichaMando(familia, i));
-    if (que === 'agitar') return [...(agitaCon(min, 'A') ? [fichaMando(familia, B.SUR)] : []), ...mapeoMando(min).agitar.map((i) => fichaMando(familia, i)), ...(stickAgita(min) ? [t('Stick derecho')] : [])];
+    if (que === 'agitar') return [...(agitaCon(min, 'A') ? [fichaMando(familia, B.SUR)] : []), ...mapeoMando(min).agitar.map((i) => fichaMando(familia, i)), ...(stickAgita(min) ? [t(stick)] : [])];
     if (que === 'cruz') return [t('Cruceta'), t('Stick izquierdo')];
-    return [t('Stick derecho')];
+    return [t(que === 'girar' && giraAparte(min) ? 'Stick izquierdo' : stick)];
   }
   if (control === 'tactil') {
     if (esBoton) return [{ t: que, redondo: true }];
