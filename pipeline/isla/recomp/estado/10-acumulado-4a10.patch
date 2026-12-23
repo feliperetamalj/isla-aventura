@@ -9,6 +9,11 @@ incluye el parche 9 de esta carpeta (4–9) más lo nuevo:
     despachador (si cede el hilo, la pila única lo reanuda); no encola el título. La tarea exterior empuja mr001.
   - sin título no existe la transición del gestor de pantallas del menú (gestor+0x210): al descargarse el menú, sus dos llamadas
     virtuales sobre la transición nula (80309bc0) no hacen nada.
+  - NAND nueva: el menú crea el guardado y espera que se confirme el aviso del alta (save_telop); se confirma solo (su espera +0x328,
+    8030f150, con la tabla del aviso del alta; los avisos de error usan otra tabla y no se tocan).
+  - mientras hace los pasos 1–4 con wp::call, los sondeos no entregan interrupciones ni cortan el cuadro (un cambio de hilo
+    desenrollaría la pila y se perderían los pasos que faltan).
+  - pedido inválido (humanos fuera de 1–4 o nivel > 4): estado 6, sigue el título normal.
   - en el código de un REL el LR es «sección << 24 | desplazamiento» (recomp_rel).
 
 diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
@@ -341,10 +346,10 @@ index 02a1942..5940821 100644
      }
 diff --git a/engine/src/core/arranque.cpp b/engine/src/core/arranque.cpp
 new file mode 100644
-index 0000000..7a2375a
+index 0000000..46c4cd2
 --- /dev/null
 +++ b/engine/src/core/arranque.cpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,199 @@
 +// Isla Aventura (isla-vm, GPL-3.0): arranque directo en Isla Aventura, sin aviso, título ni menú de Wii Party, con los jugadores, Mii y
 +// nivel que preparó el sitio. Secuencia hallada por isla-astra (docs/isla/RELEVO-RE.md § Arranque directo, probar_arranque.py): una sola
 +// vez, en la llamada virtual a menu@8030e5c0 (tarea de carga, fase 3, vuelta a 80303a58) que encolaría el título, se hacen con las
@@ -361,8 +366,9 @@ index 0000000..7a2375a
 +namespace wp::arranque {
 +namespace {
 +
-+constexpr uint32_t kMenuModule = 3, kMapaSeccion1 = 0x802f8900;
++constexpr uint32_t kMenuModule = 3, kMapaSeccion1 = 0x802f8900, kMapaSeccion5 = 0x8038cf60;
 +constexpr uint32_t kEntrada = 0x8030e5c0, kVuelta = 0x80303a58, kOpciones = 0x8038b860, kQuitarPantalla = 0x80304c10;
++constexpr uint32_t kEsperaEleccion = 0x8030f150, kAvisoAlta = 0x8038f6f8;   // +0x328 del aviso «save_telop» del alta (8030e630)
 +
 +struct Pedido {
 +    uint32_t armado = 0;   // 1 = esperando la llamada; después, el resultado (Estado)
@@ -373,7 +379,8 @@ index 0000000..7a2375a
 +};
 +Pedido g_pedido;
 +
-+enum Estado : uint32_t { kEsperando = 1, kHecho = 2, kFueraDeLugar = 3, kNivelNoHabilitado = 4, kMiiInvalido = 5 };
++enum Estado : uint32_t { kEsperando = 1, kHecho = 2, kFueraDeLugar = 3, kNivelNoHabilitado = 4, kMiiInvalido = 5, kPedidoInvalido = 6 };
++bool g_sin_sondeo = false;   // pasos 1–4 en curso
 +
 +state::Subsystem g_state("arranque", [](state::Writer& w) { w.value(g_pedido); }, [](state::Reader& r) { r.value(g_pedido); });
 +
@@ -435,6 +442,12 @@ index 0000000..7a2375a
 +
 +// desde call: al descargarse el menú, su gestor (destructor 802f9c80) llama a 80309bc0(transición, pantalla) con la transición de
 +// gestor+0x210, que crea el título; sin título es nula y su virtual +0x2c sale de la memoria baja. Sin transición no hay nada que soltar
++// mientras el gancho hace los pasos 1–4 con wp::call, un sondeo no entrega interrupciones ni corta el cuadro: un cambio de hilo
++// desenrollaría la pila y el hilo seguiría en la vuelta del despachador sin los pasos que faltan
++bool sin_sondeo() {
++    return g_sin_sondeo;
++}
++
 +bool nulo(Cpu& c) {
 +    return g_pedido.armado == kHecho && c.r[3] == 0 && c.lr == ((1u << 24) | (0x80309c18 - kMapaSeccion1));
 +}
@@ -448,6 +461,15 @@ index 0000000..7a2375a
 +    if (g_pedido.armado == kHecho) {
 +        // lo mismo con la otra virtual de 80309bc0 (+0x310 = menu@80304c10, con la pantalla de la transición nula)
 +        return direccion == menu(kQuitarPantalla) && c.r[4] == 0;
++    }
++    if (direccion == menu(kEsperaEleccion)) {
++        // NAND nueva: el menú crea el guardado (80351630) y espera que se confirme el aviso del alta; se confirma solo (elección 0,
++        // como un A; 80310f60 no la lee) y el original sigue. Los avisos de error usan otra tabla (8038ffc0) y no se tocan
++        uint32_t datos = rd32(rd32(info + 0x10) + 5 * 8) & ~1u;
++        if (rd32(c.r[3]) == datos + (kAvisoAlta - kMapaSeccion5) && (rd32(c.r[3] + 0x33c) & 0x80000000)) {
++            wr32(c.r[3] + 0x33c, 0);
++        }
++        return false;
 +    }
 +    if (direccion != menu(kEntrada)) {
 +        return false;
@@ -473,6 +495,7 @@ index 0000000..7a2375a
 +        g_pedido.armado = kNivelNoHabilitado;
 +        return false;
 +    }
++    g_sin_sondeo = true;
 +    c.r[1] = pila - 0x40;   // marco propio en la pila del hilo: 8 bytes temporales para la identidad del Mii
 +    wr32(c.r[1], pila);
 +    uint32_t temporal = c.r[1] + 0x10;
@@ -485,6 +508,7 @@ index 0000000..7a2375a
 +    for (uint32_t i = 0; i < h; i++) {                                      // 3. Mii de cada humano (ficha +0x10 y +0x14)
 +        if (!llamar(c, 0x8006c680, vuelta, ids[i], temporal)) {
 +            c.r[1] = pila;
++            g_sin_sondeo = false;
 +            g_pedido.armado = kMiiInvalido;   // ya escribió modo y asientos: el título normal los vuelve a pedir
 +            return false;
 +        }
@@ -498,6 +522,7 @@ index 0000000..7a2375a
 +        llamar(c, menu(0x802feba0), vuelta, nivel);                         //    CPU: sortea sus Mii
 +    }
 +    c.r[1] = pila;
++    g_sin_sondeo = false;
 +    g_pedido.armado = kHecho;
 +    // 5. 802fe0c0 al final y con la vuelta del despachador: si cede el hilo (espera el fundido), la pila única lo reanuda dentro y al
 +    // terminar sigue en 80303a58, como si hubiera vuelto 8030e5c0 sin encolar el título (con el título encolado, 802fe0c0 no termina)
@@ -514,9 +539,11 @@ index 0000000..7a2375a
 +// pide el arranque directo antes del primer cuadro (o tras restaurar un estado de antes del menú): humanos 1–4 en los asientos 0…h−1,
 +// nivel 0–4 de la CPU, mii = 4 × u32 (ver Pedido)
 +EMSCRIPTEN_KEEPALIVE void wp_arranque(uint32_t humanos, uint32_t nivel, const uint32_t* mii) {
-+    wp::arranque::g_pedido = {1, humanos, nivel, {mii[0], mii[1], mii[2], mii[3]}, 0};
++    bool valido = humanos >= 1 && humanos <= 4 && nivel <= 4;
++    wp::arranque::g_pedido = {valido ? 1u : 6u, humanos, nivel, {mii[0], mii[1], mii[2], mii[3]}, 0};
 +}
-+// 0 sin pedido, 1 esperando, 2 hecho, 3 llegó fuera de lugar, 4 nivel no habilitado, 5 Mii inválido (3–5: siguió el título normal)
++// 0 sin pedido, 1 esperando, 2 hecho, 3 llegó fuera de lugar, 4 nivel no habilitado, 5 Mii inválido, 6 pedido inválido
++// (3–6: siguió el título normal)
 +EMSCRIPTEN_KEEPALIVE uint32_t wp_arranque_estado() {
 +    return wp::arranque::g_pedido.armado;
 +}
@@ -584,7 +611,7 @@ index 81aa818..10c5130 100644
  }
  
 diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
-index e1daf9b..9ddc2e8 100644
+index e1daf9b..7dff7d0 100644
 --- a/engine/src/core/interrupts.cpp
 +++ b/engine/src/core/interrupts.cpp
 @@ -132,6 +132,7 @@ void deliver_decrementer(Cpu& c) {
@@ -614,6 +641,27 @@ index e1daf9b..9ddc2e8 100644
      restore_interrupted(c, context);
  }
  
+@@ -278,12 +282,20 @@ void retrace_done(std::chrono::microseconds period) {
+ }
+ }
+ 
++namespace arranque {
++bool sin_sondeo();   // core/arranque.cpp
++}
++
+ void poll_interrupts(Cpu& c) {
+     static const uint32_t interval = [] {
+         const char* setting = std::getenv("WP_POLL_INTERVAL");
+         uint32_t value = setting ? static_cast<uint32_t>(std::strtoul(setting, nullptr, 10)) : 0;
+         return value ? value : 1u << 10;
+     }();
++    if (arranque::sin_sondeo()) {
++        g_poll_counter = interval;
++        return;
++    }
+ #ifdef WP_SINGLE_STACK
+     // Frame step: after a retrace, stop at the start of the next poll (outside interrupt handlers) and return to the caller of
+     // run_frame; the next run_frame repeats this whole poll before continuing, so the virtual time is the same as without stopping.
 diff --git a/engine/src/core/modules.cpp b/engine/src/core/modules.cpp
 index 944b126..99213c8 100644
 --- a/engine/src/core/modules.cpp

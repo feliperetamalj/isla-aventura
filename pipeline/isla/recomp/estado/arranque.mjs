@@ -6,6 +6,7 @@
 //   MANDO=1: el asiento 0 con el mando presente y quieto desde el cuadro 0 (por omisión, sin mandos).
 //   VOLCAR=c1,c2…:<carpeta>: tras esos cuadros escribe <carpeta>/<c>/mem1.bin y mem2-90000000.bin (formato de las capturas de isla-astra).
 //   SEGUIR=N: al llegar al tablero, los 4 asientos a la CPU (relevo del MAPA § 7.1) y N cuadros más, con el estado del tablero.
+//   MIIS=1: Mii de cuenta al azar por humano con la base del sitio (web/app/isla/shell/miis.js → RFL_DB.dat), pedidos por su ranura.
 //   SEMILLA=<carpeta>: NAND sembrada (árbol title/…/wiiparty.bin), como WP_NAND_SEMILLA; sin guardado el menú espera la elección del alta.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,9 +15,19 @@ import { crearSimWasm, estadoTablero } from './simwasm.mjs';
 
 const [js, hTxt = '1', nivelTxt = '2', maxTxt = '6000'] = process.argv.slice(2);
 const h = +hTxt, nivel = +nivelTxt;
-const mii = (process.env.MII ?? '65536,65537,65538,65539').split(',').map(Number);
+let mii = (process.env.MII ?? '65536,65537,65538,65539').split(',').map(Number);
 const nand = fs.mkdtempSync(path.join(os.tmpdir(), 'isla-arranque-'));
 if (process.env.SEMILLA) fs.cpSync(process.env.SEMILLA, `${nand}/nand`, { recursive: true });
+if (process.env.MIIS) {
+  const { baseMiis } = await import('../../../../web/app/isla/shell/miis.js');
+  const { makeCreateId, miiToJSON, randomMii, seededRng } = await import('../../../../web/app/mii/charData.js');
+  const fijo = (i) => ({ ...randomMii({ rng: seededRng(13 + i) }), createId: makeCreateId(seededRng(99 + i), new Date(Date.UTC(2020, 0, 1 + i))) });   // el id lleva la hora
+  const base = baseMiis([0, 1, 2, 3].map((i) => ({ humano: i < h, mii: i < h ? miiToJSON(fijo(i)) : null })));
+  fs.mkdirSync(`${nand}/nand/shared2/menu/FaceLib`, { recursive: true });
+  fs.writeFileSync(`${nand}/nand/shared2/menu/FaceLib/RFL_DB.dat`, base.bytes);
+  mii = [0, 1, 2, 3].map((i) => (i < h ? (0x80000000 | base.slots[i]) >>> 0 : 0));
+  console.log(`Mii de cuenta: ranuras ${base.slots.slice(0, h).join(',')}`);
+}
 const sim = await crearSimWasm({ js, disco: process.env.DISCO ?? `${os.homedir()}/WiiPartyRE/disc`, nand: `${nand}/nand` });
 const M = sim.M, leer = M._wp_leer, u32 = (p) => leer(p, 4) >>> 0, u8 = (p) => leer(p, 1) & 0xff;
 const ids = M._malloc(16);
