@@ -188,7 +188,7 @@ export function renderIslaPlay(app, params = {}) {
   // Saltar dibujo (isla-iphone 23-12, audio cortado en el iPhone): si el juego va atrasado, los cuadros de recuperación de un rAF corren SIN dibujar y
   // solo se dibuja el último; el juego y su sonido siguen a 60 cuadros/s aunque la pantalla muestre menos (sin dibujar un cuadro cuesta ~2–3 ms en el
   // A18). Huellas iguales: wp_dibujar no toca la memoria del juego. En línea no: la red decide los cuadros (un paso por refresco).
-  const SALTAR = new URLSearchParams(location.search).get('saltar') !== '0';   // ?saltar=0 lo apaga (para comparar)
+  const SALTAR = new URLSearchParams(location.search).get('saltar') === '1';   // apagado por omisión: saltar el dibujo perdía la escena 3D (copias del EFB); ?saltar=1 para probar
   const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo, max: enLinea || !SALTAR ? 2 : 4 });
   let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
