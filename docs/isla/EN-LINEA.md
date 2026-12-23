@@ -114,7 +114,7 @@ lo que haya hasta el punto de rollback anterior). Cuatro cambios en `net/red.js`
    atrasa).
 2. **Retardo de entrada adaptativo** (como Boxeo y Básquet, pero medido): con el adelanto mínimo, un registro ajeno llega a una
    pantalla `≈ 2·ida − R` cuadros tarde (solo depende de la ida de ESA pantalla y de su `R`). Cada pantalla mide esa tardanza (p75 de
-   los registros ajenos) y ajusta su `R` para dejarla en el **objetivo**: 2 en los minijuegos (rollback barato) y **0 en el tablero**
+   los registros ajenos) y ajusta su `R` para dejarla en el **objetivo**: 1 en los minijuegos (ver «En el A18») y **0 en el tablero**
    (por turnos: lockstep con retardo por ping; el rollback queda solo de red de seguridad). `R` entre 2 y 12 (200 ms) en minijuegos y
    20 en el tablero; al cambiar `R` la pantalla se corre lo mismo (el registro propio sigue cayendo en el mismo cuadro del servidor:
    ningún registro movido). `sim.tablero()`: en el wasm, la escena activa no es un `mg…` (`net/simwasm.js`, `escena()`).
@@ -162,8 +162,14 @@ pantalla, 75–200 rollbacks en ~5 200 cuadros, 10–16 registros movidos (arran
 (Chrome cargado, `paso()` hasta 1,7–3,3 s con 4 juegos a la vez en el Asus). Retardo adaptativo y cuantización no cambian nada del
 consenso entre Chrome y WebKit.
 
+**En el A18** (isla-rend 23-12, RENDIMIENTO § Rollback; jsc, sin dibujo, punto cada 2): sin rehacer 2,4 ms p50 y 6,9 p95 por cuadro;
+rehaciendo 2 cuadros 7,7 y 16,4. Con el dibujo (8–12 ms) un minijuego con objetivo 2 no cabe en 16,7 ms, así que el objetivo es **1**.
+Red virtual, cuadros rehechos por cuadro en minijuegos con objetivo 2 → 1: 30 ms 1,55 → 0,62 · 60 ms 1,63 → 0,65 · 100 ms 1,68 → 0,42
+(la tabla de arriba es con objetivo 2). La separación de huellas que se vio en esa medición era del build sin el parche 9; con él
+rehacer da la misma huella (isla-vm, `pipeline/isla/recomp/estado/rehacer.mjs`).
+
 ## Pendiente
-- Medir en el A18 (`neo-iphone`) el wasm con la red: ms por cuadro con rollback y memoria de los puntos (punto cada 2 o cada 1).
+- Medir en el iPhone la red con dibujo y la memoria de los puntos; costo de la instantánea de la referencia (una por minuto).
 
 ## Mediciones
 (`server/isla/red.test.js`, simulador falso, tiempo virtual; ver la bitácora para el barrido `ISLA_RED_SEMILLAS=1-40`)

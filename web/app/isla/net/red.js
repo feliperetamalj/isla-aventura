@@ -10,7 +10,7 @@ export const RETRASO = 2;     // cuadros entre capturar la entrada propia y apli
 export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
 // rollback que se acepta en cada pantalla (cuadros que llegan tarde los registros ajenos, p75): en los minijuegos 2 (cada cuadro rehecho
 // cuesta un cuadro del juego: el iPhone da para 3–4 por cuadro, isla-rend); en el tablero 0 (por turnos: lockstep con retraso por ping)
-export const OBJETIVO = { minijuego: 2, tablero: 0 };
+export const OBJETIVO = { minijuego: 1, tablero: 0 };   // 1 y no 2: medido en el A18 (EN-LINEA § Costo)
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
 const PASOS_MAX = 30, PASO_MS = 100, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
