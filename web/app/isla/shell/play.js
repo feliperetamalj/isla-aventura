@@ -16,13 +16,12 @@ import { montarIndicacion } from '../input/indicacion.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
 import { arranqueDe, nivelMaximo } from './arranque.js';
+import { crearGuardado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 
 const CUADRO_MS = 1000 / 60;
-const aBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-const aBase64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
 
 export function renderIslaPlay(app, params = {}) {
   const asientos = params.asientos ?? [];
@@ -71,14 +70,9 @@ export function renderIslaPlay(app, params = {}) {
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
 
   // ---- guardado por cuenta: se lee al empezar y vuelve al servidor en cada punto de guardado del juego
-  let rev = 0;
-  const leerGuardado = () => app.api.islaGuardado().then((j) => { rev = j.rev; return j.datos ? aBytes(j.datos) : null; }).catch(() => null);
-  let guardando = Promise.resolve();
-  const alGuardar = (bytes) => { guardando = guardando.then(() => app.api.guardarIsla(rev, aBase64(bytes)).then((j) => { rev = j.rev; }, async (e) => {
-    if (e.status === 409) { await leerGuardado(); app.toast?.('Otra pantalla guardó antes: se conserva ese guardado.', { timeout: 5000 }); }
-    else if (e.status === 422) console.warn('isla: el servidor no aceptó ese guardado (versión o suma inválida); se conserva el anterior');   // el juego guarda archivos a medias: no es un error para el jugador
-    else app.toast?.('No se pudo guardar la partida.', { timeout: 5000 });
-  })); };
+  // (guardado.js: un GET fallido nunca es una cuenta nueva; tras un 409 esta pantalla deja de enviar para no pisar lo que guardó la otra)
+  const cuenta = crearGuardado({ api: app.api, aviso: (t) => app.toast?.(t === 'desfasado' ? 'Otra pantalla guardó antes: esta partida ya no guarda, para no pisar ese guardado.' : 'No se pudo guardar la partida.', { timeout: 6000 }) });
+  const alGuardar = cuenta.guardar;
 
   // ---- celular: le decimos cómo se sostiene el mando en el minijuego (remote.ui) y se lo repetimos si se reconecta
   const celulares = asientos.filter((a) => a.humano && a.control === 'celular');
@@ -256,7 +250,7 @@ export function renderIslaPlay(app, params = {}) {
     try {
       if (arrancado++) { const n = nuevoLienzo(); canvas.replaceWith(n); canvas = n; }   // un lienzo ya transferido al trabajador no sirve para otro motor
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
-      const [guardado] = await Promise.all([enLinea ? null : leerGuardado()]);   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
+      const guardado = enLinea ? null : await cuenta.cargar();   // si no se puede leer, lanza: error con Volver (no se juega con una cuenta «nueva»)   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
       const miis = baseMiis(asientos);
       const arranque = enLinea ? null : arranqueDe({ asientos, slots: miis.slots, nivel: params.nivel, maximo: nivelMaximo(guardado) });
       const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });

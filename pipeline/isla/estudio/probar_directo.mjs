@@ -5,23 +5,38 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { valido } from '../../../server/isla/desbloqueos.js';
-import { CABECERA, REGISTRO } from '../../../web/app/isla/shell/miis.js';
+import { baseMiis, CABECERA, REGISTRO } from '../../../web/app/isla/shell/miis.js';
+import { arranqueDe, nivelMaximo } from '../../../web/app/isla/shell/arranque.js';
+import { ordenDeJuego } from '../../../web/app/isla/shell/asientos.js';
+import { crearEntradaIsla } from '../../../web/app/isla/input/entrada.js';
+import { vigilarPartida } from '../../../web/app/isla/recomp/eventos.js';
 import { leerArranque, leerEscena } from './escena.mjs';
-import { baseDePrueba } from './miis_prueba.mjs';
+import { asientosDePrueba } from './miis_prueba.mjs';
 
 const [js, humanos, dificultad] = process.argv.slice(2);
-if (!js || !/^[1-4]$/.test(humanos) || !/^[0-4]$/.test(dificultad))
-  throw Error('Uso: node probar_directo.mjs wiiparty.js humanos nivel');
-const h = +humanos, nivel = +dificultad;
+// Número = petición directa a la VM. Cuatro puestos = preparación local del sitio.
+const sitio = /^[mi-]{4}$/.test(humanos) && humanos !== '----';
+if (!js || (!sitio && !/^[1-4]$/.test(humanos)) || !/^[0-4]$/.test(dificultad))
+  throw Error('Uso: node probar_directo.mjs wiiparty.js humanos|puestos nivel (m Mii, i invitado, - CPU)');
 const motor = resolve(js), disco = resolve(process.env.DISCO || join(homedir(), 'WiiPartyRE/disc'));
 const previo = process.env.IMPORTAR ? readFileSync(process.env.IMPORTAR) : null;
 const destino = process.env.GUARDAR ? resolve(process.env.GUARDAR) : null;
 if (previo) assert.ok(valido(previo), 'Guardado de prueba inválido');
 const limite = previo?.[0x10486] ?? 0;
 assert.ok(limite <= 2, 'Selector de dificultad inválido');
+const asientos = asientosDePrueba(sitio ? humanos : 'mm');
+const { bytes, slots } = baseMiis(asientos);
+const orden = sitio ? ordenDeJuego(asientos) : [1, 0, 2, 3];
+const { humanos: h, nivel, mii: ids } = sitio
+  ? arranqueDe({ asientos, slots, nivel: +dificultad, maximo: nivelMaximo(previo) })
+  : { humanos: +humanos, nivel: +dificultad, mii: [0x80000001, 0x80000000, 0x10000, 0x10001] };
 const bloqueado = nivel >= 3 + limite;
-const { bytes, slots } = baseDePrueba(2);
-const ids = [0x80000000 + slots[1], 0x80000000 + slots[0], 0x10000, 0x10001];
+const entrada = sitio && crearEntradaIsla();
+if (sitio) {
+  const personas = asientos.flatMap((a, s) => a.humano ? [s] : []);
+  assert.deepEqual(orden.slice(0, h), personas);
+  assert.equal(nivel, Math.min(+dificultad, 2 + limite));
+}
 const neutro = Buffer.from('000000000000000000000000001080', 'hex');
 Object.assign(process.env, { WP_DETERMINISTIC: '1', WP_DETERMINISTIC_TURBO: '1', WP_LANGUAGE: 'es' });
 if (process.env.WP_REL_DIR) process.env.WP_REL_DIR = resolve(process.env.WP_REL_DIR);
@@ -30,23 +45,39 @@ try {
   process.chdir(dir);
   const nand = join(dir, 'nand'), db = join(nand, 'shared2/menu/FaceLib/RFL_DB.dat');
   const archivo = join(nand, 'title/00010000/53555045/data/wiiparty.bin');
-  mkdirSync(dirname(db), { recursive: true });
-  writeFileSync(db, bytes);
-  if (previo) {
-    mkdirSync(dirname(archivo), { recursive: true });
-    writeFileSync(archivo, previo);
+  function cargarPerfil() {
+    mkdirSync(dirname(db), { recursive: true });
+    writeFileSync(db, bytes);
+    if (previo) {
+      mkdirSync(dirname(archivo), { recursive: true });
+      writeFileSync(archivo, previo);
+    }
   }
+  if (!sitio) cargarPerfil();
   const M = await (await import(motor)).default({ print() {}, printErr() {} });
   assert.ok(M._wp_arranque && M._wp_arranque_estado, 'Faltan los exports de arranque');
   assert.equal(M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, nand]), 0);
+  if (sitio) cargarPerfil(); // trabajador.js monta los archivos después de wp_iniciar.
   const leer = (a, n = 4) => M._wp_leer(a, n) >>> 0;
-  const p = M._malloc(32);
+  const vigilar = sitio && vigilarPartida(leer);
+  const p = M._malloc(16 + 4 * neutro.length);
   new Uint32Array(M.HEAPU8.buffer, p, 4).set(ids);
   M._wp_arranque(h, nivel, p);
-  let inicio = 0, terminado = false, alta = 0;
+  let inicio = 0, terminado = false, alta = 0, hecho = 0, escena = 0, intro = 0;
+  const flancos = Array(h).fill(0);
+  // A por turno, del último canal humano al primero, durante la introducción.
+  const pulso = c => intro + 84 + 35 * (h - 1 - c);
   for (let f = 1; f <= 1350; f++) {
-    M.HEAPU8.set(neutro, p + 16);
-    for (let c = 0; c < 4; c++) M._wp_entrada(c, c < h ? p + 16 : 0);
+    for (let c = 0; c < 4; c++) {
+      const pos = p + 16 + neutro.length * c;
+      if (c < h) {
+        const puesto = orden[c] + 1;
+        if (sitio && intro && (f === pulso(c) || f === pulso(c) + 12))
+          entrada.asiento(puesto).boton('A', f === pulso(c));
+        M.HEAPU8.set(sitio ? entrada.paquete(puesto, f - 1, (f - 1) * 1000 / 60) : neutro, pos);
+      }
+      M._wp_entrada(c, c < h ? pos : 0);
+    }
     M._wp_dibujar?.(0);
     M._wp_cuadro();
     const estado = M._wp_arranque_estado(), tarea = leerArranque(leer), aviso = tarea?.aviso;
@@ -65,12 +96,32 @@ try {
       break;
     }
     assert.ok(estado === 1 || (estado === 2 && !bloqueado), 'Estado de arranque inesperado ' + estado);
+    if (estado === 2) hecho ||= f;
+    if (sitio) for (const ev of vigilar()) {
+      if (ev.tipo === 'escena' && ev.escena === 'mr001') escena = f;
+      if (ev.tipo === 'nueva') {
+        assert.ok(hecho && escena && !intro, 'Introducción fuera de orden o repetida');
+        intro = f;
+      }
+    }
     assert.ok(tarea?.pantalla == null || tarea.pantalla === 1, 'Se mostró otra pantalla del menú');
     if (leerEscena(leer)?.escena !== 'mr001') {
       assert.equal(inicio, 0, 'Se perdió el tablero');
       continue;
     }
     inicio ||= f;
+    if (sitio) {
+      assert.equal(escena, inicio);
+      for (let c = 0; c < h; c++) {
+        const pad = leer(leer(0x80246d04) + 4 * c);
+        if (leer(pad + 4) & 0x800) {
+          assert.ok(intro && f >= pulso(c) && f < pulso(c) + 35, 'A fuera de turno en canal ' + c);
+          flancos[c] ||= f; // La misma pulsación puede seguir visible en el retrazado siguiente.
+        }
+      }
+      if (!intro || f < pulso(0) + 34) continue;
+      assert.ok(flancos.every(Boolean), 'Falta A en un canal humano');
+    }
     if (f - inicio < 39) continue;
     assert.equal(estado, 2);
     assert.equal(leer(0x80231d6c), 0);
@@ -81,7 +132,7 @@ try {
     assert.equal(leer(0x80231d78, 1), nivel);
     assert.equal(leer(0x802f5d50, 1), nivel);
     assert.equal(leer(0x802421ee, 1), limite);
-    assert.equal(leer(0x802f5e9c), 2);
+    assert.equal(leer(0x802f5e9c), slots.filter(s => s != null).length);
     const fichas = [];
     for (let c = 0; c < 4; c++) {
       const ficha = 0x80231980 + 0x30 * c, id = leer(ficha + 16);
@@ -89,10 +140,10 @@ try {
       assert.equal(leer(ficha + 4), c);
       assert.equal(leer(ficha + 12, 1), Number(c >= h));
       if (c >= h) assert.equal(id >>> 16, 2);
-      else if (c >= 2) assert.equal(id, ids[c]);
+      else if (slots[orden[c]] == null) assert.equal(id, ids[c]);
       else {
-        assert.equal(id, 1 - c);
-        const origen = CABECERA + REGISTRO * slots[1 - c] + 24;
+        assert.equal(id, slots[orden[c]]);
+        const origen = CABECERA + REGISTRO * slots[orden[c]] + 24;
         for (let j = 0; j < 8; j++) assert.equal(leer(ficha + 20 + j, 1), bytes[origen + j]);
       }
       fichas.push(id);
@@ -102,7 +153,8 @@ try {
     if (previo) assert.deepEqual(guardado, previo);
     if (destino) writeFileSync(destino, guardado, { flag: 'wx', mode: 0o600 });
     const huella = [1, 0].map(i => (M._wp_huella(i) >>> 0).toString(16).padStart(8, '0')).join('');
-    console.log(JSON.stringify({ h, nivel, alta, inicio, cuadro: f, fichas, huella }));
+    const detalle = sitio ? { puestos: humanos, orden, hecho, intro, flancos } : {};
+    console.log(JSON.stringify({ h, nivel, alta, inicio, cuadro: f, fichas, huella, ...detalle }));
     terminado = true;
     break;
   }

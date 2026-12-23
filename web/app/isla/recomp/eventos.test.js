@@ -10,6 +10,7 @@ function memoria() {
   const fichas = [0x80502000, 0x80502400, 0x80502800, 0x80502c00], ganador = 2, distancia = [28, 28, 0, 33];
   w32(0x80231d6c, 0); w32(0x802f5d9c, N); w32(N, O); w8(N + 4, 5);
   [...'mr001'].forEach((c, i) => w8(N + 5 + i, c.charCodeAt(0)));
+  w32(O + 12, 0x80500f00); w32(0x800030c8, 0x80500f00); // REL de la escena enlazado
   w32(O + 0x10, BSS); w32(BSS + 0x14, S); w32(S + 0x1c8, T); w32(T + 0x1d4, B);
   w8(B + 0xe8, 1); w32(B + 0x98, G); w32(B + 0x11c, fichas[ganador]); w32(G + 0x1c0, L); w32(G + 0x1c4, 4);
   fichas.forEach((f, i) => { w32(L + 4 * i, f); w32(f + 0x2dc, i); w8(f + 0x326, i === ganador ? 1 : 0); w32(G + 0x1f4 + 4 * i, distancia[i]); });
@@ -25,7 +26,10 @@ test('una partida: nueva en la introducción, fin una sola vez en los resultados
     leer.poner(estado, ronda);
     avisos.push(...vigilar());
   }
-  assert.deepEqual(avisos, [{ tipo: 'nueva' }, { tipo: 'fin', puesto: [2, 2, 1, 4] }]);
+  assert.deepEqual(avisos, [
+    { tipo: 'escena', escena: 'mr001', mg: null, roles: null },
+    { tipo: 'nueva' }, { tipo: 'fin', puesto: [2, 2, 1, 4] },
+  ]);
 });
 
 test('otra partida en la misma pantalla vuelve a contar', () => {
@@ -34,7 +38,7 @@ test('otra partida en la misma pantalla vuelve a contar', () => {
     leer.poner(estado, ronda);
     avisos.push(...vigilar().map((e) => e.tipo));
   }
-  assert.deepEqual(avisos, ['nueva', 'fin', 'nueva', 'fin']);
+  assert.deepEqual(avisos, ['escena', 'nueva', 'fin', 'nueva', 'fin']);
 });
 
 test('fuera del tablero no avisa', () => {
