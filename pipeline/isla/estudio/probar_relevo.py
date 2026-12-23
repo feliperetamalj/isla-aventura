@@ -5,7 +5,7 @@ from pathlib import Path
 from struct import iter_unpack
 
 from unicorn import Uc, UC_ARCH_PPC, UC_HOOK_CODE, UC_MODE_BIG_ENDIAN, UC_MODE_PPC32
-from unicorn.ppc_const import UC_PPC_REG_0, UC_PPC_REG_LR, UC_PPC_REG_MSR, UC_PPC_REG_PC
+from unicorn.ppc_const import UC_PPC_REG_0, UC_PPC_REG_CTR, UC_PPC_REG_LR, UC_PPC_REG_MSR, UC_PPC_REG_PC
 
 
 def probar_premios(emu, base, leer, escribir, llamar):
@@ -116,13 +116,61 @@ def probar_fin_guardado(base, bss, leer, escribir, llamar):
     print('Omisión del guardado, espera y salida con éxito o fallo verificadas')
 
 
-def probar_salida(emu, base, bss, leer, escribir, llamar):
+def probar_dialogo_final(emu, base, rel, escena, ventana, leer, escribir, llamar):
+    # Fragmentos de la ruta de victoria. Se omiten el fundido, la E/S y la creación de recursos.
+    datos = leer(leer(rel + 0x10) + 0x28) & ~1
+    tarea = leer(escena + 0x1c8)
+    tablero = leer(tarea + 0x1d4)
+    lista = leer(leer(tablero + 0x98) + 0x1c0)
+    fichas = [leer(lista + 4*i) for i in range(4)]
+    assert leer(escena) == datos + 0x68 and leer(tarea) == datos + 0x170
+    assert leer(leer(escena) + 0x14) == base + 0x803b7f70
+    enlace = leer(escena + 0x1bc) + 8
+    banderas = 0x802f5d4c
+    for ganador, omitir in product(range(4), (0, 4)):
+        for i, ficha in enumerate(fichas):
+            escribir(ficha + 0x326, int(i == ganador), 1)
+        escribir(tablero + 0xe8, 0, 1)
+        escribir(tablero + 0x11c, 0)
+        comprobar_ganador(emu, base, leer, llamar, tablero, fichas[ganador], True)
+        escribir(tarea + 0x1bc, 25)
+        escribir(tarea + 0x89a, 0, 1)
+        escribir(banderas, omitir)
+        emu.reg_write(UC_PPC_REG_0 + 16, tarea)
+        emu.reg_write(UC_PPC_REG_0 + 28, 1)
+        emu.reg_write(UC_PPC_REG_0 + 31, banderas & 0xffff0000)
+        llamar(base + 0x802f994c, cortes=(0x803b8dcc,))  # antes del aviso al DOL
+        llamar(base + 0x802f9958, cortes=(0x802f9984,))
+        assert leer(tarea + 0x1bc) == 26 and leer(tarea + 0x89a, 1) == 1
+        assert leer(banderas) == omitir | 1
+        llamar(base + 0x803b8024, cortes=(0x803b80f0,))
+        assert leer(banderas) == omitir
+        # Inicialización específica de Q después del constructor de la clase base.
+        escribir(enlace, 0)
+        for reg, valor in ((24, 1), (25, 0), (27, ventana), (28, enlace - 8), (29, ventana)):
+            emu.reg_write(UC_PPC_REG_0 + reg, valor)
+        llamar(base + 0x80399a78, cortes=(0x80399ab8,))
+        llamar(base + 0x803b8ae8, cortes=(0x803b8b14,))
+        assert leer(escena + 0x1bc) + 8 == enlace
+        assert leer(enlace) == ventana and leer(ventana) == datos + 0x13358
+        assert leer(leer(ventana) + 8) == base + 0x8039a550
+        assert leer(ventana + 0x380) == 0xffffffff and leer(ventana + 0x39c) == 0
+        assert leer(escena + 0x1c8) == tarea and leer(tarea + 0x1d4) == tablero
+        assert leer(leer(tablero + 0x98) + 0x1c0) == lista and leer(tablero + 0xe8, 1) == 1
+        ficha = leer(tablero + 0x11c)
+        assert ficha == leer(lista + 4*ganador) == fichas[ganador]
+        assert leer(ficha + 0x2dc) == ganador
+        assert leer(ficha + 0x326, 1) == 1
+    print('8 recorridos por tramos desde la victoria hasta la instalación del diálogo')
+
+
+def probar_salida(emu, base, rel, bss, leer, escribir, llamar):
     # El diálogo se simula en la copia de la captura. Las ramas se ejecutan en el REL enlazado.
     escena = leer(bss + 0x14)
     assert leer(leer(escena) + 0xc) == base + 0x803b7f80
     enlace = leer(escena + 0x1bc) + 8
     cuadro = 0x10001000
-    escribir(cuadro, cuadro + 16)  # tabla simulada, se detiene antes de invocar el destructor
+    probar_dialogo_final(emu, base, rel, escena, cuadro, leer, escribir, llamar)
     emu.reg_write(UC_PPC_REG_0 + 30, escena)
     destinos = (0x803b8c04, 0x803b8c84, 0x803b8cd0, 0x803b8d10)
     # El tablero construye el diálogo con el asiento 0 y el avance automático habilitado.
@@ -150,6 +198,7 @@ def probar_salida(emu, base, bss, leer, escribir, llamar):
             assert leer(enlace) == cuadro and emu.reg_read(UC_PPC_REG_PC) == base + 0x803b8b20
         else:
             assert leer(enlace) == 0 and emu.reg_read(UC_PPC_REG_PC) == base + 0x803b8bdc
+            assert emu.reg_read(UC_PPC_REG_CTR) == base + 0x8039a550
             # Saltar el destructor y comprobar a qué rama lleva la opción.
             llamar(base + 0x803b8be0, cortes=destinos)
             assert emu.reg_read(UC_PPC_REG_PC) == base + destinos[2 if opcion == -1 else opcion]
@@ -721,7 +770,7 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
         probar_premios(emu, base, leer, escribir, llamar)
         bss = leer(objeto + 16)
         probar_fin_guardado(base, bss, leer, escribir, llamar)
-        return probar_salida(emu, base, bss, leer, escribir, llamar)
+        return probar_salida(emu, base, rel, bss, leer, escribir, llamar)
     if pausa:
         return probar_pausa(emu, base, leer, escribir, llamar)
     if cajas:

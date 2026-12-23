@@ -1,7 +1,8 @@
-"""SUPE01. Pruebas aisladas de carga y salida por pausa con REL propios y NAND simulada."""
+"""SUPE01. Pruebas aisladas de carga, pausa y guardado de resultados con REL propios y NAND simulada."""
 import argparse
 from itertools import product
 from pathlib import Path
+from struct import iter_unpack
 
 from unicorn import Uc, UC_ARCH_PPC, UC_HOOK_CODE, UC_MODE_BIG_ENDIAN, UC_MODE_PPC32
 from unicorn.ppc_const import UC_PPC_REG_0, UC_PPC_REG_LR, UC_PPC_REG_MSR, UC_PPC_REG_PC
@@ -346,6 +347,70 @@ def borrado_menu(r):
     print('7 casos de apertura y borrado simulado tras el diálogo del menú')
 
 
+def guardar_resultados(memoria):
+    """Ejecuta Save_Thread sobre una copia de resultados y entrega en memoria cada escritura simulada."""
+    assert len(memoria) == 0x1800000 and memoria[:6] == b'SUPE01'
+    r = Rama()
+    buf, icono = 0x90100000, 0x90120000
+    r.cpu.mem_map(buf, 0x30000)
+
+    def leer(p, n=4):
+        return int.from_bytes(r.cpu.mem_read(p, n), 'big')
+
+    def escribir_temporal(nombre, tam, escritos):
+        r.simular(0x80048fe0, buf, (tam,))
+        r.hasta(0x80137970, 800000)  # Dejar que el DOL copie el bloque antes de vaciar la caché.
+        r.simular(0x80137970, args=(buf, tam))
+        r.simular(0x8016c2f0, args=(nombre, None, 2))
+        r.simular(0x8016b2f0, escritos, (None, buf, tam))
+        datos = bytes(r.cpu.mem_read(buf, escritos))
+        r.simular(0x8016c590)
+        r.simular(0x80049050, args=(buf,))
+        r.simular(0x8016da30)
+        r.simular(0x8016b930, args=(nombre,))
+        return datos
+
+    for cantidad, espacio in product((0x14000, 0x10640), (False, True)):
+        r.cpu.mem_write(0x80000000, memoria)
+        objeto = leer(leer(0x802f5d9c))
+        rel, bss = leer(objeto + 12), leer(objeto + 16)
+        assert leer(rel) == 4 and leer(0x800030c8) == rel
+        base = (leer(leer(rel + 16) + 8) & ~1) - 0x802f8900
+        tarea = leer(leer(bss + 0x14) + 0x1c8)
+        assert leer(tarea + 0x1bc) == 22 and leer(leer(tarea + 0x1d4) + 0xe8, 1) == 1
+        r.cpu.mem_write(bss + 0x4580, b'\xff')  # Detectar también una escritura de cero.
+        r.reg(2, 0x802fe900)
+        r.reg(13, 0x802fd440)
+        r.iniciar(base + 0x8035f150, 0)
+        r.hasta(0x8016c2f0, 200000)
+        assert leer(0x802f5e8a, 1) == 1
+        ruta = r.reg(3)
+        r.simular(0x8016c2f0, args=(ruta, None, 1))
+        r.simular(0x8016c590)
+        r.simular(0x8016e030, args=(5, 1, None))
+        r.simular(0x8016ae70, args=(ruta + 0x1c, 0x3f, 0))
+        datos = escribir_temporal(ruta + 0x1c, 0x14000, cantidad)
+        assert datos[:0x10640] == r.cpu.mem_read(0x80231d68, 0x10640)
+        suma = sum(x for x, in iter_unpack('>I', datos[:0x10638])) & 0xffffffff
+        assert suma == leer(0x80231d68 + 0x1063c)
+        # El banner falta. Simular por separado el espacio para crearlo.
+        for _ in range(3):
+            r.simular(0x8016c2f0, -12, (ruta + 0x10, None, 1))
+        r.hasta(0x8016e030)
+        if not espacio:
+            r.cpu.mem_write(r.reg(5), (1).to_bytes(4, 'big'))
+        r.simular(0x8016e030, args=(4, 1, None))
+        if espacio:
+            r.simular(0x8000e750, icono)
+            r.simular(0x8016ae70, args=(ruta + 0x30, 0x3f, 0))
+            escribir_temporal(ruta + 0x30, 0xf0a0, 0xf0a0)
+        r.hasta(base + 0x8035f170)
+        assert leer(0x802f5e8a, 1) == 1 and leer(bss + 0x4580, 1) == int(espacio)
+        r.hasta(0x10000010)
+        assert leer(0x802f5e8a, 1) == 0
+        yield datos, leer(bss + 0x4580, 1)
+
+
 def escritura_nand(r, pc):
     for longitud, cierre in product((-1, 0, 1, 0x14000), (-1, 0)):
         r.iniciar(pc, 0x80460000, 0x80480000, 0x14000)
@@ -364,7 +429,11 @@ if __name__ == '__main__':
     parser.add_argument('rel', type=Path, help='carpeta con openmess.rel, mr001.rel y menu.rel')
     parser.add_argument('--dol', type=Path, help='main.dol propio para comprobar la carga, HOME y los modos de inst')
     parser.add_argument('--inst', action='store_true', help='comprobar también el guardado en inst.rel')
+    parser.add_argument('--resultados', type=Path, help='MEM1 propia del tablero en estado 22 para probar el hilo de guardado')
     args = parser.parse_args()
+    if args.resultados:
+        for datos, retorno in guardar_resultados(args.resultados.read_bytes()):
+            print(f'Guardado simulado de {len(datos)} bytes, resultado de Save_Write en BSS {retorno}')
     if args.inst:
         inst = Rama(args.rel / 'inst.rel')
         salida_instrucciones(inst)

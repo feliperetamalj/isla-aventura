@@ -144,7 +144,9 @@ mediciones no prueban determinismo ni desincronización entre motores web.
 | ganó / rango | +0x28 | s32 | get 0x8000ff10 · `Result_SetWin` 0x8000ff30 |
 - Pila de configuraciones de jugadores (para modos que cambian asientos): vector en **0x80231d5c** (`+4` cantidad) de
   0x60 B; push 0x80010100, pop 0x800104d0 (copia canal, equipo y nivel de los 8).
-- Vector en 0x80231b0c (+4 cantidad), arreglo de 0xc B por jugador en 0x80231c24 (0x8000a930 devuelve `&[i]`).
+- Vector en 0x80231b0c (+4 cantidad). En 0x80231c24 y 0x80231cb4 hay dos
+  colecciones de listas del guardado, con 11 y 13 descriptores de 0xc bytes
+  respectivamente (anexo B §3.3). El índice de lista es independiente del asiento.
 - **Imagen del guardado** `wiiparty.bin`: **0x80231d68**, 0x10640 bytes (suma de palabras en `+0x1063c`, 0x8000e760);
   se escribe a NAND (0x14000 B, vía `/tmp/wiiparty.bin`) desde el marco común de los REL (mr001@0x8035f190). Dentro:
   `+0x04` **modo** (0x80231d6c; 0 = Isla Aventura; get 0x80007530, set 0x80007520), `+0x08` 0x80231d70,
@@ -878,6 +880,64 @@ El constructor inicializa la opción `s32(Q+0x380)` a −1, la confirmación
   aparecer tras omitir la escritura o tras un fallo. Su presencia por sí sola
   no sirve para conceder logros.
 
+**Reconocer el diálogo final desde el trabajador.** [Leído en `mr001`,
+SUPE01] En modo 0 y con la escena activa comprobada según §6.1, leer
+`tabla = ptr(REL+0x10)`. Las bases enlazadas de código y datos son
+`A = (ptr(tabla+8) & ~1) >>> 0` y `D = (ptr(tabla+0x28) & ~1) >>> 0`.
+Validar los punteros antes de seguir cada enlace. En la captura de ronda 2
+se comprobó `ptr(S) == D+0x68` y `ptr(T) == D+0x170`. Si `ptr(S+0x1bc)`
+o Q son nulos, no hay un diálogo que identificar en ese instante.
+
+1. Registrar al ganador en el estado 22 según los controles anteriores.
+   Para la salida por victoria, `0x802f9954` cambia el estado a 26,
+   `0x802f9960` activa el bit 0 de `0x802f5d4c` y `0x802f9964` pone a
+   uno `u8(T+0x89a)`. **No exigir ese bit al aparecer el diálogo.**
+   `0x803b8034` lo limpia antes de la decisión de guardado.
+2. La única llamada directa a `0x80399a20` en el código de este REL
+   está en `0x803b8ae0`. El constructor instala en `0x80399a94` la
+   tabla virtual de la ventana. Comprobar `ptr(Q) == D+0x13358` y
+   `ptr(ptr(Q)+8) == A+0xa1c50`. La segunda dirección corresponde al
+   destructor `0x8039a550`. Mientras espera una respuesta, el estado
+   de Q está entre 0 y 3. El puntero se borra antes de llamar al destructor.
+3. Para asociar esa ventana a una victoria, exigir la misma partida y
+   conservar el asiento confirmado, sin reutilizar punteros después de la
+   descarga. Incluso con el REL en memoria, al destruir S se llama al
+   destructor de T en `0x802f89cc`. Este libera B en `0x802f92cc` y pone
+   `T+0x1d4` a cero en `0x802f92d8`. Si se rehacen cuadros, rehacer
+   también la detección. Al restaurar una instantánea, recuperar la señal
+   que correspondía a ese punto. El diálogo puede haberse retirado
+   antes de la próxima lectura.
+
+[Unicorn, ocho casos por tramos] En una copia de MEM1 de la ronda 2,
+se forzó la marca de llegada de cada una de las cuatro fichas con el bit
+0x04 de omisión de guardado activo e inactivo. Se ejecutaron el registro
+del ganador, el paso al estado 26, la limpieza del bit de salida y la
+inicialización e instalación de Q. La ficha ganadora y su asiento seguían
+accesibles en los tramos probados. Se omitieron el fundido, la creación
+de recursos, la E/S y la ejecución de otras tareas entre tramos. Falta
+observar esa continuidad en una partida completa. Reproducir con
+`probar_relevo.py --premios` (anexo B §3.5).
+
+**Seguimiento entre cuadros.** A partir del primer resultado, llamar a
+[`leerCierre(M._wp_leer)`](../../pipeline/isla/estudio/escena.mjs) tras
+cada cuadro, incluso cuando la clasificación deje de estar disponible.
+La sonda devuelve `null` si no puede validar el tablero y su tarea.
+Registrar los cambios junto con el número de cuadro.
+
+- `estado` y `salida` corresponden a T+0x1bc y T+0x89a. En `banderas`
+  se conservan solo los bits 0x01 y 0x04 de la palabra de salida.
+- `escribiendo` y `retorno` son los bytes del hilo y de su resultado
+  (anexo B §3.3). Una escritura breve puede ocurrir entre dos muestras.
+  Para probar persistencia, comprobar también el archivo en la cuenta.
+- `dialogo` vale `null` si no se reconoce Q. Si se reconoce, entrega
+  su estado y la opción con signo, incluido el valor inicial −1.
+
+[Node] En las dos capturas de Dolphin se observó el estado 22 sin
+escritura en curso ni diálogo. En los ocho recorridos por tramos, Node
+leyó la memoria de Unicorn tras la instalación de Q en una dirección de
+prueba de MEM2. Detectó el estado 26, la salida activa, el bit de omisión
+correspondiente y el diálogo en estado 0 con opción −1.
+
 **Control de una victoria corregida por la red.** [Node, reloj virtual, dos
 clientes y servidor de salas del sitio, juego simulado] Ejecutar desde el sitio
 `node pipeline/isla/estudio/probar_fin.mjs`. Se espera una sola victoria de J1
@@ -963,6 +1023,13 @@ controles negativos, entre ellos un puntero de ganador ausente, otra ficha,
 un asiento incoherente y la marca de victoria a cero. Todos devolvieron
 `null`. Las 108 combinaciones de puestos descritas arriba coincidieron en
 ambas copias.
+
+[Control del adaptador en Node] Se repitió la lectura con `finIsla` de
+`simwasm.mjs`. Coincidieron las dos clasificaciones y los diez descartes.
+En cada captura de resultados se comprobaron 14 alteraciones que debían
+devolver `null` y 108 combinaciones de ganador y distancias. En el adaptador,
+`puestos` equivale a `orden` en el ejemplo. Para los empates por asiento
+se usa `puesto`, en singular.
 
 [Observado en Dolphin] En el primer estado guardado, B+0x58 todavía era nulo.
 En la repetición de los comandos gráficos, cuadros 120 y 170, J3 aparecía
@@ -1563,6 +1630,24 @@ un aviso de guardado nuevo.
    `i` menor que esa cuenta, `u16be(0x80246eb0 + 2*i)` es la posición original
    en la base. Un archivo transferido al trabajador todavía puede fallar al
    abrirse o al validarse.
+
+**Dos perfiles temporales.** [Node, `u2-wasm`, 1640 cuadros por perfil]
+Tras `wp_iniciar` y antes del primer cuadro, se instaló la misma base con
+dos Mii sintéticos en dos ubicaciones distintas. Ambos compartían los
+cuatro bytes del ID de creación y diferían en el sistema de origen.
+
+- En la raíz entregada como argumento, el juego no leyó la base. La cuenta
+  quedó en cero y se activó el bit 0 de `R+0x1b28`.
+- En la raíz efectiva del perfil se observó la primera lectura en el cuadro
+  30 y se cotejaron los 0x1f1e0 bytes de la cabecera. El cursor de la CRC
+  avanzó 24 veces a partir del cuadro 32 y llegó a 0x1e000. La cuenta
+  alcanzó dos en el 59. Al terminar, ambos bits estaban a cero y los índices
+  eran 0 y 1. Esta segunda instancia también recibió la partida del primer
+  perfil sin su banner (anexo B §3.2).
+
+La sonda cotejó los bytes leídos dentro de `wp_cuadro` y tomó las muestras
+de memoria después de cada cuadro. Son medidas de este arranque. Para
+saber si el juego ya aceptó la base, comprobar la cuenta y los índices.
 
 **Si la lista queda vacía.** [DOL] `0x8006bce8` pone la cuenta a cero.
 El bucle de `0x8006be30…0x8006be60` consulta los 100 registros mediante
@@ -2312,6 +2397,14 @@ Si el banner falta o su contenido difiere, 0x8035114c marca la reparación
 pendiente y 0x803511c0 llama a `Save_WriteBanner`. Solo el éxito de esa
 escritura limpia la marca en 0x803511d4 y permite continuar por 0x803111a8.
 
+[Node, `u2-wasm`] Se copió únicamente `wiiparty.bin` de la primera ejecución
+de §3.3 a la carpeta de datos de un segundo perfil. La lectura empezó
+en el cuadro 307. Dos lecturas cubrieron los 0x14000 bytes del archivo.
+En el 308 coincidieron los 0x10640 bytes de la estructura en memoria.
+El banner alcanzó 0xf0a0 bytes en el 319. Al terminar el cuadro 1640 la
+partida seguía idéntica al archivo importado. No se observaron cambios
+de inodo, tamaño ni fecha de modificación del guardado entre cuadros.
+
 Si la reparación falla, `Save_LoadAtBoot` devuelve cero aunque ya haya
 cargado una partida válida en memoria. La comprobación de 0x80351738 lleva
 al diálogo de error en 0x80310fb8. Al terminar el diálogo, 0x80311034 llama
@@ -2457,6 +2550,34 @@ cero guarda la suma en +0x1063c. El lector 0x8000e880 compara allí (0x8000e988)
 El banner y el CRC de §5.1 son independientes. Validar el archivo definitivo después de cerrar
 o mover el temporal. La suma detecta errores accidentales y no acredita al ganador.
 
+**Listas copiadas antes de la suma.** [DOL y REL] En la carga,
+`menu@0x803510a0` llama a `0x800121f0(0)`. Al guardar, `mr001@0x8035f1b0`
+llama a `0x800121f0(1)` antes de actualizar la suma en `0x8035f1c0`.
+Las dos colecciones ocupan intervalos contiguos en la estructura.
+
+| Acceso al descriptor de 12 bytes | Base en memoria | Listas | Intervalo en la partida, fin excluido |
+|---|---|---:|---|
+| `0x8000a930(i)` | `0x80231c24` | 11 | `[+0xedf8, +0xf848)` |
+| `0x8000be70(i)` | `0x80231cb4` | 13 | `[+0xf848, +0x10478)` |
+
+Cada descriptor contiene puntero, cantidad y capacidad. Cada lista ocupa
+0xf0 bytes en el archivo, diez entradas de 0x18 bytes. Al guardar se copia
+el byte inicial y las cinco palabras de +4 a +0x17. Quedan intactos los
+bytes +1 a +3 y las entradas que exceden la cantidad actual. Al cargar
+se reconstruyen diez entradas por lista. En dos capturas de resultados,
+con cantidades de ensayo 10, 3 y 0 en todas las listas, se comprobaron los
+0x10640 bytes completos. Se copiaron 240, 72 y 0 entradas respectivamente.
+La lectura posterior recuperó los 240 registros en ambas capturas.
+
+`0x80007820(id)` busca la fila del minijuego y usa su campo +0x0c como
+índice de la segunda colección. Si el índice es −1 o la palabra +0x14
+es cero, devuelve cero. En los demás casos devuelve la palabra +4 de la
+primera entrada si su byte inicial está activo, o cero si está inactivo.
+Se probaron las 88 filas con la marca activa e inactiva en ambas capturas.
+De las 13 filas con lista habilitada, cuatro pertenecen al catálogo de
+Isla, tres de cuatro jugadores y una de duelo. El registro de participación
+en un minijuego se consulta por separado (§3.4).
+
 **Lectura parcial.** [Unicorn, 20 casos con la rutina de suma del DOL]
 `menu@0x80351c1c` comprueba el signo del resultado de `NANDRead`. Acepta
 también cero y el resultado de `NANDClose` no modifica esa decisión.
@@ -2563,6 +2684,44 @@ observar la petición y la escritura del resultado en la misma instancia.
 El resultado incluye el tratamiento del banner, que ocurre después de escribir
 la partida. Para los logros, validar siempre el archivo definitivo de la cuenta.
 
+**El resultado de la escritura y la revisión de la cuenta.** [Unicorn y Node]
+En dos capturas de resultados se ejecutó directamente la entrada del hilo
+`0x8035f150` sobre una copia de MEM1, con el destino existente y sin banner.
+Se simularon el almacenamiento, la asignación de búferes, el contenido del
+banner y la operación de caché. El DOL y el REL ejecutaron la preparación
+del guardado, la suma, la copia y las decisiones de escritura y traslado.
+Cada captura dio los mismos cuatro resultados.
+
+| Bytes escritos en el temporal de la partida | Espacio para el banner | Resultado en BSS+0x4580 | Ruta de la cuenta |
+|---:|---|---:|---|
+| 0x14000 | Insuficiente | 0 | Aceptado |
+| 0x14000 | Suficiente | 1 | Aceptado |
+| 0x10640 | Insuficiente | 0 | Rechazado, 422 |
+| 0x10640 | Suficiente | 1 | Rechazado, 422 |
+
+En las dos escrituras cortas se simuló que `NANDWrite` devolvía la
+cantidad escrita. El juego movió el temporal en los cuatro casos. Al
+faltar espacio para crear el banner, `0x8035f794` devolvió cero después
+del traslado. En el contraste local con las rutas de la cuenta y SQLite
+en memoria, se recuperaron los dos archivos completos byte por byte,
+con nueve minijuegos registrados y sin nuevos desbloqueos. Los rechazos
+conservaron la segunda revisión. Falta observar la petición del hilo y
+el guardado durante una partida continua.
+
+En una segunda pasada por cada captura, un motor simulado entregó al
+trabajador del sitio primero un archivo vacío y luego los cuatro archivos
+anteriores. La cola de `shell/play.js` recibió 400, 200, 200, 422 y 422.
+Solo el 400 produjo un aviso al jugador. Los 422 dejaron una advertencia
+en consola y se conservó íntegra la revisión 2.
+
+Para repetir la parte PowerPC, usar una captura propia de MEM1 de 24 MiB
+en el estado 22 del tablero con victoria confirmada. Los archivos de
+prueba se mantienen en memoria.
+
+```sh
+python3 pipeline/isla/estudio/probar_openmess.py "$DIR_REL" --resultados "$MEM1"
+```
+
 #### 3.4 Desbloqueos que se pueden conseguir en Isla
 
 Lectura estática de SUPE01. Cada desplazamiento corresponde a un byte de `wiiparty.bin` desde el inicio del archivo, con base `0x80231d68` en memoria. El inicializador `0x80011970` pone a cero la estructura antes de rellenar los valores iniciales. Hay cuatro desbloqueos alcanzables desde el tablero en las rutas examinadas.
@@ -2598,9 +2757,10 @@ admitida. Las marcas por sí solas no identifican el modo de origen.
 
 [API local, guardados sintéticos] En dos cuentas independientes se probaron
 9, 10, 24 y 25 marcas. Una usó solo filas del catálogo y la otra solo filas
-ajenas al tablero. En ambas se concedieron 0, 1, 1 y 2 logros de minijuegos,
-respectivamente. La prueba mide el criterio del servidor. Queda por comprobar
-si el recorrido normal del sitio puede producir marcas de otros modos.
+ajenas al tablero. En una versión de prueba con premios por 10 y 25
+minijuegos, ambas recibieron 0, 1, 1 y 2 logros, respectivamente. Al
+repetir los ocho casos en la versión con solo los cuatro desbloqueos
+del juego, las marcas aisladas no otorgaron ningún logro.
 
 [Nativo, Juego libre] Se contrastaron 39 ejecuciones terminadas con una
 lectura del REL elegido y un módulo activo verificado. En 17 se registró
@@ -2614,6 +2774,17 @@ conservaban cero marcas. El campo de modo en `+0x04` valía `0x12` en los
 del archivo puede ser anterior al de la partida en curso. Los 39 pasaron
 las comprobaciones de tamaño, versión y suma del servidor y ninguno tenía
 premios activos. Se excluyeron cuatro trazas sin confirmación del módulo activo.
+
+[Nativo, segunda pasada] Se emparejaron 13 de esas selecciones con otras
+tantas ejecuciones más largas. En diez apareció la marca correcta junto
+con el modo `0x12` tras volver a `inst` y abrir el temporal. Entre ellas
+estaba `mg438`, cuya primera traza acabó entre esos dos eventos. En las
+otras tres el archivo quedó idéntico al de la primera pasada. En `mg426`
+y `mg427` aún no se había registrado el regreso. En `mg437` sí se registró
+el regreso, pero la traza terminó antes de abrir el temporal. Los 13
+archivos pasaron la validación del servidor y ninguno tenía premios.
+La ausencia de marca en el archivo no basta para decidir si terminó
+el minijuego.
 
 **Guardado en instrucciones.** [Leído en `inst`] La llamada a
 `0x8000a370` en `0x802fb5c0` registra la selección en memoria. El REL
@@ -2740,6 +2911,32 @@ esperar al que ya se pidió y recién entonces consultar la cola de envíos.
 El ensayo controla el orden de entrega. No mide la frecuencia del cruce
 en un navegador ni cubre una escritura que requiera más cuadros del juego.
 
+**Confirmar Salir en WebKit.** [Linux, 844 × 390, sin sonido] Se ejecutaron
+`renderIslaPlay`, el menú de pausa, su diálogo de confirmación y el trabajador
+del sitio con un motor y una API de cuenta simulados. El archivo sintético
+pasaba tamaño, versión y suma. Se retuvo el mensaje del trabajador después
+de leer el archivo o se demoró la respuesta de la cuenta. En los tres
+casos siguientes se confirmó la salida desde el mismo diálogo.
+
+| Momento de la confirmación | Al navegar a Isla | Tras liberar la espera |
+|---|---|---|
+| El trabajador aún tiene el mensaje | Ningún envío | La marca no llegó |
+| La página ya inició el envío | Una solicitud sin confirmar | La marca llegó |
+| La cuenta ya confirmó el envío | Marca presente | Se mantuvo la marca |
+
+En el cuarto caso se entregó primero un archivo vacío y se simuló la respuesta
+400 de §3.3. La interfaz notificó un error una vez. El archivo válido posterior
+llegó con su marca. Estos ensayos comprueban el orden del cierre en WebKit.
+Se repitieron los cuatro casos en WebKit con un servidor HTTP local que
+llamaba a los manejadores de `server/isla/guardado.js` sobre SQLite en
+memoria. Cada caso comenzó sin partida. Con el mensaje retenido, la cuenta
+siguió en revisión 0. Con la solicitud demorada, pasó de 0 al cerrar a 1
+después. Con la escritura confirmada ya estaba en 1 al cerrar. El envío
+vacío seguido del completo produjo respuestas 400 y 200, un solo aviso y
+la revisión 1. En los tres casos con escritura, el archivo coincidió byte
+por byte con el original sintético. Se mantuvo el motor simulado.
+Queda medir con el juego real cuándo coincide una escritura con la salida.
+
 [Unicorn, 161 controles] Se probaron 8 salidas del tablero, 16 combinaciones
 de bandera, resultado y espera del hilo, 13 recorridos de escritura con
 destino existente y 8 combinaciones de longitud y cierre por cada uno de
@@ -2783,8 +2980,9 @@ de salida con un diálogo simulado y el código del módulo en memoria. Las ocho
 combinaciones de control de J1, control de J2 y permiso de avance corroboraron
 la selección automática. En otras 40 pruebas se cruzaron los estados 0, 3, 4 y 5,
 los dos valores del bit de salida y las opciones de −1 a 3. Se verificaron la
-espera, la retirada del puntero y la rama elegida. El comprobador salta el
-destructor y comprueba por separado los argumentos del reinicio y del retorno.
+espera, la retirada del puntero y la rama elegida. Antes de saltar el
+destructor se comprobó su dirección en el registro CTR. El comprobador
+verifica por separado los argumentos del reinicio y del retorno.
 Queda observar la secuencia completa en Dolphin.
 
 | Prueba por captura | Resultado |

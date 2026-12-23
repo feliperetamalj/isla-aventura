@@ -47,3 +47,34 @@ export function leerEscena(leer) {
   const grupos = [0, 1, 2, 3].map((i) => u32(0x80231984 + i * 0x30) | 0);
   return { escena, mg, tipo, roles: roles(tipo, grupos) };
 }
+
+// MAPA §6.2. Muestrear desde los resultados hasta que se retire el tablero.
+// Ni la presencia del diálogo ni un byte de retorno aislado acreditan una escritura.
+export function leerCierre(leer) {
+  const u32 = p => leer(p, 4) >>> 0;
+  if (u32(0x80231d6c) !== 0 || leerEscena(leer)?.escena !== 'mr001') return null;
+  const objeto = u32(u32(0x802f5d9c)), rel = u32(objeto + 12);
+  if (!enRam(rel, 20) || u32(rel) !== 4) return null;
+  const tabla = u32(rel + 16);
+  if (!enRam(tabla, 0x38)) return null;
+  const seccion = i => (u32(tabla + 8 * i) & ~1) >>> 0;
+  const codigo = seccion(1), datos = seccion(5), bss = seccion(6);
+  if (!enRam(bss, 0x4581) || !enRam(datos, 0x13364) || !enRam(codigo, 0xa1c54)) return null;
+  const escena = u32(bss + 0x14);
+  if (!enRam(escena, 0x1cc) || u32(escena) !== datos + 0x68) return null;
+  const tarea = u32(escena + 0x1c8);
+  if (!enRam(tarea, 0x89b) || u32(tarea) !== datos + 0x170) return null;
+
+  const avisos = u32(escena + 0x1bc);
+  const q = enRam(avisos, 12) ? u32(avisos + 8) : 0;
+  const dialogo = enRam(q, 0x3a0) && u32(q) === datos + 0x13358 &&
+    u32(datos + 0x13360) === codigo + 0xa1c50;
+  return {
+    estado: u32(tarea + 0x1bc),
+    salida: leer(tarea + 0x89a, 1),
+    banderas: u32(0x802f5d4c) & 5,
+    escribiendo: leer(0x802f5e8a, 1),
+    retorno: leer(bss + 0x4580, 1),
+    dialogo: dialogo ? { estado: u32(q + 0x39c), opcion: leer(q + 0x380, 4) | 0 } : null,
+  };
+}
