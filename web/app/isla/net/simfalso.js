@@ -40,6 +40,7 @@ export function crearSimFalso({ semilla = 1, humanos = N, rondas = TURNOS, tengo
       e[X + s] = (e[X + s] + (i16(b, 4) >> 10) + (i16(b, 8) >> 8)) | 0;
       e[Y + s] = (e[Y + s] + (i16(b, 6) >> 10) + (i16(b, 10) >> 8)) | 0;
       if (b[1] & 0x08) e[PTS + s]++;
+      for (let o = TAMANO; o + 6 <= b.length; o += 6) e[X + s] = (e[X + s] + (i16(b, o) >> 8)) | 0;   // muestras extra al agitar
     }
     if (--e[ESPERA] === 0) {
       let g = 0;

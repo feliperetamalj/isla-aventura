@@ -39,8 +39,14 @@ export function clasificarIsla(leer) {
 export function simWasm(M, { audio = () => [] } = {}) {
   const faltan = ['_wp_entrada', '_wp_leer', '_wp_escribir8', '_wp_guardar', '_wp_restaurar', '_wp_olvidar_antes', '_wp_exportar', '_wp_exportado', '_wp_importar'].filter((fn) => !M[fn]);
   if (faltan.length) throw new Error(`Este build del juego todavía no juega en línea (le falta ${faltan.join(', ')})`);
-  const ent = M._malloc(MUESTRA * N);
-  const poner = (s, b) => { if (b) { M.HEAPU8.set(b, ent + MUESTRA * s); M._wp_entrada(s, ent + MUESTRA * s); } else M._wp_entrada(s, 0); };
+  // por asiento 40 bytes: la muestra desde el 1 y así las muestras extra de acelerómetro (i16) quedan en el 16, alineadas
+  const ent = M._malloc(40 * N);
+  const poner = (s, b) => {
+    const p = ent + 40 * s + 1;
+    if (b) M.HEAPU8.set(b, p);
+    M._wp_entrada(s, b ? p : 0);
+    M._wp_entrada_acel?.(s, p + MUESTRA, b ? (b.length - MUESTRA) / 6 : 0);   // en cada cuadro, también con 0
+  };
   let f = 0, pendientes = 0, tomados = 0, pcm = [], resultado = null;
   // arranque directo (ESTADO-WASM § 4): 0 sin pedido, 1 esperando, 2 hecho, 3–5 siguió el título. Quien lo pidió no suena hasta el tablero
   const arranque = () => M._wp_arranque_estado?.() ?? 0;

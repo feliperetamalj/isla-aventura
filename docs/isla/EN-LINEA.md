@@ -23,7 +23,7 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 
 ## Cómo funciona
 - **Entradas**: cada pantalla registra la suya para el cuadro presente + `R` (retardo de entrada, adaptativo: § Costo), **solo si
-  cambió**, como `[f, hex]` (los 15 bytes en hexadecimal, con puntero y acelerómetro cuantizados sin pérdida: § Costo). El servidor la pone en su cuadro final (si ese ya está cerrado, el siguiente libre; `il.mov` al dueño) y la
+  cambió**, como `[f, hex]` (los 15 bytes en hexadecimal, más hasta 4 muestras extra de acelerómetro al agitar (6 bytes c/u, `wp_entrada_acel`), con puntero y acelerómetro cuantizados sin pérdida: § Costo). El servidor la pone en su cuadro final (si ese ya está cerrado, el siguiente libre; `il.mov` al dueño) y la
   reparte en el acto. Las demás predicen repitiendo la última entrada y corrigen con rollback.
 - **Frente**: el servidor cierra los cuadros a la hora del reloj − `HOLGURA` (8 cuadros); lo cerrado ya no cambia. Cada 30 cuadros
   manda `il.cf {f, a, l}` (acuse por asiento y lo temprano que llegó la entrada más temprana).

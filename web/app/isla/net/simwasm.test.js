@@ -55,3 +55,13 @@ test('arranque directo: no suena hasta que el tablero está enlazado', async () 
   leer = memoria();   // escena mr001
   assert.equal(paso(), 1, 'tablero');
 });
+
+test('acelerómetro extra: wp_entrada_acel en cada cuadro con las muestras de cada asiento', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  const HEAPU8 = new Uint8Array(512), vistos = [];
+  const sim = simWasm({ _malloc: () => 16, HEAPU8, _wp_entrada() {}, _wp_cuadro() {}, _wp_leer: () => 0, _wp_escribir8() {}, _wp_guardar: () => 0, _wp_restaurar() {}, _wp_olvidar_antes() {},
+    _wp_exportar: () => 0, _wp_exportado: () => 0, _wp_importar() {}, _wp_entrada_acel: (s, p, n) => vistos.push([s, p % 2, n, [...HEAPU8.subarray(p, p + 6 * n)]]) });
+  const agitando = new Uint8Array(21).fill(0); agitando.set([1, 2, 3, 4, 5, 6], 15);
+  sim.cuadro([new Uint8Array(15), agitando, null, null]);
+  assert.deepEqual(vistos, [[0, 0, 0, []], [1, 0, 1, [1, 2, 3, 4, 5, 6]], [2, 0, 0, []], [3, 0, 0, []]]);
+});

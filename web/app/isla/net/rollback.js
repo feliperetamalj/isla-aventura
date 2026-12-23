@@ -1,6 +1,7 @@
 // Rollback de Isla Aventura en línea, lado pantalla, sin red ni DOM (docs/isla/EN-LINEA.md). Como tanques/net/br/rollback.js, sobre el
 // simulador (el wasm de wiiparty-recomp o net/simfalso.js: cuadro(entradas[4], rehecho), huella(), guardar()/restaurar(), exportar(), cpu(s)).
-// Registro de un asiento = [f, hex] (el paquete de 15 bytes de frame_input.h en hexadecimal) o [f, 'cpu'] (desde f la CPU del juego toma el
+// Registro de un asiento = [f, hex] (el paquete de 15 bytes de frame_input.h en hexadecimal, más 0…4 muestras extra de acelerómetro de
+// 3 × i16 LE al agitar: wp_entrada_acel) o [f, 'cpu'] (desde f la CPU del juego toma el
 // asiento); vale desde f hasta el siguiente registro del asiento. Lo ajeno sin registro nuevo repite el último (predicción). Si llega un
 // registro a un cuadro ya simulado, vuelve a la instantánea anterior y rehace hasta el presente.
 import { TAMANO } from '../input/muestra.js';
@@ -8,9 +9,14 @@ import { TAMANO } from '../input/muestra.js';
 export const N = 4;
 // paquete quieto: sin botones ni puntero, presente (bandera 0x80)
 export const NEUTRO = '00'.repeat(TAMANO - 1) + '80';
-export const hexValido = (h) => typeof h === 'string' && h.length === 2 * TAMANO && /^[0-9a-f]+$/.test(h);
+export const ACEL_MAX = 4;   // muestras extra por cuadro (6 bytes cada una) detrás de la muestra
+export const hexValido = (h) => {
+  if (typeof h !== 'string') return false;
+  const n = (h.length - 2 * TAMANO) / 12;
+  return Number.isInteger(n) && n >= 0 && n <= ACEL_MAX && /^[0-9a-f]+$/.test(h);
+};
 // sin botones ni movimiento (el Wii Remote emulado pone su reposo, wiimote.cpp), el puntero donde estaba: asiento cortado o pantalla quieta
-export const quieto = (h) => '00000000' + h.slice(8, 16) + '0'.repeat(12) + (parseInt(h.slice(28), 16) & ~2).toString(16).padStart(2, '0');
+export const quieto = (h) => '00000000' + h.slice(8, 16) + '0'.repeat(12) + (parseInt(h.slice(28, 30), 16) & ~2).toString(16).padStart(2, '0');
 // a la resolución que el juego distingue (sin cambiar lo que ve): el Wii Remote emulado convierte el puntero en puntos de la cámara IR con
 // round(512 − x·225,5) / round(486 + y·225,5) y el acelerómetro en cuentas round(512 + a·104) de 0 a 1023 (wiimote.cpp). Menos cambios
 // que viajan y que predecir. Modifica b (15 bytes de muestra.js) y lo devuelve
@@ -24,7 +30,7 @@ export function cuantizar(b) {
   for (const o of [8, 10, 12]) d.setInt16(o, fijo((Math.max(0, Math.min(1023, lround(512 + (d.getInt16(o, true) / 4096) * 104))) - 512) / 104, 4096), true);
   return b;
 }
-const bytes = (h) => { const b = new Uint8Array(TAMANO); for (let i = 0; i < TAMANO; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b; };
+const bytes = (h) => { const b = new Uint8Array(h.length / 2); for (let i = 0; i < b.length; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b; };
 
 // humanos = asientos 0…humanos−1 con persona (los demás: CPU del juego, canal sin mando). cadaHash debe ser múltiplo de cadaSnap: la
 // instantánea que se sube al servidor es la del cuadro siguiente a una huella confirmada

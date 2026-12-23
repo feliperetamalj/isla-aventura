@@ -6,9 +6,19 @@
 //     il.* del WebSocket, la muestra propia y lo que la red quiere mandar al servidor.
 //   const isla = await islaEnLinea({ isla: motor, ws: app.ws, start, yo, reanudar, alEvento })
 import { crearRedIsla } from './red.js';
-import { NEUTRO } from './rollback.js';
+import { NEUTRO, ACEL_MAX } from './rollback.js';
+import { TAMANO } from '../input/muestra.js';
 
 const QUIETO = Uint8Array.from(NEUTRO.match(/../g), (x) => parseInt(x, 16));
+// acel (opcional): Int16Array de muestras (x, y, z) del cuadro, de la más vieja a la más nueva; en la red van detrás de los 15 bytes
+function conAcel(muestra, acel) {
+  const n = Math.min(ACEL_MAX, Math.floor((acel?.length ?? 0) / 3));
+  if (!n) return muestra;
+  const b = new Uint8Array(TAMANO + 6 * n), v = new DataView(b.buffer);
+  b.set(muestra.subarray(0, TAMANO));
+  for (let i = 0; i < 3 * n; i++) v.setInt16(TAMANO + 2 * i, acel[acel.length - 3 * n + i], true);
+  return b;
+}
 // lo que la red escucha del WebSocket (red.js)
 const TIPOS = ['il.in', 'il.mov', 'il.cf', 'il.desvio', 'il.sube', 'il.snap', 'il.pausa', 'il.sigue', 'il.espera', 'il.vuelve', 'il.sale', 'il.fin', '_open', '_close'];
 
@@ -16,7 +26,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
   let propio = QUIETO;
   const base = {
     ...isla,
-    entrada(asiento, muestra) { if (asiento === yo && muestra) propio = muestra; },
+    entrada(asiento, muestra, acel) { if (asiento === yo && muestra) propio = conAcel(muestra, acel); },
   };
   if (isla.red) {
     // la página manda lo de la red al trabajador en orden; cada respuesta trae lo que hay que mandar al servidor y los avisos

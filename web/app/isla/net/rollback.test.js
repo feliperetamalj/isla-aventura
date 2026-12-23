@@ -69,3 +69,20 @@ test('la memoria de puntos queda acotada: podar llama a olvidarAntes con la fich
   }
   assert.ok(sim.vivos < 60, `puntos vivos: ${sim.vivos}`);
 });
+
+test('acelerómetro extra: largo válido, se descarta al aquietar y un registro tardío deja el mismo estado', async () => {
+  const { hexValido, quieto } = await import('./rollback.js');
+  const agitado = NEUTRO + '001000200030'.repeat(2);
+  assert.ok(hexValido(NEUTRO) && hexValido(agitado) && hexValido(NEUTRO + '00'.repeat(24)));
+  assert.ok(!hexValido(NEUTRO + '00') && !hexValido(NEUTRO + '00'.repeat(30)) && !hexValido(NEUTRO.slice(2)));
+  assert.equal(quieto(agitado), NEUTRO);
+  const conA = '0008' + NEUTRO.slice(4);   // A apretado: el tablero avanza hasta un minijuego, donde el acelerómetro mueve
+  const correr = (llega) => {
+    const sim = crearSimFalso({ humanos: 2 }), rb = crearRollbackIsla({ sim, humanos: 2 });
+    rb.registro(0, [0, conA]); rb.registro(1, [0, conA]);
+    for (let c = 0; c < 400; c++) { if (c === llega) rb.registro(1, [100, conA + agitado.slice(30)]); rb.avanzar(c + 1); }
+    return sim.huella();
+  };
+  assert.equal(correr(140), correr(90), 'tarde = a tiempo');
+  assert.notEqual(correr(90), correr(2000), 'el extra cambia el juego');
+});
