@@ -1,0 +1,42 @@
+# Isla Aventura · e2e de lo jugable (`scripts/e2e-isla-jugable.mjs`)
+
+La prueba de punta a punta de la versión jugable: la puerta para publicar. Corre el sitio de verdad (pantalla, bucle de 60 Hz, `motor.js`,
+`crearIsla`, trabajador, dibujo, sonido) con el juego real, en silencio. Dueña: isla-e2e.
+
+## Uso
+```
+# Chrome con GPU de Windows (el motor es V8 + WebGL2 en el trabajador)
+CHROME=~/wsr/chrome-win.mjs node scripts/e2e-isla-jugable.mjs chrome todo
+# WebKit con perfil de iPhone apaisado (plan B del dibujo si hace falta)
+node scripts/e2e-isla-jugable.mjs webkit todo
+# contra el sitio público con una cuenta de prueba
+~/wsr/e2e-sitio.sh env CHROME=~/wsr/chrome-win.mjs node scripts/e2e-isla-jugable.mjs chrome jugable
+```
+Fases: `jugable` (teclado o dedo + 3 CPU, guion hasta el tablero, un minijuego y su resultado), `celular` (QR de lado), `todo`.
+Dura ~10 min en Chrome (el reloj del bucle corre 2× por omisión). Candado `asus-pesado`, de a una.
+
+## Qué hace
+1. Levanta `server/main.js` de la copia (cuenta nueva, Mii por omisión) con `ISLA_ASSETS` servido como `/assets/isla/…`, o usa `E2E_BASE` (sitio público).
+2. Deportes → Isla Aventura → Local → preparación con 1 control (teclado y mouse en Chrome; táctil en el perfil de iPhone) y 3 CPU → Jugar.
+3. **El menú del juego se maneja con un guion**: los primeros 120 cuadros la entrada es la real (se aprieta Z, X, ↑ y ← y se mira que lleguen como
+   1, 2, arriba e izquierda a la muestra del asiento 1); desde el cuadro 121 el mensaje `cuadro` hacia el trabajador lleva la muestra de la
+   partida de referencia (`.wpin` del canal 0, la misma de `pipeline/isla/recomp/guiones/isla.txt`). Lo demás no se toca.
+4. Cada `E2E_CADA` (1500) cuadros (más los de `E2E_EXTRA`) detiene el juego, captura el lienzo y compara una firma de 16×9 de luminancia con la de
+   la referencia; mira que no sea negra y que el juego no haya mostrado «No se pudo abrir Isla Aventura».
+5. Al final: AudioContext del sitio en `running`, PCM del juego no nulo, `?fps=1` (FPS y ms por cuadro a velocidad real), sin errores de consola, sin
+   excepciones, sin descargas de `/assets/isla/…` fallidas.
+6. Fase celular: el celular (WebKit iPhone apaisado) se empareja por el QR del asiento 1, el juego corre con él como único control, la pantalla le manda
+   su disposición, y se fuerza «de lado» para tocar 1, 2 y las cuatro flechas de la cruceta girada: cada toque llega a la muestra del asiento 1.
+
+## Qué mira y qué no
+- Es una prueba de funcionamiento, no de rendimiento: el ritmo real se mide con el candado `neo-iphone` en el Neo o con `?fps=1` en el teléfono de Felipe.
+- Sin eventos de escena del runtime, las escenas se reconocen por la imagen del cuadro (firma). Las firmas de referencia salen de una corrida mirada a
+  ojo (`E2E_REF_ESCRIBIR=1`) y viven fuera de git en `E2E_REF`; si el build o el guion cambian, se regeneran.
+- Mii: se comprueba que la base RFL se arma con el Mii de la cuenta y que **viaja al trabajador** (mensaje `iniciar`). Hoy `crearIsla` no entrega
+  `archivos` al trabajador, así que el juego usa «Invitado A» en vez del Mii de la cuenta (falla a propósito).
+- «PENDIENTE» = algo que todavía no existe pero está encargado (no corta el código de salida): memoria en `?fps=1`, ritmo ≥ 45 FPS.
+
+## Entorno
+`ISLA_ASSETS` (assets instalados en el Pro: `recomp/`, `disco/`, `input/`, …), `ISLA_GUION` (`.wpin` de referencia), `E2E_CUADROS` (31500),
+`E2E_CADA`, `E2E_EXTRA` (lista), `E2E_VEL` (2; 1 = tiempo real), `E2E_REF`, `E2E_REF_ESCRIBIR`, `E2E_OUT`, `E2E_PUERTO`, `PW_CORE`.
+Nada del juego (guion, firmas, capturas) queda en git.
