@@ -24,8 +24,8 @@ pthread de 512 MB, sin hilo de audio, ROM DSP con `#embed`, FMA por `software_fm
 | # | Puerta | Estado | Números |
 |---|---|---|---|
 | 1 | Nativo desde SUPE01 llega al tablero con hash estable | **OK** | guion propio, 45 000 cuadros: menú → Board Game Island (1 humano + 3 CPU) → tablero mr001/mr011 → Back Attack (mg446) → dados → 1 vs 3 (mg304). 2 corridas: hash de 88 MB idéntico en **375/375** puntos (cada 120 cuadros). session1.wpin (menú → mg100 → mg405): 253/253. Con imagen = headless. |
-| 2 | Wasm en Node con el mismo hash | bloqueada (runtime de hilos) | Asyncify: mismo hash en cuadros 120 y 240, luego se cuelga (Asyncify + fibras + SjLj de JS) y el wasm completo no enlaza (wasm-opt > 12,8 GB): descartado. «Una sola pila» (isla-vm): compila nativo (5:47) y wasm (7:43, 84,4 MB, sin Asyncify, `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`), aún aborta en nativo y wasm; lo depuran isla-vm e isla-re-astra. |
-| 3 | ms por cuadro | nativo hecho | nativo (Ryzen 5980HX, cargado): session1 p50 3,6 · p95 10,3 · p99 18,8 ms; guion Isla (2 en paralelo) p50 6,2 · p95 20,9 ms. RSS 158 MB headless, 450 MB con GL. Básquet VM: 5–6 ms en A18 solo lógica. |
+| 2 | Wasm con el mismo hash | **OK** | Asyncify descartado (se cuelga y el juego completo no enlaza). Pila única (isla-vm) + un wasm por REL: Node = nativo (7/7, isla-recomp; 50/50 isla-vm); navegador = nativo 15/15 en Chrome GPU, Chromium y WebKit (guion en español, 1800 cuadros). |
+| 3 | ms por cuadro | **OK** | A18 (jsc del Neo, isla-rend): wp_cuadro p50 2,60 · p95 6,22 ms (session1, solo lógica). Asus: nativo p50 3,6 ms; Chrome GPU con dibujo p50 9,4 · p95 19,6 ms (carga alta). Básquet VM: 5–6 ms en A18. |
 | 4 | Tamaño | **OK** | **Un binario por REL** (parche 0006 `WP_DYNAMIC_MODULES`: índice de los 115 en el ejecutable, cada REL en `rel/<nombre>.wasm`, `dlopen` cuando el juego lo enlaza). Nativo con .so: **375/375 hashes = estático**, RSS 118 MB. Wasm (una pila, -fwasm-exceptions, MAIN_MODULE/SIDE_MODULE): principal (DOL + engine) 26,9 MB → **2,33 MB brotli**; menu 0,42; mr001 0,63; mr011 0,70; inst 0,33; cada minijuego ~5,4 MB → **~0,33 MB brotli**. Partida de Isla: ~4,4 MB + 0,33 por minijuego. (Monolito Asyncify DOL + 10 REL: 104,6 MB → 6,4 MB brotli.) |
 | 5 | Guardar/restaurar | — | (isla-vm) memoria del invitado: `g_memory` plano de 320 MB (MEM1 + hueco + MEM2; solo 88 MB útiles); el hash excluye las páginas que escribe el DSP. |
 
@@ -38,33 +38,47 @@ pthread de 512 MB, sin hilo de audio, ROM DSP con `#embed`, FMA por `software_fm
 
 ## Interfaz (runtime GPL ↔ sitio)
 El runtime (wasm + pegamento JS) vive solo en `web/app/isla/recomp/` y `pipeline/isla/recomp/`; el sitio lo usa por **un objeto**,
-sin importar nada de adentro ni el runtime nada del sitio. Un cuadro = un retrace de la Wii (60 Hz).
+sin importar nada de adentro ni el runtime nada del sitio. Un cuadro = un retrace de la Wii (60 Hz). El juego corre en un **trabajador**
+(lee el disco de forma síncrona): los métodos devuelven promesas.
 
 ```js
 import { crearIsla } from '/app/isla/recomp/isla.js';
 const isla = await crearIsla({
-  base,              // URL de los binarios: <base>/wiiparty.wasm y <base>/rel/<nombre>.wasm (un wasm por REL, se piden al enlazarse)
-  disco,             // async (ruta) => ArrayBuffer   archivos de la partición del juego (sys/…, files/…), desde /assets/isla/
-  idioma: 'es',      // idioma de la consola (SYSCONF); siempre español en el sitio
-  guardado, mii,     // Uint8Array|null: guardado de Wii Party y base de Mii (RFL) de la cuenta (isla-shell)
-  canvas,            // HTMLCanvasElement con WebGL2 (dibujo: isla-gx); null = sin imagen (pruebas, servidor de pruebas)
-  sonido,            // (Float32Array estéreo 48 kHz) => void (isla-sonido); null = en silencio
-  alGuardar,         // (Uint8Array) => void: el juego escribió su guardado (isla-shell lo guarda por cuenta)
-  alEvento,          // ({tipo, …}) => void: 'escena' (REL actual), 'cargando' {pendientes}, 'pausa', 'fin'
+  base: '/assets/isla/recomp/',  // wiiparty.js, wiiparty.wasm, rel/<nombre>.wasm (un wasm por REL, se piden al enlazarse), rel/lista.json
+  disco: '/assets/isla/disco/',  // archivos de la partición del juego (sys/…, files/…) + manifiesto.json; se piden por rangos al leerlos
+  idioma: 'es',                  // idioma de la consola; siempre español en el sitio
+  canvas,                        // HTMLCanvasElement: se transfiere al trabajador (OffscreenCanvas, WebGL2); null = sin imagen
+  sonido,                        // AudioContext (creado con un gesto; web/app/isla/audio/salida.js); null = en silencio
+  sesion, env,                   // solo pruebas: URL de un .wpin que reemplaza la entrada; WP_* extra
+  alEvento,                      // ({tipo, …}) => void: 'error' (más adelante 'escena', 'cargando', 'guardado')
 });
-isla.entrada(asiento, muestra);  // asiento 0–3; muestra = Uint8Array(15) en el formato .wpin (abajo) o null = desconectado
-isla.cuadro();                   // corre hasta el próximo retrace; devuelve false si espera archivos (no avanza el reloj)
-isla.huella();                   // hash de la memoria del juego (hex 16), igual en Node, Chrome y WebKit
-isla.guardar();                  // → id de punto de rollback (memoria por páginas + estado del runtime)
-isla.restaurar(id); isla.olvidarAntes(id);
-isla.estado(); isla.cargarEstado(bytes);  // instantánea completa (resync en línea, reconexión)
+isla.entrada(asiento, muestra);        // asiento 0–3; muestra = Uint8Array(15) formato .wpin, o null = desconectado; vale desde el próximo cuadro
+await isla.cuadro({ dibujar });        // corre hasta el próximo retrace → {ms}; dibujar:false para los cuadros que el rollback re-simula
+await isla.huella();                   // hash de la memoria del juego (hex 16), igual en nativo, Node, Chrome y WebKit
+await isla.guardar();                  // → punto de rollback;  isla.restaurar(punto), isla.olvidarAntes(punto)
 isla.cerrar();
 ```
-**Muestra de entrada (15 B, little endian)**, la misma que fija el runtime en cada retrace y que guardan los `.wpin`
-(`pipeline/isla/recomp/wpin.py`): u32 botones (A 0x800, B 0x400, 1 0x200, 2 0x100, + 0x10, − 0x1000, HOME 0x8000, cruceta
-izq 1 / der 2 / abajo 4 / arriba 8; gestos 0x10000–0x800000), i16 puntero x/y (−1..1 × 16384, y hacia abajo), i16 acelerómetro
-x/y/z (× 4096, en g), u8 banderas (0x80 presente, 1 puntero válido, 2 movimiento válido). La convierte isla-ctrl desde cada control.
+Toda entrada (local y en línea) entra por `entrada` (`wp_entrada`, parche 0007: la muestra del asiento se fija en el retrace), nunca por
+el lector de dispositivos del runtime. **Muestra (15 B, little endian)**, la misma de los `.wpin` (`pipeline/isla/recomp/wpin.py`): u32
+botones (A 0x800, B 0x400, 1 0x200, 2 0x100, + 0x10, − 0x1000, HOME 0x8000, cruceta izq 1 / der 2 / abajo 4 / arriba 8; gestos
+0x10000–0x800000), i16 puntero x/y (−1..1 × 16384, y hacia abajo), i16 acelerómetro x/y/z (× 4096, en g), u8 banderas (0x80
+presente, 1 puntero válido, 2 movimiento válido). La arma isla-ctrl desde cada control.
+Pendiente (dueños): guardado y Mii de la cuenta en la NAND (isla-shell + isla-vm); `estado()/cargarEstado()` para resync (isla-vm/isla-red).
 
-Dueños: API por cuadro, guardar/restaurar y huella — isla-vm (`wasm_api.cpp`, ya escrita); `crearIsla`, carga de wasm por REL,
-disco por `fetch` y empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestras — isla-ctrl; guardado, Mii y
-eventos de UI — isla-shell; red — isla-red (solo usa `entrada`, `cuadro`, `huella`, `guardar/restaurar`, `estado`).
+Dueños: API por cuadro, guardar/restaurar y huella — isla-vm (`wasm_api.cpp`); `crearIsla`, trabajador, carga por REL, build y
+empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestras — isla-ctrl; pantalla, guardado, Mii — isla-shell; red — isla-red.
+
+## H2 · el juego en el navegador (u-web)
+- Build: `pipeline/isla/recomp/web/compilar-web.sh` sobre el árbol rama isla-wasm (0001–0006) + isla-vm (fibras/1, estado/2–5) +
+  isla-gx (gl/0003) + isla-sonido (audio/0001) + 0007 (wp_entrada y arreglos) + isla-rend (rend/1-memoria-fija), en ese orden. Emscripten 7.0.5, `-O2`, pila única,
+  `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
+  Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
+- **Instalado en el Pro** (`~/wsr/isla/instalar-pro.sh`, SHA256SUMS verificado): `assets/isla/recomp/` (118 archivos) y `assets/isla/disco/`
+  (6078: disco entero + manifiesto.json; falta recortarlo a lo que usa Isla).
+- Prueba: `scripts/e2e-isla-recomp.mjs` (servidor local; la huella es la del retrace que escribe el runtime, igual que el nativo).
+  Guion en español 1800 cuadros (intro → Keko Torro): **huellas = nativo 15/15 en Chrome con GPU (Windows, `CHROME=~/wsr/chrome-win.mjs`),
+  en Chromium de Playwright y en WebKit de Playwright**. Imagen en Chrome con GPU = la del nativo (mismo cuadro). `wp_cuadro` p50: Chrome
+  GPU 9,4 ms (p95 19,6), WebKit 5,0 ms sin dibujo (Linux no da WebGL2 en el trabajador). El Chromium de Playwright usa GL por software y
+  pierde el contexto WebGL: no sirve para la imagen.
+- Pendiente: compresión de `/assets` (el servidor no comprime: el principal baja 29 MB en vez de ~2,3 MB
+  con brotli); WebKit del iPhone con WebGL2 en el trabajador (Safari 17+; lo prueba Felipe).

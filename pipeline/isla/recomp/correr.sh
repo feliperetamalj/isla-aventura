@@ -21,3 +21,6 @@ fi
 echo "segundos $(echo "$(date +%s.%N) - $T0" | bc)" >> salida.txt
 grep -E "Maximum resident|Elapsed" time.txt
 grep -c "determinism.*retrace" game.log || true
+# huellas: «retrace huella» por punto (regex, no por columnas: el ancho de la hora del log cambia)
+sed -nE 's/.*determinism +retrace ([0-9]+) virtual -?[0-9]+ ns total ([0-9a-f]{16}).*/\1 \2/p' game.log > huellas.txt
+echo "huellas $(wc -l < huellas.txt) en $R/huellas.txt"
