@@ -190,7 +190,7 @@ export function renderIslaPlay(app, params = {}) {
         d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` :
           `GL/cuadro ${Math.round(d.gl / n)} llam · ${Math.round(d.dibujos / n)} dib · ${f1(d.bytes / n / 1048576)} MB · sombr ${d.sombr}`,
         `sinc ${Math.round(d.sinc / n)}/cuadro ${f1(d.sincMs / n)} ms: ${Object.entries(d.sincNombres ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, v]) => `${k} ${f1(v / n)}`).join(', ')}`,
-        `disco ${Math.round(d.disco / seg)}/s ${Math.round(d.discoKB / seg)} KB/s ${Math.round(d.discoMs)} ms · ${d.dibujo ?? 'sin imagen'}${d.motivo ? ` (${d.motivo})` : ''}`,
+        `disco ${Math.round(d.disco / seg)}/s ${Math.round(d.discoKB / seg)} KB/s ${Math.round(d.discoMs)} ms${d.precarga ? ` +${d.precarga} prec` : ''} · ${d.dibujo ?? 'sin imagen'}${d.motivo ? ` (${d.motivo})` : ''}`,
         `${d.ancho}×${d.alto} (×${f1(factorUsado)}, dpr ${f1(devicePixelRatio)})${performance.memory ? ` · JS ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : ''}${d.gpu ? ` · ${d.gpu.slice(0, 32)}` : ''}`);
     }
     fps.textContent = lineas.join('\n');

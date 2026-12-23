@@ -13,6 +13,7 @@ const ENV = {
   WP_SAVE_BACKUPS: '0',
   WP_REL_DIR: '/rel',
   WP_REL_RETENER: 'mr001,mr011,inst,loading',   // REL que no se descargan al desenlazarse (rend/2: memoria del iPhone)
+  WP_GPU_TL: '0',               // T&L en la CPU (el camino del nativo): la paleta de matrices en textura corta el pase de la GPU en cada dibujo (RENDIMIENTO.md)
 };
 
 export async function crearIsla({
@@ -34,7 +35,7 @@ export async function crearIsla({
   let gl = null, reproductor = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
   const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
-  const D0 = () => ({ sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+  const D0 = () => ({ precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
     const t = diagnostico ? performance.now() : 0;
@@ -64,10 +65,11 @@ export async function crearIsla({
 
   const forzado = new URLSearchParams(location.search).get('isla') === 'dibujo-pagina';
   const t0 = performance.now();
-  const [lista, rels, enTrabajador] = await Promise.all([
+  const [lista, rels, enTrabajador, precargas] = await Promise.all([
     fetch(disco + 'manifiesto.json').then((r) => r.json()),
     fetch(base + 'rel/lista.json').then((r) => r.json()),
     canvas && dibujo === 'auto' && !forzado ? webgl2EnTrabajador().then((ok) => { fijo.deteccion = performance.now() - t0; return ok; }) : false,
+    fetch(disco + 'precarga.json').then((r) => (r.ok ? r.json() : null), () => null).catch(() => null),   // opcional: precarga por escena
   ]);
   const modo = !canvas ? null : dibujo === 'auto' ? (enTrabajador ? 'trabajador' : 'pagina') : dibujo;
   // por qué se eligió el camino (lo muestra ?fps=1)
@@ -86,7 +88,7 @@ export async function crearIsla({
   // copias: lo transferido queda desprendido y quien llama conserva sus bytes
   const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
   await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
-    archivos: pares, diagnostico }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
+    archivos: pares, diagnostico, precargas }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
   const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
 
   const entradas = [null, null, null, null];

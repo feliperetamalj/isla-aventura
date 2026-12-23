@@ -22,9 +22,12 @@ while read -r m; do cp "$U/rel/$m.wasm" "$R/rel/"; done < "$T/wasm.txt"
 while read -r f; do mkdir -p "$D/$(dirname "$f")"; ln "$DISCO/$f" "$D/$f"; done < "$T/archivos.txt"
 # manifiesto {ruta: bytes}: el trabajador fija el largo de cada archivo sin pedir un HEAD (una ida y vuelta menos por archivo)
 (cd "$D" && find . -type f -printf '%P\t%s\n' | sort | python3 -c "import sys,json; print(json.dumps({r: int(n) for r, n in (l.rstrip('\n').split('\t') for l in sys.stdin)}))" > manifiesto.json)
+# precarga por escena (precarga.py): qué archivos lee cada REL al cargarse, sacado de los registros de las corridas nativas
+CORRIDAS=${CORRIDAS:-$HOME/isla-recomp-build/corridas}
+ls "$CORRIDAS"/*/game.log >/dev/null 2>&1 && python3 -I "$(dirname "$0")/precarga.py" --manifiesto "$D/manifiesto.json" "$CORRIDAS"/*/game.log > "$D/precarga.json"
 # .br precomprimidos para lo que se pide entero (server/static.js los sirve si el navegador acepta br): el principal, los JSON y cada
 # REL (el trabajador lo lee en un solo GET); el disco se lee por rangos y va sin comprimir
-for f in "$R/wiiparty.wasm" "$R/wiiparty.js" "$R/rel/lista.json" "$D/manifiesto.json" "$R/rel"/*.wasm; do
+for f in "$R/wiiparty.wasm" "$R/wiiparty.js" "$R/rel/lista.json" "$D/manifiesto.json" $(ls "$D/precarga.json" 2>/dev/null) "$R/rel"/*.wasm; do
   brotli -q 9 -f -o "$f.br" "$f"
 done
 echo "recomp-$N: $(ls "$R/rel"/*.wasm | wc -l) REL, $(du -sh "$R" | cut -f1); disco-$N: $(wc -l < "$T/archivos.txt") archivos, $(du -sh "$D" | cut -f1)"

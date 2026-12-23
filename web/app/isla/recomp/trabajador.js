@@ -25,7 +25,7 @@ let audioPtr = 0;
 let grabador = null;
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
 let diag = null;
-const nuevoDiag = () => ({ sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+const nuevoDiag = () => ({ precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
 if (globalThis.XMLHttpRequest) {
   const ConReintentos = conReintentos(XMLHttpRequest);
@@ -68,18 +68,50 @@ function traer(url, desde, hasta) {
   if (!(xhr.status >= 200 && xhr.status < 300)) throw new Error(`No se pudo leer ${url}: estado ${xhr.status}`);
   return new Uint8Array(xhr.response);
 }
-function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
+// Precarga por escena (precarga.json junto al disco, pipeline/isla/recomp/web/precarga.py): al leerse el REL de una escena se piden en
+// paralelo con fetch los archivos (≤ 1 trozo) que esa carga suele leer; el juego los va leyendo en los ~100 cuadros siguientes y entre
+// cuadro y cuadro llegan. Lo que no alcanzó a llegar se lee como siempre: cambia cuándo llegan los bytes, no cuáles.
+let precarga = null;
+const delDisco = new Map();   // ruta del disco → { c, url, tamano }
+const listos = new Map();     // url → bytes traídos antes de que el juego los pidiera
+let listosBytes = 0;
+function precargar(rel) {
+  for (const ruta of precarga?.[rel] ?? []) {
+    const a = delDisco.get(ruta);
+    if (!a || a.tamano === null || a.tamano > TROZO || a.c.chunks[0] || a.pidiendo || listos.has(a.url)) continue;
+    a.pidiendo = true;
+    fetch(a.url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => {
+      if (!b || b.byteLength !== a.tamano || a.c.chunks[0]) return;
+      if (listosBytes > 32 << 20) { listos.clear(); listosBytes = 0; }   // lo que nunca se leyó no se acumula
+      listos.set(a.url, new Uint8Array(b));
+      listosBytes += b.byteLength;
+    }).catch(() => {}).finally(() => { a.pidiendo = false; });
+  }
+}
+function tomar(url) {
+  const b = listos.get(url);
+  if (!b) return null;
+  listos.delete(url);
+  listosBytes -= b.length;
+  if (diag) diag.precarga++;
+  return b;
+}
+function perezoso(ruta, url, { tamano = null, entero = false, rel = null } = {}) {
   const c = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents;
   acotar(c);
   if (entero) {   // el largo sale del mismo GET que trae los bytes
     c.cacheLength = function () {
       let primero = traer(url);
       Object.assign(this, { _length: primero.length, _chunkSize: Math.max(1, primero.length), lengthKnown: true });
-      this.setDataGetter(() => (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]));
+      this.setDataGetter(() => {
+        if (this.chunks[0] === undefined && rel) precargar(rel);   // el juego enlaza el REL: empieza su escena
+        return (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]);
+      });
     };
   } else if (tamano !== null) {
     Object.assign(c, { _length: tamano, _chunkSize: TROZO, lengthKnown: true });
-    c.setDataGetter((n) => (c.chunks[n] ??= traer(url, n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1)));
+    c.setDataGetter((n) => (c.chunks[n] ??= (n === 0 && tomar(url)) || traer(url, n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1)));
+    if (ruta.startsWith('disc/')) delDisco.set(ruta.slice(5), { c, url, tamano });
   }
 }
 
@@ -139,7 +171,8 @@ function audio() {
 }
 
 const acciones = {
-  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false }) {
+  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false, precargas = null }) {
+    precarga = precargas;
     if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     if (diagnostico) diag = nuevoDiag();
     // el runtime crea su contexto al primer dibujo (video_web.cpp): se envuelve al nacer, con sus mismos atributos
@@ -155,7 +188,7 @@ const acciones = {
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     // manifiesto: lista de rutas o {ruta: bytes}
     for (const [ruta, tamano] of Array.isArray(lista) ? lista.map((r) => [r, null]) : Object.entries(lista)) perezoso('disc/' + ruta, disco + ruta, { tamano });
-    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true });
+    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true, rel: nombre });
     if (sesion) perezoso('sesion.wpin', sesion);
     M.FS.mkdir('/nand');
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);
