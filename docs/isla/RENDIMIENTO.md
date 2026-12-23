@@ -200,22 +200,29 @@ el ENV de `crearIsla`.
 El Neo tenía carga 4–7 (otras sesiones) durante casi todas las corridas: los números de «después» son conservadores.
 Huellas = nativo con el arreglo (git archive de main 9ca08328, guion de Isla, 1800 cuadros): 15/15 en Chrome GPU y 15/15 en WebKit.
 
-## Dibujo por pase (23-12, isla-opus56) — guardado, sin instalar
+## Dibujo por pase (23-12, isla-opus56) — probado, por integrar
 `gl/0004-dibujo-por-pase.patch`: los lotes cerrados esperan en una lista hasta que algo necesita el EFB (copia, borrado, presentar);
 vértices, índices, uniformes y paleta se suben una vez por pase y se dibuja en el mismo orden, cambiando solo el estado que difiere.
-Medido en Chrome GPU del Asus (una RTX, 3 variantes a la vez, equipo cargado), tablero + minijuego, cuadros 26 500–31 500, base v5.
-**No hay medición en un chip Apple.**
+Va con `WP_GPU_TL=0`, el valor del sitio: no hay cambio de JS.
 
-| `wp_cuadro` p50 / p95 (ms) | tanda 3 | tanda 4 | imagen contra el sitio | huellas Chrome, 30 000 cuadros |
-|---|---|---|---|---|
-| sitio (`WP_GPU_TL=0` + `webgl-rapido.js`) | 42,4 / 61,2 | 50 / 77,7 | — | — |
-| por pase, TL=0 | — | 42 / 59,4 | 34/34 idénticas | 250/250 |
-| por pase, TL=1 | 31,5 / 41,5 | 41,9 / 55 | 3/34 idénticas; peor 0,15 % de píxeles (0,002 % > 8/255) | 250/250 |
+Contra la v5.2b sin parche (los dos con TL=0), equipo compartido:
 
-- Por cuadro: `bufferData` 529–1326 → 4, `activeTexture` 1410–3535 → ~30. La ganancia de tiempo cambió bastante entre tandas (con la carga).
-- **WebKit: falló** en el primer dibujo por el plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el
-  grabador contesta 0 y los índices se toman como memoria del cliente. El parche guardado ya trae el arreglo (volver a enlazar los
-  índices), pero **esa versión no se ha compilado ni probado**. Falta: huellas WebKit 1800, Chrome 30 000 y píxeles.
+| | sin parche | por pase |
+|---|---|---|
+| Chrome GPU, tablero + minijuego (cuadros 26 500–31 500), `wp_cuadro` p50 / p95 | 41,3 / 47,3 ms (24 FPS) | 35 / 42,5 ms (27 FPS) |
+| imagen en Chrome, 34 capturas del mismo tramo | — | 34/34 idénticas |
+| huellas Chrome, 30 000 cuadros | — | 250/250 |
+| huellas WebKit con dibujo, 27 600 cuadros | 230/230 | 230/230 |
+| imagen en WebKit, cuadros 1800 y 27 600 | — | 0 píxeles distintos |
+
+- Por cuadro (medido en la v5 con TL=1): `bufferData` 529–1326 → 4, `activeTexture` 1410–3535 → ~30.
+- **La ganancia medida es de una RTX (Chrome GPU): −15 % de mediana aquí, −16 % en la v5. En un chip Apple no está medida.** Los tiempos de WebKit no
+  se comparan: las dos corridas tuvieron carga distinta y en el plan B `wp_cuadro` no incluye el dibujo.
+- TL=1 (T&L en la GPU) da huellas iguales pero cambia píxeles en 31/34 capturas (peor 0,15 % de los píxeles, 0,002 % > 8/255) y en la RTX
+  casi no gana sobre TL=0. Solo valdría la pena si el iPhone muestra lo contrario.
+- Trampa del plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el grabador contesta 0 y los índices se
+  toman como memoria del cliente. Por eso el parche los vuelve a enlazar tras cada cambio de VAO. Las pruebas de WebKit con
+  `ISLA_DIBUJAR=0` no ven este tipo de fallo.
 
 ## Rollback en línea en el A18 (23-12, pedido de isla-red)
 `correr.mjs … red=D:C:V` (modo de isla-red: en cada cuadro c vuelve al último punto ≤ c−D, rehace hasta c sin dibujar, un punto cada C

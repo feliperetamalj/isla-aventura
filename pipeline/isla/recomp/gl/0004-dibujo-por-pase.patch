@@ -1,6 +1,6 @@
 # isla-aventura (GPL-3.0) · incremental sobre 0003: el renderizador web junta los lotes y sube vértices, índices, uniformes y paleta una
-# vez por pase; dibuja en el mismo orden. El nativo queda igual. Medidas y estado: docs/isla/RENDIMIENTO.md § Dibujo por pase.
-# NO está en la receta (web/armar-arbol.sh): la versión con el arreglo del plan B (índices tras cambiar de VAO) no se ha compilado ni probado.
+# vez por pase; dibuja en el mismo orden. El nativo queda igual. Medidas: docs/isla/RENDIMIENTO.md § Dibujo por pase.
+# Probado con WP_GPU_TL=0 (el valor del sitio): huellas e imagen iguales en Chrome y WebKit. TL=1 cambia algunos píxeles.
 --- a/engine/src/gpu/gx_render_gl.cpp
 +++ b/engine/src/gpu/gx_render_gl.cpp
 @@ -741,10 +741,8 @@
