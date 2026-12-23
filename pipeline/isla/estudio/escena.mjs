@@ -80,6 +80,26 @@ export function leerArranque(leer) {
   if (pantalla === 1 && virtual !== datos + 0x22f8) return null;
   if (pantalla === 2 && virtual !== datos + 0x1d08) return null;
   const estado = { escena, pantalla, fase: u32(objeto + 0x37c), eleccion: u32(objeto + 0x33c) | 0 };
+  if (pantalla === 1 && estado.fase === 2) {
+    if (!enRam(objeto, 0x3a0) || !enRam(bss, 0x443e)) return null;
+    const cuenta = u32(objeto + 0x398);
+    if (!enRam(cuenta, 12)) return null;
+    const error = u32(cuenta + 4), alta = u32(cuenta + 8);
+    if (error && alta) return null;
+    const aviso = error || alta;
+    if (aviso) {
+      // El aviso de alta también se construye si falla la escritura. Solo observar.
+      if (!enRam(aviso, error ? 0x398 : 0x3a0) ||
+          u32(aviso) !== datos + (error ? 0x3060 : 0x2798)) return null;
+      estado.aviso = {
+        tipo: error ? 'error' : 'alta',
+        fase: u32(aviso + 0x37c),
+        eleccion: u32(aviso + 0x33c) | 0,
+        resultadoNand: u32(bss + 0x4434) | 0,
+      };
+      if (alta) estado.aviso.escritura = leer(bss + 0x4430, 1);
+    }
+  }
   if (pantalla === 7) {
     if (!enRam(objeto, 0x3d0) || virtual !== datos + 0x6d90) return null;
     estado.mascara = leer(objeto + 0x39c, 1);

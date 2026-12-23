@@ -1,6 +1,7 @@
 """Comprueba el traspaso menu → mr001 en una copia de RAM de SUPE01, con Unicorn 2.1.4."""
 import argparse
 from pathlib import Path
+from struct import pack
 from subprocess import check_output
 
 from unicorn import Uc, UC_ARCH_PPC, UC_MODE_BIG_ENDIAN, UC_MODE_PPC32, UC_HOOK_CODE
@@ -124,6 +125,42 @@ def probar(carpeta):
                base + 0x80304570, base + 0x80351000, 0x800315f0, 0x8016e030,
                base + 0x80351630, base + 0x80311054, base + 0x80310fb8):
         u.hook_add(UC_HOOK_CODE, servicio, begin=pc, end=pc)
+
+    # Aviso de alta en su propia tarea. Conservar el despacho, la espera y la salida.
+    aviso, animaciones, animacion = 0x10000600, 0x10000b00, 0x10000c00
+    tabla = leer(secciones + 40) + 0x2798
+    assert leer(tabla + 0x328) == base + 0x8030f150
+    assert leer(tabla + 0x32c) == base + 0x8030f270
+    u.mem_write(aviso, pack('>I', tabla))
+    u.mem_write(aviso + 0x1c0, pack('>I', tabla + 0x1c))
+    u.mem_write(aviso + 0x348, pack('>II', aviso + 0x344, animaciones))
+    u.mem_write(animaciones + 0x14, pack('>I', animacion))
+    u.mem_write(animacion + 0x28, pack('>fff', 1, 0, 1))
+
+    def elegir(cpu, pc, size, data):
+        nonlocal esperas
+        assert leer(aviso + 0x37c) == 2
+        if pc == base + 0x8030f150:
+            assert u.reg_read(UC_PPC_REG_LR) == base + 0x803039cc
+            assert u.reg_read(UC_PPC_REG_0 + 3) == aviso
+        else:
+            assert u.reg_read(UC_PPC_REG_LR) == base + 0x8030f170
+            esperas += 1
+            u.reg_write(UC_PPC_REG_PC, u.reg_read(UC_PPC_REG_LR))
+        if esperas == demora:
+            u.mem_write(aviso + 0x33c, bytes(4))
+
+    ganchos = [u.hook_add(UC_HOOK_CODE, fn, begin=pc, end=pc) for pc, fn in (
+        (base + 0x80304dd0, servicio), (base + 0x80305070, servicio),
+        (base + 0x8030f150, elegir), (0x8006a940, elegir))]
+    for demora in (3, 0):
+        esperas = 0
+        u.mem_write(aviso + 0x33c, b'\xff' * 4)
+        llamar(leer(tabla + 12), aviso)
+        assert esperas == demora and leer(aviso + 0x37c) == 4
+    for gancho in ganchos:
+        u.hook_del(gancho)
+    print('Aviso de alta con elección 0 tras tres esperas y al entrar en la virtual')
 
     # Control sin intervención: pide el título. En reentrada ya no lee la cuenta.
     u.mem_write(0x802f5458, b'\x01')

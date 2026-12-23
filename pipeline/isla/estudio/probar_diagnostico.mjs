@@ -49,6 +49,8 @@ const gestor = 0x90400000, pantalla = 0x90500000;
 ram.set(tabla + 44, 0x30fa8).set(bss + 8, tarea).set(tarea, datos + 0x68);
 ram.set(tarea + 0x1bc, gestor).set(gestor, datos + 0x128).set(gestor + 0x1f4, pantalla);
 ram.set(pantalla + 0x37c, 2).set(pantalla + 0x33c, 0xffffffff);
+const cuenta = 0x90600000, aviso = 0x90700000;
+ram.set(pantalla + 0x398, cuenta);
 for (const [id, desplazamiento] of [[1, 0x22f8], [2, 0x1d08], [7, 0x6d90]]) {
   ram.set(gestor + 0x1f0, id).set(pantalla, datos + desplazamiento);
   const esperado = { escena: 'menu', pantalla: id, fase: 2, eleccion: -1 };
@@ -59,6 +61,22 @@ for (const [id, desplazamiento] of [[1, 0x22f8], [2, 0x1d08], [7, 0x6d90]]) {
   assert.deepEqual(ver(), esperado);
   transicion(pantalla, datos + 0x88);
   transicion(gestor + 0x1f4, 0);
+  if (id === 1) {
+    transicion(pantalla + 0x398, 0);
+    ram.set(cuenta + 8, aviso).set(aviso, datos + 0x2798);
+    ram.set(aviso + 0x37c, 2).set(aviso + 0x33c, 0xffffffff);
+    for (const escritura of [0, 1]) {
+      ram.set(bss + 0x4430, escritura);
+      assert.deepEqual(ver().aviso, { tipo: 'alta', fase: 2, eleccion: -1, resultadoNand: 0, escritura });
+    }
+    transicion(aviso, datos + 0x3060);
+    transicion(cuenta + 4, aviso);
+    ram.set(cuenta + 8, 0).set(cuenta + 4, aviso).set(aviso, datos + 0x3060);
+    ram.set(bss + 0x4434, -5);
+    assert.deepEqual(ver().aviso, { tipo: 'error', fase: 2, eleccion: -1, resultadoNand: -5 });
+    transicion(aviso, datos + 0x2798);
+    ram.set(cuenta + 4, 0);
+  }
 }
 if (process.argv[2]) {
   const mem1 = readFileSync(process.argv[2]);
@@ -66,4 +84,4 @@ if (process.argv[2]) {
   assert.deepEqual(actual, { escena: 'menu', pantalla: 3, fase: 2, eleccion: -1 });
   console.log('Menú principal de la captura confirmado');
 }
-console.log('Aviso, carga, título, número de jugadores y transiciones comprobados');
+console.log('Aviso, carga, alta, error, título, número de jugadores y transiciones comprobados');
