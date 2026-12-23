@@ -145,6 +145,12 @@ hasta «Fin de la partida» → «Volver a la sala». Chrome con teclado (Enter 
 sostenido: en la sala «Tu control» y el ping de las dos; la partida llegó al fin en las dos (85 s), el servidor escribió el resultado
 por consenso (ranking: 1 partida por cuenta, un solo ganador), 0 desvíos, 0 excepciones.
 
+**Juego real con la red nueva** (23-12 12:58, `scripts/e2e-isla-red.mjs` con `E2E_MOTOR=wasm`, build web de las 10:04, 2 Chrome + 2
+WebKit iPhone, 50 ± 10 ms, 90 s, bot que pulsa A cada 40 cuadros): **0 desvíos**, 151–172 huellas avaladas por consenso en cada
+pantalla, 75–200 rollbacks en ~5 200 cuadros, 10–16 registros movidos (arranque), 3 pantallas se pusieron al día con instantáneas
+(Chrome cargado, `paso()` hasta 1,7–3,3 s con 4 juegos a la vez en el Asus). Retardo adaptativo y cuantización no cambian nada del
+consenso entre Chrome y WebKit.
+
 ## Pendiente
 - Medir en el A18 (`neo-iphone`) el wasm con la red: ms por cuadro con rollback y memoria de los puntos (punto cada 2 o cada 1).
 

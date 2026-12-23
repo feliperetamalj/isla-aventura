@@ -10,6 +10,7 @@ function memoria({ estado = 22, fin = 1, modo = 0, nombre = 'mr001', ganador = 2
   const fichas = [0x80502000, 0x80502400, 0x80502800, 0x80502c00];
   w32(0x80231d6c, modo); w32(0x802f5d9c, N); w32(N, O); w8(N + 4, nombre.length);
   [...nombre].forEach((c, i) => w8(N + 5 + i, c.charCodeAt(0)));
+  w32(O + 12, 0x80500f00); w32(0x800030c8, 0x80500f00);   // el REL de la escena, enlazado (primero de la lista)
   w32(O + 0x10, BSS); w32(BSS + 0x14, S); w32(S + 0x1c8, T); w32(T + 0x1bc, estado); w32(T + 0x1d4, B);
   w8(B + 0xe8, fin); w32(B + 0x98, G); w32(B + 0x11c, fichas[ganador]);
   w32(G + 0x1c0, L); w32(G + 0x1c4, 4);
