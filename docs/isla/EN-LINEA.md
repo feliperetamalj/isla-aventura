@@ -93,9 +93,11 @@ red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
   corre **dentro del trabajador** (`net/trabajadorRed.js` + `net/simwasm.js`, versión del navegador del `simwasm.mjs` de isla-vm): el
   rollback llama al juego síncrono y la página solo reenvía los `il.*`, la muestra propia y lo que la red manda al servidor
   (`isla.red(tipo, datos)`). Probado en `server/isla/red.test.js` (dos pantallas por el puente, con copia estructurada como `postMessage`).
-- Falta enganchar: `recomp/trabajador.js` → `Object.assign(acciones, accionesRed(() => simWasm(M, { audio })))`; `recomp/isla.js` →
-  `red: (tipo, datos) => llamar('red.' + tipo, datos)` alimentando la salida de audio con `pcm`; `shell/play.js` → `islaEnLinea` si
-  `params.enLinea`; `shell/menu.js` → «En línea» con `?isla=enlinea`; `shell/simulada.js` → devolver `{ sim, dibujar }`.
+- **Enganchado**: `recomp/trabajador.js` atiende `red.*` con `simWasm`, `isla.red()` lleva la red al trabajador, `shell/play.js` usa
+  `islaEnLinea` si hay `params.enLinea` y el menú muestra «En línea» con `?isla=enlinea`.
+- **Avisos**: la pantalla recibe `{ tipo: 'red', aviso: { tipo, s } }` (corte, espera, vuelve, sale, desvío, carga, pausa, voto).
+- **Arranque directo** (ESTADO-WASM § 4): las pantallas piden lo mismo (`shell/arranque.js`); la red avisa `{ tipo: 'arranque', estado }`
+  al cambiar y no suena hasta que el tablero (`mr001`) está enlazado. Quien vuelve con un estado exportado no lo pide.
 
 ## Costo del rollback (23-12)
 isla-vm midió (22-12 22:16) que con entrada analógica la predicción falla siempre y se rehacían ~5,5 cuadros por cuadro: no cabe en el

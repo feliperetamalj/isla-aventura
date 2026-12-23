@@ -42,6 +42,9 @@ export function simWasm(M, { audio = () => [] } = {}) {
   const ent = M._malloc(MUESTRA * N);
   const poner = (s, b) => { if (b) { M.HEAPU8.set(b, ent + MUESTRA * s); M._wp_entrada(s, ent + MUESTRA * s); } else M._wp_entrada(s, 0); };
   let f = 0, pendientes = 0, tomados = 0, pcm = [], resultado = null;
+  // arranque directo (ESTADO-WASM § 4): 0 sin pedido, 1 esperando, 2 hecho, 3–5 siguió el título. Quien lo pidió no suena hasta el tablero
+  const arranque = () => M._wp_arranque_estado?.() ?? 0;
+  let tapado = arranque() === 1;   // quien se reincorpora con un estado exportado parte en 0 y no se tapa
   // relevo pendiente en un corte seguro: una escritura por asiento (por wr8: entra al registro de páginas del rollback)
   function relevar() {
     if (!pendientes || M._wp_leer(VETO, 2) & 2) return;
@@ -64,9 +67,12 @@ export function simWasm(M, { audio = () => [] } = {}) {
       // el resultado queda pegado al estado (va en guardar/restaurar): el estado 22 puede durar menos que el paso entre huellas
       if (!resultado) resultado = clasificarIsla((d, n) => M._wp_leer(d, n));
       const trozos = audio();
-      if (!rehecho) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
+      // el estado 2 llega antes de que el tablero esté enlazado: se espera la escena (con 3–5 se deja de tapar)
+      if (tapado) { const a = arranque(); tapado = a === 1 || (a === 2 && leerEscena((d, n) => M._wp_leer(d, n))?.escena !== 'mr001'); }
+      if (!rehecho && !tapado) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
     sonido() { const p = pcm; pcm = []; return p; },
+    arranque,
     tasa: () => M._wp_audio_tasa(),
     huella: () => (M._wp_huella(0) ^ Math.imul(M._wp_huella(1), 0x9e3779b1)) >>> 0,
     // un punto del registro de páginas; restaurar borra los posteriores (state::rewind); olvidarAntes libera los viejos (rollback.js podar)

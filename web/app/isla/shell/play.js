@@ -172,7 +172,7 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'arranque') alArranque(ev.estado);
-    else if (ev.tipo === 'red') avisoRed(ev);
+    else if (ev.tipo === 'red') avisoRed(ev.aviso);
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
     else if (ev.tipo === 'fin') resultadoLocal(ev);
   };

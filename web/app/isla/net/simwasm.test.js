@@ -42,3 +42,16 @@ test('exportar/importar conserva el resultado', async () => {
   assert.deepEqual(destino.fin(), { orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [28, 28, 0, 33] });
   assert.equal(destino.cuadroActual, 1);
 });
+
+test('arranque directo: no suena hasta que el tablero está enlazado', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  let estado = 1, leer = () => 0;
+  const sim = simWasm({ _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_cuadro() {}, _wp_leer: (d, n) => leer(d, n), _wp_arranque_estado: () => estado,
+    _wp_escribir8() {}, _wp_guardar() {}, _wp_restaurar() {}, _wp_olvidar_antes() {}, _wp_exportar() {}, _wp_exportado() {}, _wp_importar() {} }, { audio: () => ['pcm'] });
+  const paso = () => { sim.cuadro([null, null, null, null]); return sim.sonido().length; };
+  assert.equal(paso(), 0, 'esperando');
+  estado = 2;
+  assert.equal(paso(), 0, 'hecho, tablero sin enlazar');
+  leer = memoria();   // escena mr001
+  assert.equal(paso(), 1, 'tablero');
+});

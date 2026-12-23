@@ -9,7 +9,7 @@ import { NEUTRO } from './rollback.js';
 const QUIETO = Uint8Array.from(NEUTRO.match(/../g), (x) => parseInt(x, 16));
 
 export function accionesRed(crearSim, { transporte, ahora = () => performance.timeOrigin + performance.now() } = {}) {
-  let red = null, sim = null, propio = QUIETO, estado = 'closed', base = 0;
+  let red = null, sim = null, propio = QUIETO, estado = 'closed', base = 0, arranque = 0;
   const salida = [], eventos = [], handlers = new Map();
   // el WebSocket de la página, visto desde aquí; la hora del servidor = reloj del trabajador + la diferencia que midió la página
   const ws = {
@@ -20,6 +20,8 @@ export function accionesRed(crearSim, { transporte, ahora = () => performance.ti
   };
   const respuesta = () => {
     const pcm = sim?.sonido?.() ?? [];
+    const a = sim?.arranque?.() ?? 0;
+    if (a !== arranque) eventos.push({ tipo: 'arranque', estado: arranque = a });
     return { salida: salida.splice(0), eventos: eventos.splice(0), pcm, tasa: sim?.tasa?.(), cuadro: red?.rb.cuadro ?? 0, transferir: pcm.map((p) => p.buffer) };
   };
   return {

@@ -22,7 +22,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
     // la página manda lo de la red al trabajador en orden; cada respuesta trae lo que hay que mandar al servidor y los avisos
     const atender = (r) => {
       for (const m of r.salida ?? []) ws.send(m);
-      for (const e of r.eventos ?? []) alEvento(e.tipo === 'fin' ? { tipo: 'fin', enLinea: e.m } : e.tipo === 'escena' ? e : { tipo: 'red', ...e });
+      for (const e of r.eventos ?? []) alEvento(e.tipo === 'fin' ? { tipo: 'fin', enLinea: e.m } : e.tipo === 'escena' || e.tipo === 'arranque' ? e : { tipo: 'red', aviso: e });
       return r;
     };
     const llamar = (tipo, datos) => isla.red(tipo, datos).then(atender);
@@ -37,7 +37,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
   }
   if (!isla.sim) throw new Error('Este motor todavía no juega en línea');
   const red = crearRedIsla({ ws, start, yo, sim: isla.sim, entrada: () => propio, reanudar, ...(transporte ? { transporte } : {}) });
-  red.on('aviso', (a) => alEvento({ tipo: 'red', ...a }));
+  red.on('aviso', (a) => alEvento({ tipo: 'red', aviso: a }));
   red.on('fin', (m) => alEvento({ tipo: 'fin', enLinea: m }));
   return {
     ...base,
