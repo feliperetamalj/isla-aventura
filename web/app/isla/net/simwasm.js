@@ -74,18 +74,21 @@ export function simWasm(M, { audio = () => [] } = {}) {
     guardar: () => ({ id: M._wp_guardar(), f, pendientes, tomados, resultado }),
     restaurar(p) { M._wp_restaurar(p.id); f = p.f; pendientes = p.pendientes; tomados = p.tomados; resultado = p.resultado; },
     olvidarAntes(p) { M._wp_olvidar_antes(p.id); },
+    // cabecera: f, pendientes, tomados y el resultado ya visto (JSON): si el estado 22 terminó antes de la foto, quien la carga igual vota
     exportar() {
-      const tam = M._wp_exportar(), ptr = M._wp_exportado();
-      const out = new Uint8Array(tam + 12), v = new DataView(out.buffer);
-      v.setUint32(0, f, true); v.setUint32(4, pendientes, true); v.setUint32(8, tomados, true);
-      out.set(M.HEAPU8.subarray(ptr, ptr + tam), 12);
+      const tam = M._wp_exportar(), ptr = M._wp_exportado(), res = new TextEncoder().encode(resultado ? JSON.stringify(resultado) : '');
+      const cab = 16 + res.length, out = new Uint8Array(cab + tam), v = new DataView(out.buffer);
+      v.setUint32(0, f, true); v.setUint32(4, pendientes, true); v.setUint32(8, tomados, true); v.setUint32(12, res.length, true);
+      out.set(res, 16);
+      out.set(M.HEAPU8.subarray(ptr, ptr + tam), cab);
       return out;
     },
     importar(b) {
-      const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-      f = v.getUint32(0, true); pendientes = v.getUint32(4, true); tomados = v.getUint32(8, true); resultado = null;
-      const tam = b.length - 12, ptr = M._malloc(tam);
-      M.HEAPU8.set(b.subarray(12), ptr); M._wp_importar(ptr, tam); M._free(ptr);
+      const v = new DataView(b.buffer, b.byteOffset, b.byteLength), largo = v.getUint32(12, true), cab = 16 + largo;
+      f = v.getUint32(0, true); pendientes = v.getUint32(4, true); tomados = v.getUint32(8, true);
+      resultado = largo ? JSON.parse(new TextDecoder().decode(b.subarray(16, cab))) : null;
+      const tam = b.length - cab, ptr = M._malloc(tam);
+      M.HEAPU8.set(b.subarray(cab), ptr); M._wp_importar(ptr, tam); M._free(ptr);
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // el disco se lee con XHR síncrono en el trabajador: una pantalla lenta se atrasa y se pone al día

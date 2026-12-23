@@ -184,6 +184,12 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     todos(sala, { t: 'il.sigue', partida: sala.partida, startsAt: sala.startsAt });
   }
 
+  // final: vale cuando todas las conectadas (sin esperar estado) mandaron el mismo; se revisa también cuando alguien se corta o se va
+  function revisarFin(sala) {
+    if (sala.status !== 'playing' || !sala.fines.size) return;
+    const ns = conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => sala.fines.get(p.seat));
+    if (ns.length && ns.every((x) => x !== undefined && x === ns[0])) terminar(sala, 'fin', JSON.parse(ns[0]));
+  }
   function terminar(sala, motivo, resultado = null) {
     if (sala.status !== 'playing') return;
     sala.status = 'lobby';
@@ -206,7 +212,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
       avanzar(sala);
       aCpu(sala, yo.seat);
       if (sala.pausa?.motivos.has(`falta:${yo.seat}`)) seguir(sala, `falta:${yo.seat}`);
-      if (!enJuego(sala).length) terminar(sala, 'abandono');
+      if (!enJuego(sala).length) terminar(sala, 'abandono'); else revisarFin(sala);
     }
     if (!sala.players.length) { clearInterval(sala.timer); byCode.delete(sala.code); hub.broadcastPresence(userId); return; }
     if (!hostOf(sala)) sala.hostId = sala.players[0].userId;
@@ -377,8 +383,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     try { r = JSON.stringify(msg.r); } catch { return; }
     if (!r || r.length > 4096) return;
     sala.fines.set(me.seat, r);
-    const ns = conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => sala.fines.get(p.seat));
-    if (ns.length && ns.every((x) => x === r)) terminar(sala, 'fin', msg.r);
+    revisarFin(sala);
   });
 
   hub.hooks.close.push((conn) => {
@@ -396,6 +401,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (sala.sube?.s === me.seat) pedirSubida(sala, new Set([me.seat]));
     me.corteAt = clock();
     todos(sala, { t: 'il.espera', partida: sala.partida, s: me.seat });
+    revisarFin(sala);
   });
 
   const api = {

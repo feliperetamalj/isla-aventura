@@ -25,3 +25,19 @@ test('fuera de los resultados o con datos incoherentes: null', () => {
   for (const caso of [{ estado: 21 }, { fin: 0 }, { modo: 1 }, { nombre: 'mr002' }, { nombre: 'menu1' }, { victoria: 0 }]) assert.equal(clasificarIsla(memoria(caso)), null, JSON.stringify(caso));
   assert.equal(clasificarIsla(() => 0), null, 'memoria vacía');
 });
+
+// isla-re-astra 23-12 04:24: el resultado ya visto viaja en la instantánea (si el estado 22 terminó antes de la foto, quien la carga vota igual)
+test('exportar/importar conserva el resultado', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  const leer = memoria();
+  const M = () => {
+    const HEAPU8 = new Uint8Array(256);
+    return { HEAPU8, _malloc: () => 128, _free() {}, _wp_entrada() {}, _wp_escribir8() {}, _wp_cuadro() {}, _wp_leer: leer, _wp_guardar: () => 0, _wp_restaurar() {}, _wp_olvidar_antes() {},
+      _wp_exportar: () => { HEAPU8.set([7, 8, 9], 64); return 3; }, _wp_exportado: () => 64, _wp_importar(p, n) { this.importado = [...HEAPU8.subarray(p, p + n)]; } };
+  };
+  const origen = simWasm(M()), Mr = M(), destino = simWasm({ ...Mr, _wp_leer: () => 0 });
+  origen.cuadro([null, null, null, null]);
+  destino.importar(origen.exportar());
+  assert.deepEqual(destino.fin(), { orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [28, 28, 0, 33] });
+  assert.equal(destino.cuadroActual, 1);
+});

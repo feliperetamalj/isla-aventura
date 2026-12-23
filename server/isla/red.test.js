@@ -176,3 +176,24 @@ for (const c of casos) {
     if (c.carga) assert.ok(todas[Math.min(2, todas.length - 1)].red.dbg.cargas >= 1 && pantallas.every((p) => p.red.dbg.pausas >= 1), `todas esperan la carga: ${JSON.stringify(todas.map((p) => [p.k, p.red.dbg.cargas, p.red.dbg.pausas, p.avisos.filter((x) => x !== 'voto')]))}`);
   });
 }
+
+// isla-re-astra 23-12 04:54: si quienes faltan por votar el final se van o se cortan DESPUÉS del voto de las demás, la sala cierra igual
+for (const corte of [false, true]) {
+  test(`el final cierra si la que faltaba por votar ${corte ? 'se corta' : 'se va'} después del voto`, () => {
+    let t = 1_000_000;
+    const handlers = new Map(), hooks = { close: [] }, fines = [];
+    const hub = { on: (k, fn) => handlers.set(k, fn), send: () => {}, allow: () => true, profileOf: (id) => ({ username: `u${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [] };
+    const isla = createIslaSalas({ hub, db: { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 1 }) }) }, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
+    const [a, b] = [1, 2].map((userId) => ({ userId, ws: { open: true } }));
+    handlers.get('il.create')(a, { visibility: 'private' });
+    const code = isla.roomOf(1);
+    handlers.get('il.join')(b, { code }); handlers.get('il.ready')(b, {}); handlers.get('il.start')(a);
+    const sala = isla.sala(code);
+    t = sala.startsAt + 100 * DT; isla.avanzar(code);
+    handlers.get('il.fin')(a, { partida: sala.partida, f: 59, r: { puestos: [0, 1, 2, 3] } });
+    assert.equal(sala.status, 'playing', 'falta el voto de la otra');
+    if (corte) for (const fn of hooks.close) fn(b); else handlers.get('il.leave')(b);
+    assert.equal(sala.status, 'lobby');
+    assert.deepEqual(fines, [{ puestos: [0, 1, 2, 3] }]);
+  });
+}
