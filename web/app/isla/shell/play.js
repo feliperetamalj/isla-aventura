@@ -123,8 +123,10 @@ export function renderIslaPlay(app, params = {}) {
   }
   // fin de la partida LOCAL: el juego dice quién terminó 1.º, 2.º… (puestos[i] = asiento que terminó i-ésimo). La cuenta de J1 manda su resultado al servidor
   // (perfil); los invitados lo guardan en este navegador (shell/jugadoresLocales.js). Una vez por partida: el id es de esta pantalla.
-  const idPartida = `local:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
-  let contado = false;
+  const idNuevo = () => `local:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
+  let idPartida = idNuevo(), contado = false;
+  // una partida nueva en la misma pantalla (el juego reinicia desde los resultados: mismo REL) vuelve a contar; el motor lo avisa con {tipo:'nueva'}, y salir de los resultados a un minijuego o al tablero también
+  const partidaNueva = () => { if (contado) { contado = false; idPartida = idNuevo(); } };
   // `fin` del motor: { puesto: [por asiento, desde 1, con empates] } (el juego) o { puestos: [asiento que terminó i-ésimo] } (simulador)
   function resultadoLocal(ev) {
     const q = Array.isArray(ev.puesto) && ev.puesto.length === 4 && ev.puesto.every((n) => Number.isInteger(n) && n >= 1 && n <= 4) ? ev.puesto : null;
@@ -156,7 +158,8 @@ export function renderIslaPlay(app, params = {}) {
 
   // ---- el bucle: 60 cuadros por segundo con paso fijo; si el juego espera un archivo no avanza el reloj
   const alEvento = (ev) => {
-    if (ev.tipo === 'escena') { const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
+    if (ev.tipo === 'nueva') partidaNueva();
+    else if (ev.tipo === 'escena') { if (!/mr001/.test(ev.rel ?? ev.nombre ?? '')) partidaNueva(); const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'red') avisoRed(ev);
