@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -29,4 +29,12 @@ test('con el juego en el sitio pero sin poder arrancarlo, el error explica el mo
 test('rutas de la NAND del guardado y de la base de Mii', () => {
   assert.equal(NAND_GUARDADO, 'title/00010000/53555045/data/wiiparty.bin');
   assert.equal(NAND_MII, 'shared2/menu/FaceLib/RFL_DB.dat');
+});
+
+test('los guardados vacíos del juego no se mandan al servidor', () => {
+  const vistos = [];
+  const f = soloConDatos((b) => vistos.push(b.length));
+  f(new Uint8Array(0)); f(undefined); f(new Uint8Array(3));
+  assert.deepEqual(vistos, [3]);
+  assert.equal(soloConDatos(null), null, 'en línea no hay guardado de cuenta');
 });

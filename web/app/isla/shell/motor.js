@@ -18,6 +18,9 @@ const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credential
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
 const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.(); return c; } catch { return null; } };
 
+// El juego avisa guardados vacíos (archivo recién creado o a medias): al servidor no se mandan (respondería 400)
+export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
+
 /**
  * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
@@ -27,7 +30,7 @@ export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, a
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
-      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido: contextoAudio(), archivos, alGuardar, alEvento });
+      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido: contextoAudio(), archivos, alGuardar: soloConDatos(alGuardar), alEvento });
       return { isla, simulado: false };
     } catch (e) { console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }
