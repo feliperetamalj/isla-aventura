@@ -154,6 +154,7 @@ mediciones no prueban determinismo ni desincronización entre motores web.
   `+0xe908…` (0x8000a020), marca de minijuego registrado 0x802408c0[fila de la tabla] (0x8000a3c0), contador 0x80240924
   (0x8000a410/0x8000a430), humanos 0x8024238c (0x8000dd70 los cuenta con `+0x0c`).
 - Banderas globales **`*0x802f5d4c`** (u32): bit 0 = escena lista para seguir (el menú/tablero esperan con `Thread_WaitFrame`),
+  0x04 = omitir el guardado del tablero y de `openmess`,
   0x10 = volver a empezar y 0x20 = salir desde la pausa (anexo B §3.4).
   El bit 0x40 interviene en la conversión de tipos 5/6 a 0/1 para el sorteo,
   0x100 = viene del tablero a un minijuego (mr001 lo pone antes de empujar `inst`), 0x400, 0x2000, 0x8000000.
@@ -2443,14 +2444,14 @@ archivos vacíos durante el arranque. En la ruta habitual, el cierre del tempora
 precede a `NANDMove`. Si la vía temporal falla, el juego intenta escribir directamente
 en el destino. Estos son los puntos de llamada dentro de cada REL.
 
-| Operación | Menú | Tablero |
-|---|---|---|
-| Abrir para escribir | 0x80351cb0 | 0x8035fb60 |
-| Escribir | 0x80351ccc | 0x8035fb7c |
-| Cerrar tras escribir | 0x80351cec | 0x8035fb9c |
-| Mover la partida al directorio del título | 0x80351458 | 0x8035f3e8 |
+| Operación | Menú | Tablero | Salida por pausa (`openmess`) |
+|---|---|---|---|
+| Abrir para escribir | 0x80351cb0 | 0x8035fb60 | 0x80308280 |
+| Escribir | 0x80351ccc | 0x8035fb7c | 0x8030829c |
+| Cerrar tras escribir | 0x80351cec | 0x8035fb9c | 0x803082bc |
+| Mover la partida al directorio del título | 0x80351458 | 0x8035f3e8 | 0x80307b08 |
 
-En ambos REL, `Save_WriteFile` considera satisfactoria una devolución no negativa
+En los tres REL, `Save_WriteFile` considera satisfactoria una devolución no negativa
 de `NANDWrite`. El resultado del cierre no interviene en esa decisión. Para guardar
 por cuenta, verificar los bytes definitivos tras el movimiento o tras el cierre de
 una escritura directa. Si la validación falla, conservar la última revisión válida
@@ -2475,6 +2476,16 @@ tras el 409 la pantalla B leyó la revisión 2 sin cargarla en el juego.
 Así pudo sobrescribir el progreso de A como revisión 3 en ambos ensayos.
 Para conservar la partida de A, suspender también los envíos pendientes
 de B hasta que la partida del servidor se cargue de nuevo.
+
+**Salir y volver a entrar en el mismo dispositivo.** [Node, dos instancias
+sucesivas del bloque de guardado de `play.js`, rutas reales y SQLite en
+memoria] Se retuvo el último envío de A con una marca de minijuego sintética.
+Al iniciar B antes de liberar ese envío, B cargó la revisión 1. A completó
+la revisión 2. El primer envío de B recibió 409 y el segundo borró la marca
+al escribir la revisión 3. Al esperar la cola `guardando` de A antes de
+leer la partida en B, se cargó la revisión 2 y ambos envíos posteriores
+conservaron la marca sin conflictos. Se controló el orden de las llamadas.
+Falta medir este cruce al navegar en el sitio.
 
 [Observado] Seis archivos locales de la recompilación pasaron tamaño, versión y suma. Incluir la
 palabra omitida hizo fallar los seis. Los cuatro indicadores de premios descritos abajo partían
@@ -2526,6 +2537,21 @@ El selector `menu@0x8032d6a0` ofrece 3, 4 o 5 niveles según `+0x10486` valga 0,
 
 **Registro de minijuegos.** Al volver del minijuego, en la rama con `(*0x802f5d4c & 0x180) == 0`, `inst@0x802f8980 → 0x802fb500` toma el ID actual con `0x80007730`. La función `0x8000a370` busca la fila en `0x801dd0e0` y pone a 1 el byte `+0xeb58 + índice de fila`. La primera entrada desde el tablero lleva 0x100 y sigue 0x802f9af0. En la captura de práctica la marca todavía estaba a cero. No comprueba quién ganó. Esta marca tampoco habilita la participación en la ruleta. El sorteo aplica sus propios filtros.
 
+**Alcance de las marcas.** El escritor y el lector recorren 88 filas
+(`0x8000a374` y `0x8000a3c4`). El intervalo del guardado es
+`[+0xeb58, +0xebb0)`, con último byte en `+0xebaf`. Cada fila tiene una
+sola marca, aunque se juegue varias veces o desde modos distintos.
+El filtro de [CATALOGO §2](CATALOGO.md) admite 57 filas repartidas por
+ese intervalo. Siete de ellas quedan después de `+0xeb9f`. Para contar
+solo los minijuegos del catálogo, usar el índice de fila de cada entrada
+admitida. Las marcas por sí solas no identifican el modo de origen.
+
+[API local, guardados sintéticos] En dos cuentas independientes se probaron
+9, 10, 24 y 25 marcas. Una usó solo filas del catálogo y la otra solo filas
+ajenas al tablero. En ambas se concedieron 0, 1, 1 y 2 logros de minijuegos,
+respectivamente. La prueba mide el criterio del servidor. Queda por comprobar
+si el recorrido normal del sitio puede producir marcas de otros modos.
+
 [Observado en Dolphin, cuatro CPU forzadas] Durante mg426 solo estaba registrado
 mg406. Al volver al tablero ya figuraban los dos. El registro seguía igual al
 entrar en las instrucciones de la tercera ronda y durante mg415. Al volver al
@@ -2548,7 +2574,73 @@ En `mr001@0x803601b0`, llamado por `0x80360c00`, se comprueban los desafíos con
 | Reiniciar | `pause100` | 0x11 | Restaura la configuración y solicita la recarga de la escena con 0x800293c0 |
 | Salir | `pause101` | 0x21 | Retira la escena con 0x80029330(1) y empuja `openmess` con 0x80029270 |
 
-[Observado] En las tres ejecuciones de §6.1, la última apertura de `wiiparty.bin` con marca de tiempo precedió a la primera entrada al tablero. Las tres volvieron de mg446. Los guardados finales eran idénticos, con suma válida y las 88 marcas de minijuegos a cero. Para los logros, comparar guardados definitivos válidos. El regreso de un minijuego no demuestra persistencia. Falta comprobar si otra escena guarda más tarde al salir anticipadamente.
+[Observado] En las tres ejecuciones de §6.1, la última apertura de `wiiparty.bin` con marca de tiempo precedió a la primera entrada al tablero. Las tres volvieron de mg446. Los guardados finales eran idénticos, con suma válida y las 88 marcas de minijuegos a cero. Para los logros, comparar guardados definitivos válidos. El regreso de un minijuego no demuestra persistencia.
+
+**Salir desde la pausa del juego.** [Leído] El guardado corresponde a
+la escena siguiente. En `mr001`, `0x80365484` activa la máscara `0x21`.
+El despacho limpia `0x01` en `0x803b8034` y `0x500` en `0x803b80bc`.
+Conserva el valor previo de `0x04`. En `0x803b80dc…0x803b80e8` retira el
+tablero y solicita `openmess`.
+
+**Origen de la máscara `0x04`.** [Leído] La palabra `0x802f5d4c` arranca
+en cero. El bucle del DOL en `0x80004300…0x8000433c` limpia la región
+descrita en `0x80006704`, que empieza en `0x802f5d40` y mide `0xbbc` bytes.
+La escritura directa en `0x800121a0` activa el bit alto. En los 115 REL
+se localizaron 2348 cargas y 1046 escrituras con reubicación directa
+a esa palabra. Al seguir el registro escrito hasta la carga previa se
+encontraron máscaras y operaciones AND y OR que nunca ponen `0x04` a uno
+si estaba a cero. El análisis no cubre escrituras por puntero o copias
+de bloques. La omisión del guardado se verificó con la bandera inyectada.
+Queda por demostrar que ocurra en una partida normal.
+
+**Secuencia en `openmess`.** Las direcciones siguientes pertenecen a ese REL.
+
+1. La tarea `0x802f89f0` llama a `0x80309360`, `0x80309350` y
+   `0x80309340`. Antes de guardar, revisa las condiciones de los premios.
+   `0x80308ba0` comprueba la victoria humana y la dificultad.
+   `0x80308900` comprueba los desafíos y la colección de minijuegos.
+2. En `0x802f8a30` llama a `0x80307ce0(0)`. Si está activo el bit
+   `0x04` de `0x802f5d4c`, devuelve 1 sin escribir. Si está limpio,
+   crea el hilo `0x80307870` y espera tanto el inicio como el fin
+   de la operación mediante `0x8006b760` y `VIWaitForRetrace`.
+3. El hilo llama a `0x803078b0`. En `0x803078e0` actualiza la suma
+   de la estructura global. Copia `0x10640` bytes desde `0x80231d68`
+   y pide escribir `0x14000` bytes en el temporal. Si falla la vía
+   temporal, vuelve a copiar la estructura e intenta escribir directamente
+   en el destino (`0x80307b58…0x80307b68`).
+4. En `0x802f8a34` la tarea descarta el resultado de la llamada. Espera
+   los avisos pendientes y retira la escena en `0x802f8a68`. Que la escena
+   termine tampoco demuestra que el guardado haya tenido éxito.
+
+**Salir por HOME.** [Leído en el DOL] La opción 1 en `0x8003e5f8`
+solicita volver al menú con `0x8006b730`. La opción 2 solicita reiniciar
+con `0x8006b6f0`. El despachador `0x8006b7a0` llama a `0x8006b8a0`.
+Tras la primera sincronización vertical, `0x8006b8d8…0x8006b8e4` espera
+otra por cada lectura no nula de `u8(0x802f5e8a)`, el mismo byte que
+actualiza el hilo de guardado. Luego cierra los subsistemas y llama a
+`OSReturnToMenu` en `0x8006b960` o a `OSRestart` en `0x8006b94c`.
+Esta ruta espera la escritura en curso sin solicitar otra.
+
+**Pausa del sitio.** La referencia para salir del sitio es HOME.
+Avisar de la posible pérdida del avance sin guardar y permitir que
+termine cualquier escritura o envío en curso antes del cierre.
+[Leído en la web] En la versión examinada,
+`shell/play.js` detiene los cuadros al abrir la pausa. Su botón de salida
+navega a la pantalla de Isla y `destroy()` cierra el trabajador. Así se
+omite el paso por `openmess` y pueden perderse las marcas que solo estaban
+en memoria. Falta medir en navegador la salida tras volver de un minijuego
+y comparar la revisión de la cuenta al volver a entrar.
+
+[Unicorn, 67 controles] Se probaron 8 salidas del tablero, 16 combinaciones
+de bandera, resultado y espera del hilo, 13 recorridos de escritura con
+destino existente y 8 combinaciones de longitud y cierre por cada REL.
+Con `--dol` se incluyen 6 casos de HOME con 0, 1 y 3 esperas adicionales.
+Se simularon el sistema operativo, los avisos y la NAND. La prueba no abre
+partidas de usuario. Usar Capstone y Unicorn 2.1.4 con los tres REL propios.
+
+```sh
+python3 pipeline/isla/estudio/probar_openmess.py "$DIR_REL" --dol "$DOL"
+```
 
 #### 3.5 Prueba aislada de los cuatro desbloqueos
 
