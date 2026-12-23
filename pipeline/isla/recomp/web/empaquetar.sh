@@ -21,7 +21,7 @@ while read -r m; do cp "$U/rel/$m.wasm" "$R/rel/"; done < "$T/wasm.txt"
 (cd "$R/rel" && ls *.wasm | sed 's/\.wasm$//' | json > lista.json)
 while read -r f; do mkdir -p "$D/$(dirname "$f")"; ln "$DISCO/$f" "$D/$f"; done < "$T/archivos.txt"
 # manifiesto {ruta: bytes}: el trabajador fija el largo de cada archivo sin pedir un HEAD (una ida y vuelta menos por archivo)
-(cd "$D" && find . -type f -printf '%P\t%s\n' | sort | python3 -c "import sys,json; print(json.dumps({r: int(n) for r, n in (l.rstrip('\n').split('\t') for l in sys.stdin)}))" > manifiesto.json)
+(cd "$D" && find . -type f ! -name 'manifiesto.json*' ! -name 'precarga.json*' -printf '%P\t%s\n' | sort | python3 -c "import sys,json; print(json.dumps({r: int(n) for r, n in (l.rstrip('\n').split('\t') for l in sys.stdin)}))" > manifiesto.json)
 # precarga por escena (precarga.py): qué archivos lee cada REL al cargarse, sacado de los registros de las corridas nativas
 CORRIDAS=${CORRIDAS:-$HOME/isla-recomp-build/corridas}
 ls "$CORRIDAS"/*/game.log >/dev/null 2>&1 && python3 -I "$(dirname "$0")/precarga.py" --manifiesto "$D/manifiesto.json" "$CORRIDAS"/*/game.log > "$D/precarga.json"
