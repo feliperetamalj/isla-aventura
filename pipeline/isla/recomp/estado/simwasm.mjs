@@ -71,6 +71,8 @@ export async function crearSimWasm({ js, disco, nand, preludio = null, cuadrosPr
       M._wp_restaurar(p.id); f = p.f; pendientes = p.pendientes;
       while (puntos.length && puntos.at(-1)[0] > p.id) puntos.pop();
     },
+    // rollback.js (podar) suelta lo anterior al punto más viejo que conserva
+    olvidarAntes(p) { M._wp_olvidar_antes(p.id); while (puntos.length && puntos[0][0] < p.id) puntos.shift(); },
     exportar() {
       const tam = M._wp_exportar(), ptr = M._wp_exportado();
       const out = new Uint8Array(tam + 8);

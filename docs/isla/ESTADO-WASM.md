@@ -104,8 +104,13 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
 al registro de páginas) y `wp_exportar`/`wp_importar` (runtime + MEM1 + MEM2). Medido en Node: la entrada inyectada por cuadro da las
 mismas huellas que la reproducción del runtime (30/30), rollback por el adaptador 60/60, exportar 92,4 MB en 214 ms (19,6 MB con
 zlib nivel 1: para resincronizar por red conviene una diferencia contra un estado común o bajarla del servidor, no subirla entera).
-`cpu(s)` aplica el relevo seguro del MAPA § 7.1 en el primer cuadro sin veto. Pendiente: la partida virtual de 2–4 pantallas de
-isla-red con el juego real (preludio .wpin hasta el tablero), retardo, vaivén y abandono, y el costo del rollback por cuadro.
+`cpu(s)` aplica el relevo seguro del MAPA § 7.1 en el primer cuadro sin veto. 
+**Rollback en línea con el juego real** (`estado/red-real.mjs`: 2 pantallas, `net/rollback.js`, latencia 6 cuadros + vaivén 0…3, bot que
+mueve puntero y acelerómetro en cada cuadro, 600 cuadros): converge (huellas confirmadas iguales), pero rehace 5,5 cuadros por cuadro
+(máx. 13): ~115 ms por cuadro en el Asus con carga, contra ~15 ms de un cuadro solo. El costo del rollback es (1 + cuadros rehechos) ×
+el cuadro del juego: con entrada analógica que cambia siempre, la predicción falla siempre, así que la profundidad ≈ la latencia en
+cuadros. Para que quepa en 16 ms hace falta retardo de entrada (la latencia que queda sin cubrir es la que se rehace) y/o cuantizar
+puntero y acelerómetro en la entrada de red. Pendiente: la partida virtual completa de isla-red (servidor, abandono → CPU).
 
 ## 3. Determinismo Node = Chrome = WebKit
 Medido (ver § 1 «Medido»): nativo x86 = Node = Chromium = WebKit con la sesión grabada. La entrada debe entrar siempre por el camino de
