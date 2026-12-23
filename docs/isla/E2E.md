@@ -37,6 +37,10 @@ corre 9000 cuadros por omisión; y compara con otras firmas (`E2E_REF`, por omis
 6. Fase celular: el celular (WebKit iPhone apaisado) se empareja por el QR del asiento 1, el juego corre con él como único control, la pantalla le manda
    su disposición, y se fuerza «de lado» para tocar 1, 2 y las cuatro flechas de la cruceta girada: cada toque llega a la muestra del asiento 1.
 
+## Controles del minijuego (en ampliación)
+- Hecho: un observador del DOM anota los textos de `.isla-indicacion` (indicación corta de controles de teclado/mando al empezar cada minijuego); el e2e los imprime y lo marca PENDIENTE si no vio ninguno (con el táctil de WebKit no hay).
+- Falta (cuando isla-verif56 suba la pantalla de controles de la explicación de cada minijuego y la regla fija A/B del mando por posición): comprobar su UI por control (táctil, mando, teclado, celular) y que A/B lleguen a la muestra del asiento.
+
 ## Qué mira y qué no
 - Es una prueba de funcionamiento, no de rendimiento: el ritmo real se mide con el candado `neo-iphone` en el Neo o con `?fps=1` en el teléfono de Felipe.
 - Sin eventos de escena del runtime, las escenas se reconocen por la imagen del cuadro (firma). Las firmas de referencia salen de una corrida mirada a
