@@ -31,15 +31,15 @@ def probar(carpeta):
     assert leer(0x802424d0) == 0 and leer(0x802424d4) == 1 and leer(0x80246fac, 2) == 100
     fin, temporal = 0x10000010, 0x10000020
 
-    def llamar(pc, *args):
-        reg(1, 0x1000f000)
+    def llamar(pc, *args, hasta=fin, pila=0x1000f000):
+        reg(1, pila)
         reg(2, 0x802fe900)
         reg(13, 0x802fd440)
         for i, valor in enumerate(args, 3):
             reg(i, valor)
         u.reg_write(UC_PPC_REG_LR, fin)
-        u.emu_start(pc, fin, count=500000)
-        assert u.reg_read(UC_PPC_REG_PC) == fin, hex(u.reg_read(UC_PPC_REG_PC))
+        u.emu_start(pc, hasta, count=500000)
+        assert u.reg_read(UC_PPC_REG_PC) == hasta, hex(u.reg_read(UC_PPC_REG_PC))
         return u.reg_read(UC_PPC_REG_0 + 3)
 
     def menu(pc, *args):
@@ -65,7 +65,20 @@ def probar(carpeta):
     assert leer(0x802f5e9c) == 2 and [leer(0x80246eb0 + i * 2, 2) for i in range(2)] == [0, 1]
     humanos = [1, 0x10000, 0, 0x10001]
 
-    # Sustituir solo asignación, liberación, reloj, sonido y fundido.
+    # Objeto de carga mínimo, con las tablas virtuales enlazadas de menu.rel.
+    tarea = 0x10000100
+    for offset, tabla in [(0, 0x8038f258), (0x1c0, 0x8038f274)]:
+        u.mem_write(tarea + offset, (base + tabla).to_bytes(4, 'big'))
+    despacho = leer(leer(tarea) + 12)
+    entrada = leer(leer(tarea) + 0x32c)
+    assert despacho == base + 0x80303890 and entrada == base + 0x8030e5c0
+    assert [leer(base + 0x8038b860 + 4*i) for i in range(3)] == [3, 4, 5]
+
+    # Simular plataforma, interfaz y resultados de E/S. Conservar las ramas del menú.
+    eventos = []
+    perfil = 'existente'
+    resultado = bss + 0x4434
+
     def servicio(cpu, pc, size, data):
         nonlocal heap
         if pc == 0x801c79a4:
@@ -76,14 +89,54 @@ def probar(carpeta):
         elif pc == 0x80140b40:
             reg(3, 1)
             reg(4, 2)
+        elif pc == base + 0x80351000:
+            assert leer(tarea + 0x37c) == 2 and leer(0x802f5458, 1) == 0
+            eventos.append('lectura')
+            error = 0 if perfil == 'existente' else (-5 if perfil == 'error' else -12)
+            u.mem_write(resultado, error.to_bytes(4, 'big', signed=True))
+            reg(3, int(error == 0))
+        elif pc == 0x8016e030:
+            assert leer(resultado) == 0xfffffff4
+            reg(3, 0)  # Hay espacio para crear el perfil.
+        elif pc == base + 0x80351630:
+            assert u.reg_read(UC_PPC_REG_0 + 3) == 0 and not leer(0x802f5d4c) & 4
+            eventos.append('alta')
+            reg(3, int(perfil == 'nuevo'))
+        elif pc == base + 0x80311054:
+            # Propuesta para alta confirmada. Con error se detiene la prueba antes del aviso.
+            if u.reg_read(UC_PPC_REG_0 + 3) == 1 and perfil == 'nuevo':
+                u.reg_write(UC_PPC_REG_PC, base + 0x803111a8)
+            else:
+                u.emu_stop()
+            return
+        elif pc == base + 0x80310fb8:
+            u.emu_stop()  # Cortar antes del diálogo que puede conducir a Save_DeleteAll.
+            return
+        elif pc == 0x800315f0:
+            assert [u.reg_read(UC_PPC_REG_0 + i) for i in (3, 4, 5)] == [0, 0, 2]
+            eventos.append('titulo')
         elif pc in (0x8001a2c0, 0x80076140):
             reg(3, 1)
         u.reg_write(UC_PPC_REG_PC, u.reg_read(UC_PPC_REG_LR))
 
     for pc in (0x801c79a4, 0x801c7a8c, 0x80140b40, 0x8001a0f0, 0x80075f20,
-               0x8001a2c0, 0x80076140):
+               0x8001a2c0, 0x80076140, 0x80075ed0, 0x8003e000, 0x8006a8f0,
+               base + 0x80304570, base + 0x80351000, 0x800315f0, 0x8016e030,
+               base + 0x80351630, base + 0x80311054, base + 0x80310fb8):
         u.hook_add(UC_HOOK_CODE, servicio, begin=pc, end=pc)
 
+    # Control sin intervención: pide el título. En reentrada ya no lee la cuenta.
+    u.mem_write(0x802f5458, b'\x01')
+    llamar(despacho, tarea)
+    llamar(despacho, tarea)
+    assert eventos == ['lectura', 'titulo', 'titulo']
+    for perfil, corte in [('error', 0x80310fb8), ('alta fallida', 0x80311054)]:
+        eventos.clear()
+        u.mem_write(0x802f5458, b'\x01')
+        llamar(despacho, tarea, hasta=base + corte)
+        assert leer(tarea + 0x37c) == 2
+        assert eventos == (['lectura'] if perfil == 'error' else ['lectura', 'alta'])
+    u.ctl_flush_tb()  # Unicorn conserva en caché el final de la ejecución anterior.
     for h in range(1, 5):
         for nivel in range(5):
             heap = 0x10010000
@@ -92,6 +145,21 @@ def probar(carpeta):
                 u.mem_write(campo, b'\xff')
             for i in range(4):
                 u.mem_write(0x80231984 + i * 0x30, b'\xff' * 24)
+            eventos.clear()
+            perfil = 'nuevo' if nivel == 0 else 'existente'
+            esperados = ['lectura', 'alta'] if perfil == 'nuevo' else ['lectura']
+            u.mem_write(0x802f5458, b'\x01')
+            assert llamar(despacho, tarea, hasta=entrada, pila=0x1000ff00) == tarea
+            assert u.reg_read(UC_PPC_REG_LR) == base + 0x80303a58
+            assert leer(tarea + 0x37c) == 3 and eventos == esperados
+            for i in range(4):
+                p = 0x80231980 + i * 0x30
+                assert leer(p + 16) == 0x20000 + i and leer(p + 20, 8) == 0xffffffffffffffff
+            suspendida = u.context_save()
+            # Perfil sintético con los desbloqueos mínimos para la selección.
+            u.mem_write(0x802421ee, bytes([max(0, nivel - 2)]))
+            u.mem_write(0x8024220d, bytes(2))
+            assert nivel < leer(base + 0x8038b860 + 4 * llamar(0x8000db70))
             llamar(0x80007520, 0)
             llamar(0x80007540, llamar(0x8000e1f0, 0))
             menu(0x802fe550, 0)
@@ -104,8 +172,17 @@ def probar(carpeta):
                 llamar(0x800100d0, i, mii, temporal)
             llamar(0x80007700, nivel)
             if h < 4:
+                if nivel >= 3:
+                    llamar(0x8000db90 if nivel == 3 else 0x8000dbd0, 3)
                 menu(0x802feba0, nivel)
             menu(0x802fe0c0)
+            # Retornar al llamador de la virtual sin encolar la pantalla 2.
+            u.context_restore(suspendida)
+            u.emu_start(u.reg_read(UC_PPC_REG_LR), fin, count=5000)
+            assert u.reg_read(UC_PPC_REG_PC) == fin and leer(tarea + 0x37c) == 4
+            assert eventos == esperados
+            assert leer(0x802421ee, 1) == max(0, nivel - 2)
+            assert leer(0x8024220d, 2) == ({3: 0x300, 4: 3}.get(nivel, 0) if h < 4 else 0)
             assert leer(0x802f5d4c) & 0xe01 == 0x801
             menu(0x802f8a40)
             assert leer(0x802424d4) == 2 and leer(0x802f5d4c) & 0xe01 == 0x800
@@ -129,7 +206,8 @@ def probar(carpeta):
                     assert leer(p + 20, 8) == leer(db + 4 + 74 * mii + 24, 8)
                 ids.add(mii)
             assert len(ids) == 4
-    print('20 traspasos hasta Push(mr001), con 1–4 humanos (Mii del sitio e invitados) y niveles 0–4')
+    print('Título, reentrada, dos errores y 20 traspasos sin título hasta Push(mr001), '
+          '1–4 humanos (Mii del sitio e invitados) y niveles 0–4')
 
 
 if __name__ == '__main__':
