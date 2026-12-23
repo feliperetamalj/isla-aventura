@@ -54,7 +54,6 @@ async function partida({ archivos, arranque, ref }) {
     },
   });
   try {
-    if (!isla.arranque) throw Error('El motor web no admite arranque directo');
     for (f = 1; f <= ref.cuadro; f++) {
       for (let c = 0; c < ref.h; c++) {
         const puesto = ref.orden[c] + 1, pulso = ref.intro + 84 + 35 * (ref.h - 1 - c);
@@ -62,16 +61,18 @@ async function partida({ archivos, arranque, ref }) {
         isla.entrada(c, entrada.paquete(puesto, f - 1, (f - 1) * 1000 / 60));
       }
       await isla.cuadro({ dibujar: false });
+      if (f === 1 && estados[0] !== 1) throw Error('El trabajador no confirmó el pedido de arranque');
       if (f % 30 === 0) huellas.push([f, await isla.huella()]);
     }
     const fichas = await isla.leer([0, 1, 2, 3].map(i => [0x80231990 + i * 0x30, 4]));
     const [h, nivel] = await isla.leer([[0x8024238c, 1], [0x80231d78, 1]]);
-    return { estados, hecho, inicio, intro, fichas, h, nivel, huellas, huella: await isla.huella(),
+    return { indicador: isla.arranque, estados, hecho, inicio, intro, fichas, h, nivel, huellas, huella: await isla.huella(),
       guardado: guardado && Array.from(guardado) };
   } finally { isla.cerrar(); }
 }
 
 const pw = await import(process.env.PW_CORE || '/tmp/pw/node_modules/playwright-core/index.mjs');
+const sinIndicador = [];
 for (const motor of (process.env.NAVEGADORES || 'chromium,webkit').split(',')) {
   const nav = await pw[motor].launch();
   let limite;
@@ -79,7 +80,16 @@ for (const motor of (process.env.NAVEGADORES || 'chromium,webkit').split(',')) {
     const pagina = await nav.newPage();
     await pagina.goto(url.href);
     assert.equal(new URL(pagina.url()).origin, url.origin);
+    // Un módulo ausente puede dejar al trabajador sin contestar el primer mensaje.
+    const falloCarga = new Promise((_, fallo) => {
+      pagina.once('pageerror', fallo);
+      pagina.on('response', r => {
+        const ruta = new URL(r.url()).pathname;
+        if (r.status() >= 400 && ruta.endsWith('.js')) fallo(Error(motor + ' HTTP ' + r.status() + ' ' + ruta));
+      });
+    });
     const res = await Promise.race([
+      falloCarga,
       pagina.evaluate(partida, { archivos, arranque, ref }),
       new Promise((_, fallo) => { limite = setTimeout(() => fallo(Error(motor + ' sin resultado en 120 s')), 120000); }),
     ]);
@@ -91,6 +101,9 @@ for (const motor of (process.env.NAVEGADORES || 'chromium,webkit').split(',')) {
     const guardado = res.guardado ? Buffer.from(res.guardado) : previo;
     assert.ok(valido(guardado), 'Falta el alta');
     assert.equal(firma(guardado), ref.guardado, 'Guardado distinto en ' + motor);
-    console.log(motor, ref.puestos, res.huellas.length + 1, 'huellas iguales a Node, final', res.huella);
+    const cuadros = Math.ceil(ref.cuadro / 30);
+    console.log(motor, ref.puestos, cuadros, 'huellas iguales a Node, final', res.huella);
+    if (res.indicador !== true) sinIndicador.push(motor);
   } finally { clearTimeout(limite); await nav.close(); }
 }
+assert.ok(!sinIndicador.length, 'El motor llegó al tablero pero falta isla.arranque en crearIsla en ' + sinIndicador.join(', '));
