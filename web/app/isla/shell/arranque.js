@@ -14,7 +14,7 @@ export const NIVEL_BASE = 2;   // sin desbloquear nada: hasta Avanzado
 // 1 → Experto, 2 → Maestro. Las banderas +0x104a5/6 son las marcas de los logros del sitio, no el selector.
 const ARCHIVO = 0x14000, VERSION = 0x1640, SUMA_HASTA = 0x10638, SUMA_EN = 0x1063c, NIVEL_ABIERTO = 0x10486;
 
-/** Nivel más alto que la cuenta puede elegir: 2 (Avanzado) + el byte +0x10486 (máx. 4 = Maestro). Un guardado ausente o inválido no abre nada. */
+/** Nivel más alto que la cuenta puede elegir: 2 (Avanzado) + el byte +0x10486 (0…2; 4 = Maestro). Un guardado ausente, inválido o con ese byte fuera de rango no abre nada. */
 export function nivelMaximo(bytes) {
   if (!bytes || bytes.length !== ARCHIVO) return NIVEL_BASE;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
@@ -22,7 +22,8 @@ export function nivelMaximo(bytes) {
   let suma = 0;
   for (let i = 0; i < SUMA_HASTA; i += 4) suma = (suma + v.getUint32(i)) >>> 0;
   if (suma !== v.getUint32(SUMA_EN)) return NIVEL_BASE;
-  return Math.min(NIVEL_BASE + bytes[NIVEL_ABIERTO], 4);
+  const abierto = bytes[NIVEL_ABIERTO];
+  return abierto <= 2 ? NIVEL_BASE + abierto : NIVEL_BASE;   // fuera de 0…2 el guardado es raro (el juego indexa una tabla de tres opciones): no abre nada
 }
 
 /**

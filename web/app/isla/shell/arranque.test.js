@@ -19,8 +19,11 @@ test('nivelMaximo: Avanzado de base; Experto y Maestro según el byte +0x10486 d
   assert.equal(nivelMaximo(g), 3);
   g[0x10486] = 2; sellar();
   assert.equal(nivelMaximo(g), 4);
-  g[0x10486] = 9; sellar();
-  assert.equal(nivelMaximo(g), 4, 'no pasa de Maestro');
+  g[0x10486] = 3; sellar();
+  assert.equal(nivelMaximo(g), 2, 'un selector fuera de 0…2 no abre nada (isla-astra 12:37)');
+  g[0x10486] = 255; sellar();
+  assert.equal(nivelMaximo(g), 2);
+  g[0x10486] = 2; sellar();
   g[0x100] = 9;   // suma rota: no abre nada aunque haya byte
   assert.equal(nivelMaximo(g), 2);
   assert.equal(nivelMaximo(null), 2);
