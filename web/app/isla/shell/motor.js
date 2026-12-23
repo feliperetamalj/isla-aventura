@@ -30,6 +30,34 @@ export const resDeLaUrl = () => +new URLSearchParams(globalThis.location?.search
 const V_RITMO = 1000 / 120;
 export const imanDeRitmo = (d) => { const r = Math.round(d / V_RITMO) * V_RITMO; return r > 0 && Math.abs(d - r) < 1.2 ? r : d; };
 
+// El reloj del bucle (isla-opus 13:58): paso fijo de 1/60 s sobre el rAF. Si el juego tarda más de un paso por cuadro, el `while` de tick() no salía nunca (el tiempo
+// seguía acumulándose mientras esperaba cada cuadro: la entrada usaba una hora vieja y el contador de cuadros no avanzaba). Ahora por rAF se corren como máximo `max`
+// cuadros y el atraso que queda se bota en vez de perseguirlo: el juego va más lento (~40 cuadros/s con 25 ms por cuadro), no se cuelga. `iman` = imanDeRitmo en local.
+export const PASO_MS = 1000 / 60;
+export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => d } = {}) {
+  let acum = 0, antes = null, hechos = 0;
+  return {
+    /** Un rAF a la hora t. → ms botados por el tope. `congelado`: pausa o sin motor. */
+    marca(t, { congelado = false } = {}) {
+      const d = antes === null ? 0 : Math.max(0, t - antes);
+      antes = t;
+      if (congelado) { acum = 0; return 0; }
+      const suma = acum + iman(d);
+      acum = Math.min(suma, tope);
+      return suma - acum;
+    },
+    empezar() { hechos = 0; },
+    /** ¿toca correr un cuadro ahora? (consume un paso; con tope por rAF) */
+    tomar() { if (acum < paso || hechos >= max) return false; acum -= paso; hechos++; return true; },
+    /** tras correr: el atraso que sobra de un paso se bota. → ms botados */
+    soltar() { const sobra = Math.max(0, acum - paso); acum -= sobra; return sobra; },
+    resto() { acum %= paso; },   // en línea: la red decide cuántos cuadros corre
+    vaciar() { acum = 0; },
+    arrancar(t) { antes = t; acum = 0; },
+    get acum() { return acum; },
+  };
+}
+
 // El juego avisa guardados vacíos (archivo recién creado o a medias): al servidor no se mandan (respondería 400)
 export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
 

@@ -17,11 +17,10 @@ import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
 import { crearGuardado } from './guardado.js';
-import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo } from './motor.js';
+import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 
-const CUADRO_MS = 1000 / 60;
 
 export function renderIslaPlay(app, params = {}) {
   const asientos = params.asientos ?? [];
@@ -176,7 +175,8 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
     else if (ev.tipo === 'fin') resultadoLocal(ev);
   };
-  let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
+  const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo });
+  let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
   const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
   // ?fps=1: el letrero (docs/isla/RENDIMIENTO.md § iPhone). Promedios por cuadro del juego; «msj» = ida y vuelta al trabajador menos su trabajo
@@ -199,25 +199,28 @@ export function renderIslaPlay(app, params = {}) {
   // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
-    if (fps) { R.ticks++; R.perdido += Math.max(0, acum + (t - antes) - 250); if (ocupado) R.ocupados++; }
-    acum = Math.min(acum + (enLinea ? t - antes : imanDeRitmo(t - antes)), 250); antes = t;
     const congelado = pausa && !enLinea;   // en línea el tiempo es el del servidor: el menú no detiene la partida
-    if (congelado || !isla || ocupado) { if (congelado || !isla) acum = 0; return; }
+    const botado = reloj.marca(t, { congelado: congelado || !isla });
+    if (fps) { R.ticks++; R.perdido += botado; if (ocupado) R.ocupados++; }
+    if (congelado || !isla || ocupado) return;
     ocupado = true;
+    reloj.empezar();
     let corridos = 0;
     try {
-      while (acum >= CUADRO_MS && !(pausa && !enLinea) && !destroyed) {
+      while (!(pausa && !enLinea) && !destroyed && reloj.tomar()) {
         if (fps && ++corridos === 2) R.recup++;
-        acum -= CUADRO_MS;
-        for (let c = 0; c < 4; c++) isla.entrada(c, asientos[orden[c]]?.humano ? entrada.paquete(orden[c] + 1, cuadro, t) : null);   // canal c del juego ← asiento orden[c]
-        const t0 = performance.now();
-        if (await isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
+        const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
+        for (let c = 0; c < 4; c++) isla.entrada(c, asientos[orden[c]]?.humano ? entrada.paquete(orden[c] + 1, cuadro, ahora) : null);   // canal c del juego ← asiento orden[c]
+        const t0 = ahora;
+        if (await isla.cuadro() === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
         cuadro++;
-        if (enLinea) { acum %= CUADRO_MS; }   // la red decide cuántos cuadros corre: un paso por refresco
+        if (enLinea) reloj.resto();   // la red decide cuántos cuadros corre: un paso por refresco
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
         if (enLinea) break;
       }
+      const sobra = reloj.soltar();   // el atraso que no se alcanzó a correr se bota (el juego va más lento, no persigue)
+      if (fps) R.perdido += sobra;
     } catch (e) { fallo(e); } finally { ocupado = false; }
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
   };
@@ -269,7 +272,7 @@ export function renderIslaPlay(app, params = {}) {
       caja(); enviarUi();
       if (arranque && motor.isla.arranque) esperaArranque = setTimeout(() => alArranque(5), 60000);   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
       else quitarCarga();
-      isla.diag?.(); ultimoFps = antes = performance.now(); raf = requestAnimationFrame(tick);
+      isla.diag?.(); ultimoFps = performance.now(); reloj.arrancar(ultimoFps); raf = requestAnimationFrame(tick);
     } catch (err) {
       if (!destroyed && err?.sinJuego) { loading.replaceChildren(h('div', { style: { position: 'absolute', inset: '0', overflow: 'auto', background: 'var(--sky-50, #f3fbff)' } }, panelConstruccion(app, asientos))); return; }
       fallo(err);

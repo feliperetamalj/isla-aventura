@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, crearReloj, PASO_MS, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -57,4 +57,60 @@ test('ritmo: los intervalos del rAF se ajustan al múltiplo de 1/120 s si están
   assert.equal(imanDeRitmo(50), 50, 'una pausa larga (a más de 1,2 ms de un múltiplo) no se toca');
   assert.equal(imanDeRitmo(0), 0);
   assert.ok(imanDeRitmo(16.7) === 2 * V && imanDeRitmo(8.3) === V);
+});
+
+// simula el bucle de play.js con un reloj virtual: rAF cada `raf` ms; cada cuadro del juego tarda `dur` ms (el rAF sigue llegando mientras espera)
+function simular({ raf, dur, seg = 5, max = 2 }) {
+  const r = crearReloj({ paso: PASO_MS, max, iman: imanDeRitmo });
+  let ahora = 0, ocupadoHasta = -1, cuadros = 0, rafs = 0, maxPorRaf = 0, botado = 0;
+  for (let t = 0; t < seg * 1000; t += raf) {
+    ahora = t; rafs++;
+    const ocupado = t < ocupadoHasta;
+    botado += r.marca(t);
+    if (ocupado) continue;   // el rAF sigue llegando (y acumulando) mientras espera un cuadro
+    r.empezar();
+    let n = 0, fin = t;
+    while (r.tomar()) { n++; cuadros++; fin += dur; }   // los cuadros de este rAF corren uno tras otro: dur cada uno
+    botado += r.soltar();
+    maxPorRaf = Math.max(maxPorRaf, n);
+    if (n) ocupadoHasta = fin;
+  }
+  return { fps: cuadros / seg, maxPorRaf, botado, rafs, acum: r.acum };
+}
+
+test('reloj: a 60 Hz con cuadros rápidos corre 60 cuadros por segundo, uno por rAF', () => {
+  const r = simular({ raf: PASO_MS, dur: 3 });
+  assert.ok(Math.abs(r.fps - 60) < 1.5, `fps ${r.fps}`);
+  assert.equal(r.maxPorRaf, 1);
+});
+
+test('reloj: si el cuadro tarda 25 ms el bucle NO se cuelga: va a ~35 cuadros/s y nunca corre más de 2 por rAF', () => {
+  for (const dur of [20, 25, 30, 40]) {
+    const r = simular({ raf: PASO_MS, dur });
+    assert.ok(r.fps > 1000 / dur * 0.7 && r.fps <= 60, `${dur} ms: ${r.fps} fps`);
+    assert.ok(r.maxPorRaf <= 2, `${dur} ms: máx por rAF ${r.maxPorRaf}`);
+    assert.ok(r.acum <= 250, 'el atraso no pasa del tope');
+  }
+});
+
+test('reloj: en pausa se vacía y un salto largo (pestaña oculta) se limita al tope y a 2 cuadros por rAF', () => {
+  const r = crearReloj({ max: 2 });
+  r.marca(0);
+  const botado = r.marca(2200);   // 2 s sin rAF
+  assert.equal(r.acum, 250);
+  assert.ok(botado > 1700);
+  r.empezar(); let n = 0; while (r.tomar()) n++;
+  assert.equal(n, 2, 'por rAF solo 2 cuadros');
+  assert.ok(r.soltar() > 0, 'lo que sobra se bota');
+  assert.ok(r.acum <= PASO_MS);
+  r.marca(2300, { congelado: true });
+  assert.equal(r.acum, 0);
+});
+
+test('reloj: en línea (un cuadro por refresco, el resto se conserva) y el imán ajusta los intervalos', () => {
+  const r = crearReloj({ iman: imanDeRitmo });
+  r.arrancar(0); r.marca(17);   // 17 ms → 16,67
+  assert.ok(Math.abs(r.acum - PASO_MS) < 1e-9);
+  r.empezar(); assert.equal(r.tomar(), true);
+  r.resto(); assert.ok(r.acum < PASO_MS);
 });
