@@ -61,18 +61,25 @@ export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }
    * Quien se fue y dejó su asiento a la CPU (sala.cpu) cuenta la partida como jugada y perdida (último puesto): irse no puede salir gratis.
    * La clave lleva la sala: dos salas arrancan en la partida 1.
    */
+  const personasDe = (asientos) => asientos.filter((a) => a?.userId != null).length;
+  const enLinea = (sala, a, puesto, asientos) => registrar(a.userId, { id: `il:${sala.id ?? ''}:${sala.partida}`, puesto, jugadores: personasDe(asientos), modo: 'enlinea' });
   function alTerminar(sala, resultado, asientos) {
     const p = puestosDe(resultado);
     if (!p) return;
-    const cpu = sala.cpu instanceof Set ? sala.cpu : new Set(), personas = asientos.filter((a) => a?.userId != null).length;
+    const cpu = sala.cpu instanceof Set ? sala.cpu : new Set();
     asientos.forEach((a, k) => {
       const puesto = cpu.has(k) ? 4 : p.de(k);
-      if (a?.userId != null && puesto) registrar(a.userId, { id: `il:${sala.id ?? ''}:${sala.partida}`, puesto, jugadores: personas, modo: 'enlinea' });
+      if (a?.userId != null && puesto) enLinea(sala, a, puesto, asientos);
     });
+  }
+  /** salas.js, al tomar la CPU el asiento k: la derrota queda escrita en el acto (si después se van todos, no hay resultado por consenso). */
+  function abandono(sala, k) {
+    const a = sala.asientos?.[k];
+    if (a?.userId != null) enLinea(sala, a, 4, sala.asientos);
   }
 
   return {
-    registrar, resumen, top, alTerminar,
+    registrar, resumen, top, alTerminar, abandono,
     rutas: [
       { method: 'GET', path: '/api/isla/ranking', auth: 'user',
         handler(c) {

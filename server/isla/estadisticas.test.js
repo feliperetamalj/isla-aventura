@@ -87,6 +87,13 @@ test('alTerminar: salas distintas con la misma partida no se pisan; quien dejó 
   assert.equal(e.resumen(3).victorias, 0);
   assert.equal(e.resumen(3).porPuesto[3], 1, 'derrota por abandono: último puesto');
   assert.equal(e.resumen(1).partidas, 3);
+  // la derrota se escribe al irse; el resultado por consenso de después no la cambia, y si se van todos ya quedó escrita
+  const sala = { id: 'sala-d', partida: 1, asientos: cuatro, cpu: new Set([0]) };
+  e.abandono(sala, 0);
+  assert.equal(e.resumen(1).partidas, 4);
+  e.alTerminar(sala, { puesto: [1, 2, 3, 4] }, cuatro);
+  assert.equal(e.resumen(1).victorias, 2, 'sigue siendo derrota aunque el asiento de la CPU gane');
+  assert.equal(e.resumen(1).porPuesto[3], 1);
 });
 
 test('rutas: POST guarda el resultado local de la cuenta y GET /api/isla/ranking responde', async (t) => {

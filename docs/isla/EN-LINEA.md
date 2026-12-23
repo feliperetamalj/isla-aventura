@@ -48,7 +48,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   emulado pone su reposo, `wiimote.cpp`; el puntero queda donde estaba) y tiene **60 s** para volver (`il.snap`); si no, abandono.
 - **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` → todas las pantallas llaman `sim.cpu(s)` en ese mismo cuadro.
   El quieto y el relevo van **después del último registro ya repartido** del asiento (si no, uno futuro, p. ej. A + 3,5 g, reactivaba
-  el canal; isla-re-astra 22-12 18:05). La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`.
+  el canal; isla-re-astra 22-12 18:05). La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`. Quien se va pierde: la
+  partida queda escrita en su perfil en el acto, en el último puesto (`estadisticas.abandono`; el resultado por consenso de después no la cambia).
 - **Final**: el rollback guarda con cada huella el resultado de ese cuadro (`sim.fin()`, se recalcula al rehacer) y la pantalla manda
   `il.fin {f, r}` con el de la primera huella avalada que lo tenga (nunca el de un cuadro predicho: un rollback podía cambiar el ganador,
   isla-re-astra 23-12, `pipeline/isla/estudio/probar_fin.mjs`); el servidor lo da por

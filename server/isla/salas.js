@@ -123,6 +123,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   function aCpu(sala, s) {
     if (sala.cpu.has(s)) return;
     sala.cpu.add(s);
+    try { estadisticas.abandono(sala, s); } catch (e) { log(`isla: no se pudo registrar: ${e.message}`); }
     repartir(sala, s, aceptar(sala, s, [trasUltimo(sala, s), 'cpu']));
     todos(sala, { t: 'il.sale', partida: sala.partida, s });
     sala.esperan.delete(s);
