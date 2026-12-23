@@ -39,7 +39,8 @@ corre 9000 cuadros por omisión; y compara con otras firmas (`E2E_REF`, por omis
 
 ## Controles del minijuego (en ampliación)
 - Hecho: un observador del DOM anota los textos de `.isla-indicacion` (indicación corta de controles de teclado/mando al empezar cada minijuego); el e2e los imprime y lo marca PENDIENTE si no vio ninguno (con el táctil de WebKit no hay).
-- Falta (cuando isla-verif56 suba la pantalla de controles de la explicación de cada minijuego y la regla fija A/B del mando por posición): comprobar su UI por control (táctil, mando, teclado, celular) y que A/B lleguen a la muestra del asiento.
+- Hecho (isla-verif56, main 42a402e1): un observador anota el texto de `.isla-guia` (la guía de controles sobre la pantalla de instrucciones de cada minijuego, `shell/guia.js`) cuando se muestra; PENDIENTE si no aparece. Y en la fase `cuatro` el mando Xbox simulado comprueba la regla fija por posición: el botón de abajo llega como A (0x800) y el de la derecha como B (0x400).
+- Falta: leer la guía por control (táctil, mando con íconos de su familia, teclado, celular) y compararla con la tabla de entrada.
 
 ## Qué mira y qué no
 - Es una prueba de funcionamiento, no de rendimiento: el ritmo real se mide con el candado `neo-iphone` en el Neo o con `?fps=1` en el teléfono de Felipe.
