@@ -2756,6 +2756,54 @@ campos de 64 bits y con desconexión fueron diez. La diferencia absoluta de
 cada campo coincidió con el desfase entre los orígenes de reloj de las dos
 instancias. Se localizaron en el DSP, Bluetooth y los mandos.
 
+**Reconexión con las marcas del DSP restauradas.** [Node, prueba de la VM]
+En una corrida de 460 cuadros con `ENTRA=380`, la tercera pantalla recibió
+el estado del 359. Coincidieron las 279 huellas comparadas entre pantallas.
+Al comparar los estados exportados de la primera y la tercera, el cuadro
+360 resultó idéntico. En el 420 difirió un byte del estado interno.
+Para identificar el campo, repetir con `DIAG=360,420 MAPA=1` y conservar
+las líneas `estado:` de ambas pantallas. La longitud de la cola IPC puede
+desplazar el inicio de la sección NAND.
+
+**Generación local de la NAND.** [Parche 8, prueba aislada en C++]
+Los primeros ocho bytes de esa sección guardan `g_generation`. Al restaurar
+un punto, `g_last_generation` conserva el máximo alcanzado. La próxima
+operación que llame a `changed()` asignará un número nuevo, incluso al
+repetir una operación con el mismo resultado.
+
+Con las rutinas del motor y una carpeta temporal vacía, guardar un punto,
+crear el archivo `temporal` y exportar la NAND produjo 38 bytes. Tras
+restaurar el punto y repetir la creación, solo cambió el primer byte
+(generación 2 a 3). Intentar borrar un archivo ausente también avanzó el
+contador. Para distinguir este caso de un cambio de partida, comparar
+las rutas, los contenidos y los descriptores abiertos de las dos pantallas.
+El ensayo explica cómo puede aparecer una diferencia de un byte. La
+atribución del cuadro 420 sigue pendiente.
+
+**Límite de restauración de la NAND.** [Mismo ensayo aislado]
+Los puntos locales guardan el número de generación. La copia de los
+archivos se conserva aparte, en `g_contents`. Al capturar una generación
+nueva, el parche 8 conserva las 64 de mayor número. Deshacer una creación
+y repetirla puede ocupar otra entrada aunque se vuelva al mismo cuadro.
+Con un punto inicial y 63 creaciones deshechas todavía se pudo volver a
+ese punto. Al capturar la siguiente generación se perdió su copia.
+
+Al importar un estado completo, `import_all` descarta los puntos anteriores
+de la receptora. Su caché de archivos sigue ocupada. Para probar el efecto,
+importar una NAND de generación 1, marcar el primer punto, crear un archivo,
+marcar otro punto y restaurar el primero. Se varió el número de generaciones
+posteriores a la 1 que ya tenía la receptora antes de importar.
+
+| Generaciones posteriores en la receptora | Parche 8 | Control con caché vaciada al importar |
+|---|---|---|
+| 0, 1, 10, 61, 62 | 5 de 5 restauraciones | 5 de 5 |
+| 63, 64, 80 | 0 de 3 restauraciones | 3 de 3 |
+
+El control vació `g_contents` solo al cargar un estado completo, justo
+antes de insertar los archivos recibidos. El límite local tras 64 cambios
+se mantuvo. Los ensayos usaron archivos sintéticos. Falta medir cuántas
+generaciones siguen en uso durante una partida con reconexión.
+
 ---
 
 #### 3.3 Verificación del archivo de una cuenta
@@ -2877,6 +2925,27 @@ Al sustituir el destino dos veces, incluso con igual fecha y tamaño,
 cada cambio de inodo produjo un aviso. Si el destino vacío quedó visible
 durante un cuadro antes del movimiento, también hubo un aviso de cero
 bytes.
+
+**Contraste del guardado web con el nativo.** En Juego libre, los registros
+de WebKit de `mg423`, `mg424`, `mg428`, `mg430`, `mg431` y `mg432` mostraron
+el regreso a `inst` y la apertura del temporal. Los seis resúmenes informaron
+743 coincidencias con la referencia de pila única. Solo conservan el
+recuento. En un ensayo sintético, `e2e-isla-verif.mjs` informó 123/123
+al sustituir la última muestra por una copia de la primera. Para verificar
+la cobertura de un tramo, exigir la misma cantidad de muestras y comparar
+cada par de cuadro y huella en el orden de la referencia.
+
+Los registros tampoco contienen los bytes del destino. Para comprobarlos,
+esperar a que termine el cuadro en curso y comprobar que el último aviso de
+`alGuardar` llegó después de iniciar el minijuego. Comparar sus 81 920 bytes
+con el archivo definitivo del nativo para el mismo guion. Si solo se observó
+el guardado inicial, falta el aviso de resultados. Para comprobar además la
+cuenta, esperar la cola de envíos y volver a leer la revisión guardada.
+
+[Node, trabajador del sitio con motor y NAND simulados] Los 27 archivos
+nativos de §3.4 llegaron intactos a `alGuardar`. El cotejo por tamaño
+y SHA-256 detectó una copia vacía, otra corta y 27 cambios de un bit
+en el último byte, fuera del intervalo cubierto por la suma del juego.
 
 [Node, motor WebAssembly y NAND temporal] En el perfil sin partida,
 el destino apareció vacío en el cuadro 307. El primer archivo válido de
