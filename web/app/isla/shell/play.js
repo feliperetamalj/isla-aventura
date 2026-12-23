@@ -15,6 +15,7 @@ import { montarTactil } from '../input/tactil.js';
 import { montarIndicacion } from '../input/indicacion.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
+import { arranqueDe, nivelMaximo } from './arranque.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
@@ -175,6 +176,7 @@ export function renderIslaPlay(app, params = {}) {
     }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
+    else if (ev.tipo === 'arranque') alArranque(ev.estado);
     else if (ev.tipo === 'red') avisoRed(ev);
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
     else if (ev.tipo === 'fin') resultadoLocal(ev);
@@ -226,6 +228,15 @@ export function renderIslaPlay(app, params = {}) {
   // el motor falló (al arrancar o en pleno juego): se detiene todo y la pantalla dice por qué; nunca pantalla negra
   // lo que ve el jugador: la primera línea del error, corta (la pila completa va en «Detalles técnicos»)
   const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].slice(0, 180);
+  // arranque directo (arranque.js): el juego entra solo a Isla y la pantalla de carga tapa el aviso, el título y el menú de Wii Party hasta el estado 2
+  // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se juega con el juego normal). Sin soporte en la build: se destapa como siempre.
+  let esperaArranque = null;
+  const quitarCarga = () => { clearTimeout(esperaArranque); esperaArranque = null; loading.remove(); };
+  function alArranque(estado) {
+    if (destroyed) return;
+    if (estado === 2) quitarCarga();
+    else if (estado >= 3) { app.toast?.('No se pudo entrar directo a Isla Aventura: sigue el juego normal.', { timeout: 6000 }); quitarCarga(); }
+  }
   let arrancado = 0;
   function fallo(err) {
     if (destroyed) return;
@@ -243,7 +254,9 @@ export function renderIslaPlay(app, params = {}) {
       if (arrancado++) { const n = nuevoLienzo(); canvas.replaceWith(n); canvas = n; }   // un lienzo ya transferido al trabajador no sirve para otro motor
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
       const [guardado] = await Promise.all([enLinea ? null : leerGuardado()]);   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
-      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
+      const miis = baseMiis(asientos);
+      const arranque = enLinea ? null : arranqueDe({ asientos, slots: miis.slots, nivel: params.nivel, maximo: nivelMaximo(guardado) });
+      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed) { motor.isla.cerrar(); return; }
       ({ isla, simulado } = motor);
@@ -253,7 +266,8 @@ export function renderIslaPlay(app, params = {}) {
       btnPausa.hidden = false; listo = true;
       conectarControles();
       caja(); enviarUi();
-      loading.remove();
+      if (arranque && motor.isla.arranque) esperaArranque = setTimeout(() => alArranque(5), 60000);   // el juego no contestó: se destapa lo que haya
+      else quitarCarga();
       isla.diag?.(); ultimoFps = antes = performance.now(); raf = requestAnimationFrame(tick);
     } catch (err) {
       if (!destroyed && err?.sinJuego) { loading.replaceChildren(h('div', { style: { position: 'absolute', inset: '0', overflow: 'auto', background: 'var(--sky-50, #f3fbff)' } }, panelConstruccion(app, asientos))); return; }
@@ -272,7 +286,7 @@ export function renderIslaPlay(app, params = {}) {
       return true;
     },
     destroy() {
-      destroyed = true; cancelAnimationFrame(raf); ro.disconnect();
+      destroyed = true; clearTimeout(esperaArranque); cancelAnimationFrame(raf); ro.disconnect();
       for (const off of offs) off?.();
       entrada.soltarTodo(); isla?.cerrar(); pausa?.destroy();
       try { screen.orientation?.unlock?.(); } catch { /* sin bloqueo */ }

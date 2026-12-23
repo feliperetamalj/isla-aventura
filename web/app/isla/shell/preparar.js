@@ -1,7 +1,7 @@
 // Isla Aventura · preparación de la partida local (1 a 4 personas), con el molde de Tanques BR y Fútbol (tanques/shell/brLocal.js,
 // fifa/shell/preparar.js): cuatro asientos, cada uno con su persona (cuenta o Mii invitado), su control (QR del celular, Wii Remote, Joy-Con,
-// mando PS/Xbox, teclado y mouse, pantalla táctil) y «Cambiar de puesto». Un asiento sin control es la CPU del propio juego: su nivel se
-// elige en el menú del juego, no aquí. Sale a `islaPlay` con { asientos: [{ humano, control, mii, nombre, slot } × 4] } (asientos.js).
+// mando PS/Xbox, teclado y mouse, pantalla táctil) y «Cambiar de puesto». Un asiento sin control es la CPU del propio juego, con el nivel que se
+// elige aquí (arranque directo: el menú del juego no se ve). Sale a `islaPlay` con { asientos: [{ humano, control, mii, nombre, slot } × 4], nivel } (asientos.js, arranque.js).
 import { h } from '../../shell/dom.js';
 import { I } from '../../shell/icons.js';
 import { topbar, toast } from '../../shell/chrome.js';
@@ -13,6 +13,7 @@ import { getPairing } from '../../shell/pairing.js';
 import { mandoPuesto, identificarAlApretar, vibrarPuesto } from '../../fifa/shell/mandoPuesto.js';
 import { controlEn, fuentesDe, normalizarAsientos, intercambiar } from '../../fifa/shell/puestos.js';
 import { ASIENTOS, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
+import { NIVELES, NIVEL_POR_OMISION, NIVEL_BASE, nivelMaximo } from './arranque.js';
 
 const CLAVE = 'wsr.isla.prep';
 const leer = () => { try { return JSON.parse(sessionStorage.getItem(CLAVE)) ?? {}; } catch { return {}; } };
@@ -36,6 +37,11 @@ const CSS = `
 .ip-cpu{margin:0}
 .ip-cambiar{justify-self:center}
 .ip-accion{display:grid;gap:var(--s3);padding:var(--s4) var(--s5);min-width:0}
+.ip-nivel{display:grid;gap:var(--s3);padding:var(--s4) var(--s5);min-width:0}
+.ip-nivel h3{font-size:1rem}
+.ip-niveles{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.ip-niveles .btn[aria-pressed=true]{box-shadow:inset 0 0 0 3px var(--sky-400)}
+.ip-niveles .btn:disabled{opacity:.45}
 .ip-resumen{margin:0;font-size:.85rem;font-weight:700;color:var(--ink-2);text-align:center;text-wrap:balance}
 .ip-jugar{width:100%;min-height:56px;font-size:1.15rem}
 .ip-jugar svg{width:22px;height:22px;margin-right:6px}
@@ -61,9 +67,10 @@ export function renderIslaPreparar(app) {
   const enPuesto = (n) => controlEn(n, fuentesDe(app));
   const g = leer();
   let asientos = Array.isArray(g.asientos) ? g.asientos : null, teclado = Number.isInteger(g.teclado) ? g.teclado : null;
+  let nivel = Number.isInteger(g.nivel) ? g.nivel : NIVEL_POR_OMISION, maximo = NIVEL_BASE;   // nivel de la CPU; maximo = hasta dónde la cuenta lo tiene desbloqueado
   let eligiendo = null, filas = [], mandos = [], tarjetas = [], cambios = [], estados = [], cpus = [];
   const sillas = () => normalizarAsientos(asientos, ASIENTOS);
-  const guardar = () => { try { sessionStorage.setItem(CLAVE, JSON.stringify({ asientos: sillas(), teclado })); } catch { /* modo privado */ } };
+  const guardar = () => { try { sessionStorage.setItem(CLAVE, JSON.stringify({ asientos: sillas(), teclado, nivel })); } catch { /* modo privado */ } };
   const u = () => app.user ?? {};
   const persona = (slot) => (slot === 1 ? { tipo: 'propio', nombre: u().name || u().username || 'Jugador 1', mii: u().mii ?? null, username: u().username ?? null } : jugadorLocal(app, slot));
   const armar = () => armarAsientos({ sillas: sillas(), enPuesto, teclado, tactil, persona });
@@ -110,6 +117,9 @@ export function renderIslaPreparar(app) {
     clearTimeout(t.__ident); t.__ident = setTimeout(() => t.removeAttribute('data-ident'), 900);
   }
 
+  // «Nivel de habilidad de los rivales»: el juego lo pregunta en su menú, que el arranque directo se salta (arranque.js). Solo si queda alguna CPU.
+  const botonesNivel = NIVELES.map((n, i) => h('button.btn.btn--light.btn--small', { type: 'button', 'data-nivel': String(i), onclick: () => { nivel = i; sound.play('decide'); guardar(); pintar(); } }, n));
+  const nivelEl = h('div.panel.ip-nivel', { 'data-isla-nivel': '' }, h('h3', 'Nivel de los rivales'), h('div.ip-niveles', { role: 'group', 'aria-label': 'Nivel de habilidad de los rivales' }, ...botonesNivel));
   const resumen = h('p.ip-resumen', { 'aria-live': 'polite', 'data-isla-resumen': '' });
   function pintar() {
     // un control que llega al asiento del teclado lo desplaza (el teclado no se suma solo ni pisa a un control)
@@ -129,6 +139,9 @@ export function renderIslaPreparar(app) {
       mandos[i].pintar();
     });
     resumen.textContent = resumenAsientos(a);
+    nivelEl.hidden = a.every((x) => x.humano);
+    if (nivel > maximo) nivel = maximo;
+    botonesNivel.forEach((b, i) => { b.disabled = i > maximo; b.setAttribute('aria-pressed', String(i === nivel)); b.title = i > maximo ? 'Se abre jugando' : ''; });
   }
 
   function jugar() {
@@ -138,7 +151,7 @@ export function renderIslaPreparar(app) {
       return tarjetas[0]?.querySelector('[data-teclado]:not([hidden])')?.focus({ preventScroll: false });
     }
     sound.play('decide');
-    app.go('islaPlay', { asientos: a });
+    app.go('islaPlay', { asientos: a, nivel });
   }
   const boton = h('button.btn.ip-jugar', { type: 'button', 'data-isla-jugar': '', onclick: jugar }, h('span', { svg: I.play, 'aria-hidden': 'true' }), 'Jugar');
 
@@ -146,11 +159,13 @@ export function renderIslaPreparar(app) {
     h('div.ip',
       h('div.ip-principal',
         h('section.panel.ip-bloque', { 'aria-label': 'Los asientos' }, h('h2', 'Los cuatro asientos'),
-          h('p.ip-nota', 'Se juega de 1 a 4. Cada persona usa su control; los asientos sin control los juega la CPU del propio juego, con el nivel que se elija en su menú.')),
+          h('p.ip-nota', 'Se juega de 1 a 4. Cada persona usa su control; los asientos sin control los juega la CPU del propio juego, con el nivel que elijas aquí.')),
         lista),
-      h('aside.ip-lado', { 'aria-label': 'La partida y Jugar' }, h('div.panel.ip-accion', resumen, boton))));
+      h('aside.ip-lado', { 'aria-label': 'La partida y Jugar' }, nivelEl, h('div.panel.ip-accion', resumen, boton))));
   construir();
   pintar();
+  // los niveles Experto y Maestro se abren jugando (guardado de la cuenta)
+  app.api?.islaGuardado?.().then((j) => { if (j?.datos) { maximo = nivelMaximo(Uint8Array.from(atob(j.datos), (c) => c.charCodeAt(0))); pintar(); } }).catch(() => {});
   // un control que se une o un Wii Remote no siempre avisa por pairing: se mira cada 250 ms; al apretar un botón, su tarjeta brilla
   const offP = P.on(pintar), reloj = setInterval(pintar, 250);
   const offIdent = identificarAlApretar(app, (slot) => { brillar(tarjetas[sillas().indexOf(slot)]); vibrarPuesto(app, slot); }, { pausa: 1200 });
