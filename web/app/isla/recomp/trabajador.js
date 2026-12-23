@@ -1,13 +1,17 @@
 // Isla Aventura (GPL-3.0) · trabajador que corre wiiparty-recomp en WebAssembly (docs/isla/RECOMP.md § Interfaz).
 // El juego lee el disco de forma síncrona: por eso vive en un trabajador, con los archivos del disco y los wasm de cada REL como archivos
 // perezosos (XHR síncrono, permitido en trabajadores) y el dibujo en un OffscreenCanvas (WebGL2, video_web.cpp).
-// Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, huella, guardar, restaurar, olvidarAntes.
+// Sin WebGL2 en el trabajador, el dibujo va a un lienzo grabador cuyas llamadas GL se mandan a la página con cada respuesta
+// (../gx/gl-remoto.js).
+// Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, huella, guardar, restaurar, olvidarAntes.
+import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
 let M = null;
 let entradaPtr = 0;
 let audioPtr = 0;
+let grabador = null;
 
 function carpeta(ruta) {
   let dir = '';
@@ -39,7 +43,8 @@ function audio() {
 }
 
 const acciones = {
-  async iniciar({ base, disco, lista, rels, env, canvas, sesion }) {
+  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion }) {
+    if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     for (const ruta of lista) perezoso('disc/' + ruta, disco + ruta);
@@ -67,7 +72,7 @@ const acciones = {
     const transferir = pcm.map((p) => p.buffer);
     // captura del lienzo en la misma tarea del cuadro (sin preserveDrawingBuffer, después se borra): solo para pruebas
     let png = null;
-    const gl = captura && M.canvas ? M.canvas.getContext('webgl2') : null;   // el mismo contexto que usa el runtime
+    const gl = captura && M.canvas && !grabador ? M.canvas.getContext('webgl2') : null;   // el mismo contexto que usa el runtime
     if (gl) {
       const { width: w, height: h } = M.canvas;
       const rgba = new Uint8Array(w * h * 4);
@@ -78,7 +83,12 @@ const acciones = {
       png = { w, h, rgba: rgba.buffer };          // RGBA de abajo hacia arriba
       transferir.push(rgba.buffer);
     }
-    return { ms, pcm, tasa: M._wp_audio_tasa(), png, transferir };
+    return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, transferir };
+  },
+  tamano: ({ ancho, alto }) => {
+    if (grabador) grabador.tamano(ancho, alto);
+    else if (M.canvas) { M.canvas.width = ancho; M.canvas.height = alto; }
+    return {};
   },
   huella: () => ({ huella: huella() }),
   guardar: () => ({ punto: M._wp_guardar() }),
@@ -89,6 +99,10 @@ const acciones = {
 onmessage = async ({ data }) => {
   try {
     const { transferir = [], ...r } = await acciones[data.tipo](data);
+    if (grabador) {   // lo que se grabó en esta llamada (cuadro, iniciar, restaurar…) va con la respuesta
+      const g = grabador.tomar();
+      if (g.cmds.length) { r.grabacion = { cmds: g.cmds }; transferir.push(...g.transferir); }
+    }
     postMessage({ id: data.id, ok: true, ...r }, transferir);
   } catch (e) {
     postMessage({ id: data.id, ok: false, error: String(e?.stack ?? e) });
