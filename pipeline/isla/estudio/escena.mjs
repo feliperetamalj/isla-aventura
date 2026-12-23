@@ -48,6 +48,46 @@ export function leerEscena(leer) {
   return { escena, mg, tipo, roles: roles(tipo, grupos) };
 }
 
+// RELEVO-RE. La BSS y los objetos pueden cambiar de dirección en cada enlace.
+export function leerArranque(leer) {
+  const escena = leerEscena(leer)?.escena;
+  if (escena !== 'boot' && escena !== 'menu') return null;
+  const u32 = p => leer(p, 4) >>> 0;
+  const rel = u32(u32(u32(0x802f5d9c)) + 12);
+  if (!enRam(rel, 20) || u32(rel) !== (escena === 'boot' ? 1 : 3)) return null;
+  const tabla = u32(rel + 16);
+  if (!enRam(tabla, 0x38)) return null;
+  const seccion = i => (u32(tabla + 8 * i) & ~1) >>> 0;
+  const datos = seccion(5), bss = seccion(6);
+  if (escena === 'boot') {
+    const codigo = seccion(1);
+    if (!enRam(codigo, 4) || !enRam(datos, 0x98) || !enRam(bss, 4)) return null;
+    const tarea = u32(bss);
+    if (!enRam(tarea, 0x1c0) || u32(tarea) !== datos + 0x88 ||
+        u32(datos + 0x94) !== codigo) return null;
+    const marca = tarea + 0x1b8, pulsado = leer(marca, 1);
+    return pulsado <= 1 ? { escena, marca, pulsado } : null;
+  }
+  if (!enRam(datos, 0x6d94) || !enRam(bss, 12)) return null;
+  const tarea = u32(bss + 8);
+  if (!enRam(tarea, 0x1c0) || u32(tarea) !== datos + 0x68) return null;
+  const gestor = u32(tarea + 0x1bc);
+  if (!enRam(gestor, 0x220) || u32(gestor) !== datos + 0x128) return null;
+  const pantalla = u32(gestor + 0x1f0), objeto = u32(gestor + 0x1f4);
+  if (!enRam(objeto, 0x398)) return null;
+  const virtual = u32(objeto);
+  if (virtual < datos || virtual + 0x330 > datos + u32(tabla + 44)) return null;
+  if (pantalla === 1 && virtual !== datos + 0x22f8) return null;
+  if (pantalla === 2 && virtual !== datos + 0x1d08) return null;
+  const estado = { escena, pantalla, fase: u32(objeto + 0x37c), eleccion: u32(objeto + 0x33c) | 0 };
+  if (pantalla === 7) {
+    if (!enRam(objeto, 0x3d0) || virtual !== datos + 0x6d90) return null;
+    estado.mascara = leer(objeto + 0x39c, 1);
+    estado.consecutivos = u32(objeto + 0x3a0);
+  }
+  return estado;
+}
+
 // MAPA §6.2. Tras los resultados, estado 2 y ronda 0 identifican otra introducción.
 // Ni la presencia del diálogo ni un byte de retorno aislado acreditan una escritura.
 export function leerCierre(leer) {
