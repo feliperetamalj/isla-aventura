@@ -1,0 +1,1023 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp. Licencia: GPL-3.0. ACUMULADO sobre el árbol unapila de isla-recomp (bfcd4ea):
+incluye el parche 9 de esta carpeta (4–9) más lo nuevo:
+- arranque directo en Isla Aventura (engine/src/core/arranque.cpp; secuencia hallada por isla-astra, docs/isla/RELEVO-RE.md):
+  - wp_arranque(humanos, nivel, mii[4]) antes del primer cuadro y wp_arranque_estado() (0 sin pedido, 1 esperando, 2 hecho; 3 llegó
+    fuera de lugar, 4 nivel no habilitado, 5 Mii inválido: en 3–5 sigue el título normal). El pedido va en el estado del rollback.
+  - aviso de la correa (boot.rel): en el límite de cuadro, tarea+0x1b8 = 1 una vez (la pulsación ya hecha, sin botones en WPAD).
+  - en call_module_function, la primera llamada virtual a menu@8030e5c0 (tarea de carga en fase 3) hace con las rutinas del juego el
+    modo 0, total/humanos/canales, el Mii de cada humano, el nivel y el sorteo de la CPU, y termina en 802fe0c0 con la vuelta del
+    despachador (si cede el hilo, la pila única lo reanuda); no encola el título. La tarea exterior empuja mr001.
+  - sin título no existe la transición del gestor de pantallas del menú (gestor+0x210): al descargarse el menú, sus dos llamadas
+    virtuales sobre la transición nula (80309bc0) no hacen nada.
+  - en el código de un REL el LR es «sección << 24 | desplazamiento» (recomp_rel).
+
+diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
+index 603fceb..c012434 100644
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -44,6 +44,7 @@ add_library(wp_engine STATIC
+     src/core/vclock.cpp
+     src/core/determinism.cpp
+     src/core/state.cpp
++    src/core/arranque.cpp
+     src/platform/png.cpp
+     src/platform/save_backup.cpp
+     src/platform/screenshot.cpp
+diff --git a/engine/include/wp/state.h b/engine/include/wp/state.h
+index a26278b..b7ee36c 100644
+--- a/engine/include/wp/state.h
++++ b/engine/include/wp/state.h
+@@ -8,12 +8,18 @@
+ #include <vector>
+ 
+ #include "wp/cpu.h"
++#include "wp/vclock.h"
+ 
+ // Rollback snapshots (isla ESTADO-WASM, WP_PAGE_LOG): a point at each frame boundary (single host stack: nothing of the guest on the
+ // host stack there). Guest memory is restored from an undo log of 4 KB pages copied before their first write after a point; the
+ // rest of the runtime is serialized whole at each point by the subsystems registered here.
+ namespace wp::state {
+ 
++// instants of the virtual clock travel as nanoseconds from its origin (each instance has its own origin: absolute time_points would
++// not survive an export to another screen)
++#define WP_STATE_TIME(w, tp) (w).value(::wp::vclock::ns_of(tp))
++#define WP_LOAD_TIME(r, tp) do { int64_t wp_ns_; (r).value(wp_ns_); (tp) = ::wp::vclock::time_point_of_ns(wp_ns_); } while (0)
++
+ struct Writer {
+     std::vector<uint8_t>& out;
+     void bytes(const void* data, size_t size) {
+@@ -66,6 +72,9 @@ struct Reader {
+     }
+ };
+ 
++// true while export_all serializes: subsystems that keep data outside the snapshot (NAND files) write it whole
++extern bool g_full;
++
+ using SaveFunction = void (*)(Writer&);
+ using LoadFunction = void (*)(Reader&);
+ 
+@@ -83,11 +92,16 @@ void rewind(Cpu& c, uint32_t id);
+ // free the points older than `id` (no rollback before it any more)
+ void forget_before(uint32_t id);
+ 
++// the whole state (runtime + MEM1 + MEM2), for a screen that joins or resyncs; importing drops every point (begin() again)
++void export_all(Cpu& c, std::vector<uint8_t>& out);
++void import_all(Cpu& c, const uint8_t* data, size_t size);
++
+ struct Statistics {
+     size_t points;
+     size_t logged_pages;
+     size_t runtime_bytes;
+ };
+ Statistics statistics();
++void describe(Cpu& c);
+ 
+ }
+diff --git a/engine/src/app/main.cpp b/engine/src/app/main.cpp
+index 2b2543a..476eae7 100644
+--- a/engine/src/app/main.cpp
++++ b/engine/src/app/main.cpp
+@@ -199,14 +199,15 @@ int run_prepared(int timeout_seconds, uint32_t entry) {
+             if (hash == hashes[i]) {
+                 equal++;
+             } else if (equal == i) {
+-                std::printf("rollback: frame %u differs after rewind (%016llx vs %016llx)\n", before + i + 1, (unsigned long long)hash, (unsigned long long)hashes[i]);
++                std::fprintf(stderr, "rollback: frame %u differs after rewind (%016llx vs %016llx)\n", before + i + 1, (unsigned long long)hash, (unsigned long long)hashes[i]);
+             }
+             wp::state::mark(cpu);
+         }
+-        std::printf("rollback: %u/%u frames equal; %zu points, %zu logged pages (%.1f per frame), runtime %zu B, mark %.3f ms/frame, rewind %.3f ms, run %.1f ms/frame\n",
++        std::fprintf(stderr, "rollback: %u/%u frames equal; %zu points, %zu logged pages (%.1f per frame), runtime %zu B, mark %.3f ms/frame, rewind %.3f ms, run %.1f ms/frame\n",
+                     equal, frames, stats.points, pages, frames ? double(pages) / frames : 0.0, stats.runtime_bytes, frames ? marking / frames : 0.0,
+                     std::chrono::duration<double, std::milli>(t2 - t1).count(), frames ? std::chrono::duration<double, std::milli>(t1 - t0).count() / frames : 0.0);
+-        return 0;
++        std::fflush(stderr);
++        std::_Exit(0);   // the runtime's detached threads would terminate a normal exit
+     }
+ #endif
+     wp::run_single_stack(cpu, entry);
+diff --git a/engine/src/app/wasm_api.cpp b/engine/src/app/wasm_api.cpp
+index f82080b..ec313d1 100644
+--- a/engine/src/app/wasm_api.cpp
++++ b/engine/src/app/wasm_api.cpp
+@@ -8,6 +8,9 @@
+ #include <string>
+ 
+ #include "wp/cpu.h"
++#include <cstring>
++#include "wp/frame_input.h"
++#include "wp/memory.h"
+ #include "wp/determinism.h"
+ #include "wp/runtime.h"
+ #include "wp/state.h"
+@@ -17,11 +20,16 @@
+ int prepare(const std::string& extracted, std::string nand_root, uint32_t& entry);
+ 
+ namespace {
++// entrada del sitio por asiento (muestra de 15 B del formato .wpin); la toma el próximo retrace (como el parche 0007 de isla-recomp)
++wp::frame_input::Packed g_entrada[wp::frame_input::kChannels];
+ wp::Cpu g_cpu{};
+ uint32_t g_entry = 0;
+ bool g_marking = false;
++uint8_t* g_exportado = nullptr;
+ }
+ 
++namespace wp::arranque { void antes_del_cuadro(); }   // arranque directo en Isla Aventura (core/arranque.cpp)
++
+ extern "C" {
+ 
+ // disc files under `extracted` (sys/ and files/ of the game partition), NAND under `nand`; 0 if it went well
+@@ -31,11 +39,40 @@ EMSCRIPTEN_KEEPALIVE int wp_iniciar(const char* extracted, const char* nand) {
+     }
+     wp::video::start();
+     wp::init_threads(g_cpu);
++    for (uint32_t canal = 0; canal < wp::frame_input::kChannels; canal++) {
++        wp::frame_input::set_remote_source(canal, [](uint64_t, uint32_t c, wp::frame_input::Packed& out) {
++            out = g_entrada[c];
++            return true;
++        });
++    }
+     return 0;
+ }
+ 
++// muestra del asiento `canal` (15 B) o nullptr = desconectado; la usa el próximo retrace
++EMSCRIPTEN_KEEPALIVE void wp_entrada(uint32_t canal, const uint8_t* muestra) {
++    if (canal >= wp::frame_input::kChannels) {
++        return;
++    }
++    if (muestra) {
++        std::memcpy(g_entrada[canal].bytes, muestra, wp::frame_input::kPackedSize);
++    } else {
++        g_entrada[canal] = wp::frame_input::Packed{};
++    }
++}
++
++// memoria de la Wii para el sitio (relevo por la CPU, MAPA § 7.1): lectura big endian de 1, 2 o 4 bytes, y escritura de un byte por wr8,
++// así entra en el registro de páginas del rollback
++EMSCRIPTEN_KEEPALIVE uint32_t wp_leer(uint32_t direccion, uint32_t bytes) {
++    return bytes == 1 ? wp::rd8(direccion) : bytes == 2 ? wp::rd16(direccion) : wp::rd32(direccion);
++}
++
++EMSCRIPTEN_KEEPALIVE void wp_escribir8(uint32_t direccion, uint32_t valor) {
++    wp::wr8(direccion, static_cast<uint8_t>(valor));
++}
++
+ // runs the guest until the first poll after the next retrace
+ EMSCRIPTEN_KEEPALIVE void wp_cuadro() {
++    wp::arranque::antes_del_cuadro();   // arranque directo en Isla Aventura (core/arranque.cpp)
+     wp::run_frame(g_cpu, g_entry);
+ }
+ 
+@@ -53,6 +90,28 @@ EMSCRIPTEN_KEEPALIVE void wp_restaurar(uint32_t id) {
+     wp::state::rewind(g_cpu, id);
+ }
+ 
++// estado completo (runtime + MEM1 + MEM2) para quien entra o se resincroniza: wp_exportar() deja los bytes en wp_exportado()/wp_exportado_tam()
++EMSCRIPTEN_KEEPALIVE uint32_t wp_exportar() {
++    static std::vector<uint8_t> buffer;
++    wp::state::export_all(g_cpu, buffer);
++    g_exportado = buffer.data();
++    return static_cast<uint32_t>(buffer.size());
++}
++
++EMSCRIPTEN_KEEPALIVE uint8_t* wp_exportado() {
++    return g_exportado;
++}
++
++// carga un estado exportado; borra los puntos (el próximo wp_guardar empieza de nuevo)
++EMSCRIPTEN_KEEPALIVE void wp_importar(const uint8_t* datos, uint32_t tam) {
++    wp::state::import_all(g_cpu, datos, tam);
++    g_marking = false;
++}
++
++EMSCRIPTEN_KEEPALIVE void wp_estado_mapa() {
++    wp::state::describe(g_cpu);
++}
++
+ // no rollback before `id` any more: frees the older points
+ EMSCRIPTEN_KEEPALIVE void wp_olvidar_antes(uint32_t id) {
+     wp::state::forget_before(id);
+diff --git a/engine/src/audio/audio.cpp b/engine/src/audio/audio.cpp
+index 7951aa6..6ff921b 100644
+--- a/engine/src/audio/audio.cpp
++++ b/engine/src/audio/audio.cpp
+@@ -69,8 +69,8 @@ struct SpeakerChannel {
+ SpeakerChannel g_speakers[kSpeakerChannels];
+ uint32_t g_source_rate = 32000;
+ #ifdef WP_PAGE_LOG
+-state::Subsystem g_state("audio", [](state::Writer& w) { w.value(g_last); w.value(g_samples); w.value(g_source_rate); },
+-                         [](state::Reader& r) { r.value(g_last); r.value(g_samples); r.value(g_source_rate); });
++state::Subsystem g_state("audio", [](state::Writer& w) { WP_STATE_TIME(w, g_last); w.value(g_samples); w.value(g_source_rate); },
++                         [](state::Reader& r) { WP_LOAD_TIME(r, g_last); r.value(g_samples); r.value(g_source_rate); });
+ #endif
+ bool muted() {
+     static const settings::LiveFlag value("audio.mute", "WP_MUTE");
+diff --git a/engine/src/audio/dsp.cpp b/engine/src/audio/dsp.cpp
+index 02a1942..5940821 100644
+--- a/engine/src/audio/dsp.cpp
++++ b/engine/src/audio/dsp.cpp
+@@ -190,6 +190,16 @@ bool same_writes(const std::vector<MemoryWrite>& a, const std::vector<MemoryWrit
+ }
+ 
+ TranslatedFunction g_translated = nullptr;
++uint32_t g_code_crc = 0;   // checksum of the loaded microcode (CodeLoaded); travels in the state: an imported state may bring other code
++
++void select_code(uint32_t crc) {
++    g_translated = nullptr;
++    for (size_t i = 0; i < g_translated_code_count && !g_force_interpreter; i++) {
++        if (g_translated_code[i].checksum == crc) {
++            g_translated = g_translated_code[i].function;
++        }
++    }
++}
+ 
+ bool load_rom(RomBlob rom, uint16_t* words, size_t count) {
+     if (rom.size != count * 2) {
+@@ -234,11 +244,16 @@ void load_state(std::vector<uint8_t>& buffer) {
+ }
+ 
+ #ifdef WP_PAGE_LOG
++bool create_core();
++
+ state::Subsystem g_state("dsp",
+     [](state::Writer& w) {
+         w.value(g_started); w.value(g_control); w.value(g_aram_info); w.value(g_aram_mode); w.value(g_aram_refresh);
+-        w.value(g_aram_dma); w.value(g_audio_dma); w.value(g_owed); w.value(g_last_update);
+-        w.value(g_code_loaded.load()); w.value(g_native.load());
++        AudioDma audio_dma = g_audio_dma;   // its instants go below as ns: zeroed here, so two equal states give equal bytes
++        audio_dma.next_block = audio_dma.clock = audio_dma.last_call = Clock::time_point{};
++        w.value(g_aram_dma); w.value(audio_dma); w.value(g_owed); WP_STATE_TIME(w, g_last_update);
++        WP_STATE_TIME(w, g_audio_dma.next_block); WP_STATE_TIME(w, g_audio_dma.clock); WP_STATE_TIME(w, g_audio_dma.last_call);
++        w.value(g_code_loaded.load()); w.value(g_native.load()); w.value(g_code_crc);
+         bool core = g_core != nullptr;
+         w.value(core);
+         if (core) {
+@@ -247,16 +262,24 @@ state::Subsystem g_state("dsp",
+     },
+     [](state::Reader& r) {
+         r.value(g_started); r.value(g_control); r.value(g_aram_info); r.value(g_aram_mode); r.value(g_aram_refresh);
+-        r.value(g_aram_dma); r.value(g_audio_dma); r.value(g_owed); r.value(g_last_update);
++        r.value(g_aram_dma); r.value(g_audio_dma); r.value(g_owed); WP_LOAD_TIME(r, g_last_update);
++        WP_LOAD_TIME(r, g_audio_dma.next_block); WP_LOAD_TIME(r, g_audio_dma.clock); WP_LOAD_TIME(r, g_audio_dma.last_call);
+         bool loaded, native, core;
+-        r.value(loaded); r.value(native); r.value(core);
++        uint32_t crc;
++        r.value(loaded); r.value(native); r.value(crc); r.value(core);
+         g_code_loaded = loaded;
+         g_native = native;
+         if (core) {
+             std::vector<uint8_t> buffer;
+             r.values(buffer);
+-            if (g_core) {
++            if (g_core || create_core()) {
+                 load_state(buffer);
++                if (crc != g_code_crc) {   // the restore skips CodeLoaded: pick the recompiled code and the idle analysis here
++                    g_code_crc = crc;
++                    g_core->DSPState().SetIRAMCRC(crc);
++                    select_code(crc);
++                    g_core->DSPState().GetAnalyzer().Analyze(g_core->DSPState());
++                }
+             }
+         }
+     });
+@@ -579,28 +602,35 @@ void report(Clock::time_point now) {
+     g_statistics.since = now;
+ }
+ 
+-void start() {
+-    if (g_started) {
+-        return;
+-    }
+-    g_started = true;
++// the core with its ROMs, reset (also for a state imported into an instance whose game has not started the DSP yet)
++bool create_core() {
+     DSP::DSPInitOptions options;
+     options.core_type = DSP::DSPInitOptions::CoreType::Interpreter;
+     if (!load_rom(instruction_rom(), options.irom_contents.data(), options.irom_contents.size()) ||
+         !load_rom(coefficient_rom(), options.coef_contents.data(), options.coef_contents.size())) {
+         std::fprintf(stderr, "DSP ROMs missing from the executable resources\n");
+-        return;
++        return false;
+     }
+     DSP::DSPCore* core = new DSP::DSPCore();
+     if (!core->Initialize(options)) {
+         std::fprintf(stderr, "DSP core failed to initialize\n");
+-        return;
++        return false;
+     }
+     core->Reset();
+     DSP::InitInstructionTable();
+     g_core = core;
+-    g_last_update = vclock::now();
+     audio::start_output();
++    return true;
++}
++
++void start() {
++    if (g_started) {
++        return;
++    }
++    g_started = true;
++    if (create_core()) {
++        g_last_update = vclock::now();
++    }
+ }
+ 
+ void do_aram_dma() {
+@@ -914,12 +944,8 @@ void CodeLoaded(DSPCore& dsp, const u8* pointer, size_t size) {
+         crc = (crc * 31) ^ pointer[i];
+     }
+     state.SetIRAMCRC(crc);
+-    wp::dsp::g_translated = nullptr;
+-    for (size_t i = 0; i < wp::dsp::g_translated_code_count && !wp::dsp::g_force_interpreter; i++) {
+-        if (wp::dsp::g_translated_code[i].checksum == crc) {
+-            wp::dsp::g_translated = wp::dsp::g_translated_code[i].function;
+-        }
+-    }
++    wp::dsp::g_code_crc = crc;
++    wp::dsp::select_code(crc);
+     if (wp::dsp::g_log) {
+         std::fprintf(stderr, "DSP code loaded, %zu bytes, checksum %08x\n", size, crc);
+     }
+diff --git a/engine/src/core/arranque.cpp b/engine/src/core/arranque.cpp
+new file mode 100644
+index 0000000..7a2375a
+--- /dev/null
++++ b/engine/src/core/arranque.cpp
+@@ -0,0 +1,177 @@
++// Isla Aventura (isla-vm, GPL-3.0): arranque directo en Isla Aventura, sin aviso, título ni menú de Wii Party, con los jugadores, Mii y
++// nivel que preparó el sitio. Secuencia hallada por isla-astra (docs/isla/RELEVO-RE.md § Arranque directo, probar_arranque.py): una sola
++// vez, en la llamada virtual a menu@8030e5c0 (tarea de carga, fase 3, vuelta a 80303a58) que encolaría el título, se hacen con las
++// propias rutinas del juego los pasos 1–5 (modo, asientos, Mii, nivel, 802fe0c0) y se vuelve al despachador sin encolarlo. La tarea
++// exterior 802f8a40 consume el bit 0 y empuja mr001 sola (paso 6). Direcciones del menú en la disposición del MAPA (sección 1 en
++// 0x802f8900); se reubican con la sección 1 enlazada.
++#include <cstdint>
++#include <cstdio>
++
++#include "wp/cpu.h"
++#include "wp/memory.h"
++#include "wp/state.h"
++
++namespace wp::arranque {
++namespace {
++
++constexpr uint32_t kMenuModule = 3, kMapaSeccion1 = 0x802f8900;
++constexpr uint32_t kEntrada = 0x8030e5c0, kVuelta = 0x80303a58, kOpciones = 0x8038b860, kQuitarPantalla = 0x80304c10;
++
++struct Pedido {
++    uint32_t armado = 0;   // 1 = esperando la llamada; después, el resultado (Estado)
++    uint32_t humanos = 0;
++    uint32_t nivel = 0;
++    uint32_t mii[4] = {};   // id de cada humano: 0x10000 + j invitado j; si no, ranura (u16) de la base RFL del sitio | 0x80000000
++    uint32_t correa = 0;    // 1 cuando ya se marcó la pulsación del aviso de la correa
++};
++Pedido g_pedido;
++
++enum Estado : uint32_t { kEsperando = 1, kHecho = 2, kFueraDeLugar = 3, kNivelNoHabilitado = 4, kMiiInvalido = 5 };
++
++state::Subsystem g_state("arranque", [](state::Writer& w) { w.value(g_pedido); }, [](state::Reader& r) { r.value(g_pedido); });
++
++uint32_t llamar(Cpu& c, uint32_t direccion, uint32_t vuelta, uint32_t a = 0, uint32_t b = 0, uint32_t d = 0) {
++    c.r[3] = a;
++    c.r[4] = b;
++    c.r[5] = d;
++    c.lr = vuelta;
++    call(c, direccion);
++    return c.r[3];
++}
++
++// id del juego para el Mii de un humano (MAPA § 8, RELEVO-RE «Mii»): índice compacto k con u16be(0x80246eb0 + 2k) == ranura
++bool id_de(uint32_t pedido, uint32_t& id) {
++    if (!(pedido & 0x80000000)) {
++        id = pedido;
++        return pedido >= 0x10000 && pedido <= 0x10005;
++    }
++    uint32_t cuantos = rd32(0x802f5e9c);
++    for (uint32_t k = 0; k < cuantos && k < 100; k++) {
++        if (rd16(0x80246eb0 + 2 * k) == (pedido & 0xffff)) {
++            id = k;
++            return true;
++        }
++    }
++    return false;
++}
++
++}  // namespace
++
++bool armado() {
++    return g_pedido.armado == kEsperando || g_pedido.armado == kHecho;
++}
++
++// en el límite de cuadro: con boot.rel (módulo 1) enlazado, su tarea del aviso de la correa recibe la pulsación ya hecha (tarea+0x1b8 = 1,
++// como un flanco en cualquier mando): conserva su segundo inicial y su salida, sin los 19 s de espera ni botones en WPAD (RELEVO-RE,
++// «Antes del menú»; verificación de leerArranque de isla-astra)
++void antes_del_cuadro() {
++    if (g_pedido.armado != kEsperando || g_pedido.correa) {
++        return;
++    }
++    uint32_t info = rd32(0x800030c8);
++    for (int i = 0; i < 64 && info >= 0x80000000 && info < 0x81800000; i++, info = rd32(info + 4)) {
++        if (rd32(info) != 1) {
++            continue;
++        }
++        uint32_t tabla = rd32(info + 0x10), codigo = rd32(tabla + 8) & ~1u, datos = rd32(tabla + 40) & ~1u, bss = rd32(tabla + 48) & ~1u;
++        uint32_t tarea = rd32(bss);
++        if (tarea < 0x80000000 || tarea >= 0x81800000 || rd32(tarea) != datos + 0x88 || rd32(datos + 0x94) != codigo) {
++            return;
++        }
++        if (rd8(tarea + 0x1b8) == 0) {
++            wr8(tarea + 0x1b8, 1);
++        }
++        g_pedido.correa = 1;
++        return;
++    }
++}
++
++// desde call: al descargarse el menú, su gestor (destructor 802f9c80) llama a 80309bc0(transición, pantalla) con la transición de
++// gestor+0x210, que crea el título; sin título es nula y su virtual +0x2c sale de la memoria baja. Sin transición no hay nada que soltar
++bool nulo(Cpu& c) {
++    return g_pedido.armado == kHecho && c.r[3] == 0 && c.lr == ((1u << 24) | (0x80309c18 - kMapaSeccion1));
++}
++
++// desde call_module_function: `info` del módulo, sección y desplazamiento del destino; true si atendió la llamada
++bool interceptar(Cpu& c, uint32_t info, uint32_t seccion, uint32_t base, uint32_t direccion) {
++    auto menu = [base](uint32_t mapa) { return base + (mapa - kMapaSeccion1); };
++    if (rd32(info) != kMenuModule || seccion != 1) {
++        return false;
++    }
++    if (g_pedido.armado == kHecho) {
++        // lo mismo con la otra virtual de 80309bc0 (+0x310 = menu@80304c10, con la pantalla de la transición nula)
++        return direccion == menu(kQuitarPantalla) && c.r[4] == 0;
++    }
++    if (direccion != menu(kEntrada)) {
++        return false;
++    }
++    uint32_t tarea = c.r[3], vuelta = c.lr, bss = rd32(rd32(info + 0x10) + 6 * 8) & ~1u;
++    // en el código de un REL el LR es «sección << 24 | desplazamiento» (recomp_rel), no la dirección enlazada
++    if (rd32(tarea + 0x37c) != 3 || vuelta != ((1u << 24) | (kVuelta - kMapaSeccion1)) || rd32(bss + 0x40) != 0x80231b18 ||
++        rd32(0x802424d4) != 1) {
++        std::fprintf(stderr, "arranque: fuera de lugar (fase %u, vuelta %08x, bss+0x40 %08x, pila %u)\n", rd32(tarea + 0x37c), vuelta,
++                     rd32(bss + 0x40), rd32(0x802424d4));
++        g_pedido.armado = kFueraDeLugar;   // otra llegada (reentrada, pila con más escenas): título normal
++        return false;
++    }
++    uint32_t h = g_pedido.humanos, nivel = g_pedido.nivel, ids[4];
++    for (uint32_t i = 0; i < h; i++) {
++        if (!id_de(g_pedido.mii[i], ids[i])) {
++            g_pedido.armado = kMiiInvalido;
++            return false;
++        }
++    }
++    uint32_t pila = c.r[1];
++    if (nivel >= rd32(menu(kOpciones) + 4 * llamar(c, 0x8000db70, vuelta))) {   // 3, 4 o 5 niveles según el desbloqueo del guardado
++        g_pedido.armado = kNivelNoHabilitado;
++        return false;
++    }
++    c.r[1] = pila - 0x40;   // marco propio en la pila del hilo: 8 bytes temporales para la identidad del Mii
++    wr32(c.r[1], pila);
++    uint32_t temporal = c.r[1] + 0x10;
++    llamar(c, 0x80007520, vuelta, 0);                                       // 1. modo 0 (Isla Aventura)
++    llamar(c, 0x80007540, vuelta, llamar(c, 0x8000e1f0, vuelta, 0));        //    categoría
++    llamar(c, menu(0x802fe550), vuelta, 0);                                 //    selección del menú
++    llamar(c, menu(0x802fd810), vuelta, 4);                                 // 2. total 4
++    llamar(c, menu(0x802fd830), vuelta, h);                                 //    humanos (y byte CPU de las 4 fichas)
++    llamar(c, menu(0x802fd8b0), vuelta, h);                                 //    canales humanos
++    for (uint32_t i = 0; i < h; i++) {                                      // 3. Mii de cada humano (ficha +0x10 y +0x14)
++        if (!llamar(c, 0x8006c680, vuelta, ids[i], temporal)) {
++            c.r[1] = pila;
++            g_pedido.armado = kMiiInvalido;   // ya escribió modo y asientos: el título normal los vuelve a pedir
++            return false;
++        }
++        llamar(c, 0x800100d0, vuelta, i, ids[i], temporal);
++    }
++    llamar(c, 0x80007700, vuelta, nivel);                                   // 4. nivel
++    if (h < 4) {
++        if (nivel >= 3) {
++            llamar(c, nivel == 3 ? 0x8000db90 : 0x8000dbd0, vuelta, 3);     //    marca del nivel nuevo elegido
++        }
++        llamar(c, menu(0x802feba0), vuelta, nivel);                         //    CPU: sortea sus Mii
++    }
++    c.r[1] = pila;
++    g_pedido.armado = kHecho;
++    // 5. 802fe0c0 al final y con la vuelta del despachador: si cede el hilo (espera el fundido), la pila única lo reanuda dentro y al
++    // terminar sigue en 80303a58, como si hubiera vuelto 8030e5c0 sin encolar el título (con el título encolado, 802fe0c0 no termina)
++    c.lr = vuelta;
++    call(c, menu(0x802fe0c0));
++    return true;
++}
++
++}  // namespace wp::arranque
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++extern "C" {
++// pide el arranque directo antes del primer cuadro (o tras restaurar un estado de antes del menú): humanos 1–4 en los asientos 0…h−1,
++// nivel 0–4 de la CPU, mii = 4 × u32 (ver Pedido)
++EMSCRIPTEN_KEEPALIVE void wp_arranque(uint32_t humanos, uint32_t nivel, const uint32_t* mii) {
++    wp::arranque::g_pedido = {1, humanos, nivel, {mii[0], mii[1], mii[2], mii[3]}, 0};
++}
++// 0 sin pedido, 1 esperando, 2 hecho, 3 llegó fuera de lugar, 4 nivel no habilitado, 5 Mii inválido (3–5: siguió el título normal)
++EMSCRIPTEN_KEEPALIVE uint32_t wp_arranque_estado() {
++    return wp::arranque::g_pedido.armado;
++}
++}
++#endif
+diff --git a/engine/src/core/determinism.cpp b/engine/src/core/determinism.cpp
+index 81aa818..10c5130 100644
+--- a/engine/src/core/determinism.cpp
++++ b/engine/src/core/determinism.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "wp/log.h"
+ #include "wp/memory.h"
++#include "wp/state.h"
+ #include "wp/vclock.h"
+ 
+ namespace wp::determinism {
+@@ -30,6 +31,36 @@ uint64_t mix(uint64_t hash, uint64_t word) {
+ constexpr size_t kPage = 4096;
+ constexpr size_t kPageCount = 0x14000000 / kPage;
+ uint8_t g_dsp_pages[kPageCount] = {};
++// the marked pages in marking order (the mask only grows): a point keeps how many there were, rewind unmarks the later ones, an
++// exported state carries the whole list. Without it a screen that imported a state or redid frames leaves other pages out of the hash
++std::vector<uint32_t> g_dsp_list;
++#ifdef WP_PAGE_LOG
++state::Subsystem g_state("dsp_pages",
++    [](state::Writer& w) {
++        w.value(static_cast<uint32_t>(g_dsp_list.size()));
++        w.value(state::g_full);
++        if (state::g_full) {
++            w.values(g_dsp_list);
++        }
++    },
++    [](state::Reader& r) {
++        uint32_t count;
++        bool full;
++        r.value(count);
++        r.value(full);
++        if (full) {
++            std::memset(g_dsp_pages, 0, sizeof g_dsp_pages);
++            r.values(g_dsp_list);
++            for (uint32_t page : g_dsp_list) {
++                g_dsp_pages[page] = 1;
++            }
++        }
++        while (g_dsp_list.size() > count) {
++            g_dsp_pages[g_dsp_list.back()] = 0;
++            g_dsp_list.pop_back();
++        }
++    });
++#endif
+ 
+ uint64_t hash_range(const uint8_t* data, size_t size) {
+     uint64_t hash = 0xCBF29CE484222325ull;
+@@ -53,7 +84,10 @@ void note_dsp_write(uint32_t physical_offset, uint32_t size) {
+         return;
+     }
+     for (uint64_t page = physical_offset / kPage; page <= (static_cast<uint64_t>(physical_offset) + size - 1) / kPage && page < kPageCount; page++) {
+-        g_dsp_pages[page] = 1;
++        if (!g_dsp_pages[page]) {
++            g_dsp_pages[page] = 1;
++            g_dsp_list.push_back(static_cast<uint32_t>(page));
++        }
+     }
+ }
+ 
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index e1daf9b..9ddc2e8 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -132,6 +132,7 @@ void deliver_decrementer(Cpu& c) {
+     g_in_interrupt = true;
+     call(c, handler);
+     g_in_interrupt = false;
++    g_poll_resume = resume;
+     restore_interrupted(c, context);
+ }
+ 
+@@ -142,7 +143,9 @@ constexpr uint32_t kEnableScheduler = 0x8013f7e0;
+ constexpr uint32_t kReschedule = 0x8013fd00;
+ 
+ void dispatch_external(Cpu& c, uint32_t index, uint32_t handler, uint32_t context) {
+-    save_interrupted(c, context, interrupted_at());
++    // the WP_POLL_AT inside the handler overwrite g_poll_resume: keep this poll's resume point for the next delivery (isla-re-astra)
++    uint32_t resume = interrupted_at();
++    save_interrupted(c, context, resume);
+     enter_exception_context(context);
+     g_in_interrupt = true;
+     c.msr &= ~kMsrExternalInterrupt;
+@@ -153,6 +156,7 @@ void dispatch_external(Cpu& c, uint32_t index, uint32_t handler, uint32_t contex
+     call(c, kEnableScheduler);
+     call(c, kReschedule);
+     g_in_interrupt = false;
++    g_poll_resume = resume;
+     restore_interrupted(c, context);
+ }
+ 
+diff --git a/engine/src/core/modules.cpp b/engine/src/core/modules.cpp
+index 944b126..99213c8 100644
+--- a/engine/src/core/modules.cpp
++++ b/engine/src/core/modules.cpp
+@@ -20,6 +20,10 @@
+ #endif
+ 
+ namespace wp {
++namespace arranque {
++bool armado();
++bool interceptar(Cpu& c, uint32_t info, uint32_t seccion, uint32_t base, uint32_t direccion);
++}
+ 
+ namespace {
+ 
+@@ -151,6 +155,9 @@ bool call_module_function(Cpu& c, uint32_t address) {
+             uint32_t size = rd32(section_table(info) + section * kSectionEntrySize + 4);
+             uint32_t base = descriptor->bases[section];
+             if (base != 0 && address >= base && address < base + size) {
++                if (arranque::armado() && arranque::interceptar(c, info, section, base, address)) {
++                    return true;
++                }
+                 const ModuleFunction* function = find_function(*descriptor, section, address - base);
+                 if (function) {
+                     function->function(c);
+diff --git a/engine/src/core/runtime.cpp b/engine/src/core/runtime.cpp
+index 8c446d6..9560a42 100644
+--- a/engine/src/core/runtime.cpp
++++ b/engine/src/core/runtime.cpp
+@@ -218,13 +218,17 @@ void start_watch(uint32_t) {}
+ void print_profile() {}
+ #endif
+ 
++namespace arranque {
++bool nulo(Cpu& c);   // core/arranque.cpp
++}
++
+ void call(Cpu& c, uint32_t address) {
+     const FunctionEntry* end = g_function_table + g_function_count;
+     const FunctionEntry* it = std::lower_bound(
+         g_function_table, end, address,
+         [](const FunctionEntry& entry, uint32_t value) { return entry.address < value; });
+     if (it == end || it->address != address) {
+-        if (!call_module_function(c, address)) {
++        if (!call_module_function(c, address) && !arranque::nulo(c)) {
+             missing_function(c, address);
+         }
+         return;
+diff --git a/engine/src/core/state.cpp b/engine/src/core/state.cpp
+index b555d3f..fd68cd7 100644
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -1,6 +1,7 @@
+ #include "wp/state.h"
+ 
+ #include <algorithm>
++#include <cstdio>
+ #include <cstdlib>
+ #include <deque>
+ 
+@@ -43,6 +44,9 @@ struct Point {
+ };
+ 
+ std::deque<Point> g_points;
++}
++bool g_full = false;
++namespace {
+ std::vector<uint8_t*> g_free_pages;
+ uint32_t g_next_id = 1;
+ uint32_t g_epoch = 0;
+@@ -155,6 +159,67 @@ void forget_before(uint32_t id) {
+     }
+ }
+ 
++constexpr uint32_t kMem1Size = 0x01800000, kMem2Base = 0x10000000, kMem2Size = 0x04000000;
++
++// hardware registers that live in guest memory between MEM1 and MEM2 (PI FIFO pointers, VI, DSP, DI/SI/EXI/AI, Hollywood and IPC):
++// the page log covers them for rollback, an exported state has to carry them too (found with a fresh instance importing a state)
++constexpr uint32_t kRegisterBlocks[] = {0x0C000000, 0x0D000000, 0x0D800000};
++constexpr uint32_t kRegisterBlockSize = 0x10000;
++
++void export_all(Cpu& c, std::vector<uint8_t>& out) {
++    std::vector<uint8_t> runtime;
++    g_full = true;
++    save_runtime(c, runtime);
++    g_full = false;
++    out.clear();
++    Writer w{out};
++    w.value(static_cast<uint32_t>(runtime.size()));
++    w.bytes(runtime.data(), runtime.size());
++    w.bytes(g_memory, kMem1Size);
++    w.bytes(g_memory + kMem2Base, kMem2Size);
++    for (uint32_t block : kRegisterBlocks) {
++        w.bytes(g_memory + block, kRegisterBlockSize);
++    }
++}
++
++void import_all(Cpu& c, const uint8_t* data, size_t size) {
++    Reader r{data, data + size};
++    uint32_t n;
++    r.value(n);
++    if (n > size) {
++        fatal_error("snapshot: bad exported state");
++    }
++    std::vector<uint8_t> runtime(n);
++    r.bytes(runtime.data(), n);
++    r.bytes(g_memory, kMem1Size);
++    r.bytes(g_memory + kMem2Base, kMem2Size);
++    for (uint32_t block : kRegisterBlocks) {
++        r.bytes(g_memory + block, kRegisterBlockSize);
++    }
++    for (Point& point : g_points) {
++        release(point);
++    }
++    g_points.clear();
++    load_runtime(c, runtime);
++    next_epoch();
++}
++
++// diagnóstico: dónde empieza y cuánto mide cada parte del estado del runtime (para leer un diff de dos estados)
++void describe(Cpu& c) {
++    std::vector<uint8_t> out;
++    Writer w{out};
++    w.value(c);
++    std::fprintf(stderr, "estado: Cpu +0x0 %zu B\n", out.size());
++    size_t inicio = out.size();
++    w.bytes(g_memory + kPhysicalSize, kLockedCacheSize);
++    std::fprintf(stderr, "estado: cache bloqueada +0x%zx %zu B\n", inicio, out.size() - inicio);
++    for (const Entry& entry : subsystems()) {
++        inicio = out.size();
++        entry.save(w);
++        std::fprintf(stderr, "estado: %s +0x%zx %zu B\n", entry.name, inicio, out.size() - inicio);
++    }
++}
++
+ Statistics statistics() {
+     Statistics s{g_points.size(), 0, g_points.empty() ? 0 : g_points.back().runtime.size()};
+     for (const Point& point : g_points) {
+diff --git a/engine/src/input/bluetooth.cpp b/engine/src/input/bluetooth.cpp
+index 6b03d90..bc9936a 100644
+--- a/engine/src/input/bluetooth.cpp
++++ b/engine/src/input/bluetooth.cpp
+@@ -169,7 +169,7 @@ state::Subsystem g_state("bluetooth",
+     [](state::Writer& w) {
+         w.value(g_events); w.value(g_acl_in); save_packets(w, g_event_queue); save_packets(w, g_acl_queue); w.values(g_completions);
+         for (const Wiimote& m : g_wiimotes) {
+-            w.value(m.baseband); w.value(m.real); w.value(m.linking); w.value(m.host_ready); w.value(m.link_deadline); w.value(m.completed_packets);
++            w.value(m.baseband); w.value(m.real); w.value(m.linking); w.value(m.host_ready); WP_STATE_TIME(w, m.link_deadline); w.value(m.completed_packets);
+             w.value(static_cast<uint32_t>(m.channels.size()));
+             for (const auto& [cid, channel] : m.channels) {
+                 w.value(cid); w.value(channel);
+@@ -180,7 +180,7 @@ state::Subsystem g_state("bluetooth",
+     [](state::Reader& r) {
+         r.value(g_events); r.value(g_acl_in); load_packets(r, g_event_queue); load_packets(r, g_acl_queue); r.values(g_completions);
+         for (Wiimote& m : g_wiimotes) {
+-            r.value(m.baseband); r.value(m.real); r.value(m.linking); r.value(m.host_ready); r.value(m.link_deadline); r.value(m.completed_packets);
++            r.value(m.baseband); r.value(m.real); r.value(m.linking); r.value(m.host_ready); WP_LOAD_TIME(r, m.link_deadline); r.value(m.completed_packets);
+             uint32_t n;
+             r.value(n);
+             m.channels.clear();
+diff --git a/engine/src/input/frame_input.cpp b/engine/src/input/frame_input.cpp
+index 07a6d3d..909a19c 100644
+--- a/engine/src/input/frame_input.cpp
++++ b/engine/src/input/frame_input.cpp
+@@ -1,3 +1,4 @@
++#include "wp/state.h"
+ #include "wp/frame_input.h"
+ 
+ #include <algorithm>
+@@ -52,6 +53,25 @@ State& state() {
+     return value;
+ }
+ 
++#ifdef WP_PAGE_LOG
++// latched samples, the current ones, and where the replay file is (rollback goes back in it too)
++state::Subsystem g_state("frame_input",
++    [](state::Writer& w) {
++        State& s = state();
++        w.value(s.ring); w.value(s.current); w.value(s.started);
++        w.value(static_cast<int64_t>(s.replay ? std::ftell(s.replay) : -1));
++    },
++    [](state::Reader& r) {
++        State& s = state();
++        r.value(s.ring); r.value(s.current); r.value(s.started);
++        int64_t position;
++        r.value(position);
++        if (s.replay && position >= 0) {
++            std::fseek(s.replay, static_cast<long>(position), SEEK_SET);
++        }
++    });
++#endif
++
+ [[noreturn]] void stop(int code, const char* format, ...) {
+     char message[256];
+     va_list arguments;
+diff --git a/engine/src/input/wiimote.cpp b/engine/src/input/wiimote.cpp
+index cc78efd..852ea42 100644
+--- a/engine/src/input/wiimote.cpp
++++ b/engine/src/input/wiimote.cpp
+@@ -119,7 +119,16 @@ struct State {
+ 
+ std::array<State, kMaxWiimotes> g_state;
+ #ifdef WP_PAGE_LOG
+-state::Subsystem g_wiimote_state("wiimote", [](state::Writer& w) { w.value(g_state); }, [](state::Reader& r) { r.value(g_state); });
++state::Subsystem g_wiimote_state("wiimote",
++    [](state::Writer& w) {
++        auto copy = g_state;   // next_report goes after as ns: zeroed here, so two equal states give equal bytes
++        for (State& s : copy) {
++            s.next_report = {};
++        }
++        w.value(copy);
++        for (const State& s : g_state) WP_STATE_TIME(w, s.next_report);
++    },
++    [](state::Reader& r) { r.value(g_state); for (State& s : g_state) WP_LOAD_TIME(r, s.next_report); });
+ #endif
+ bool g_log = std::getenv("WP_LOG_WIIMOTE") != nullptr;
+ 
+diff --git a/engine/src/ios/nand.cpp b/engine/src/ios/nand.cpp
+index f1c69bb..796cab0 100644
+--- a/engine/src/ios/nand.cpp
++++ b/engine/src/ios/nand.cpp
+@@ -14,10 +14,14 @@
+ #include <cwctype>
+ #include <filesystem>
+ #include <map>
++#include <iterator>
++#include <memory>
++#include <fstream>
+ #include <vector>
+ 
+ #include "wp/log.h"
+ #include "wp/memory.h"
++#include "wp/runtime.h"
+ #include "wp/save_backup.h"
+ #include "wp/settings.h"
+ 
+@@ -56,16 +60,114 @@ fs::path g_root;
+ std::map<int32_t, OpenFile> g_files;
+ int32_t g_next_handle = 1;
+ #ifdef WP_PAGE_LOG
++// The NAND lives in host files: rollback has to bring them back too (the save is created, written and renamed in a few frames; found by
++// isla-re-astra). Every change bumps the generation; a point keeps the generation and its contents are captured once per generation.
++struct NandEntry {
++    std::string path;
++    bool directory;
++    std::vector<uint8_t> bytes;
++};
++using NandContents = std::shared_ptr<std::vector<NandEntry>>;
++uint64_t g_generation = 1;
++uint64_t g_last_generation = 1;   // never goes back: a generation abandoned by a rewind is not reused
++std::map<uint64_t, NandContents> g_contents;
++
++NandContents capture() {
++    auto out = std::make_shared<std::vector<NandEntry>>();
++    std::error_code error;
++    for (auto it = fs::recursive_directory_iterator(g_root, error); !error && it != fs::recursive_directory_iterator(); it.increment(error)) {
++        NandEntry entry{fs::relative(it->path(), g_root, error).generic_string(), it->is_directory(error), {}};
++        if (!entry.directory) {
++            std::ifstream in(it->path(), std::ios::binary);
++            entry.bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
++        }
++        out->push_back(std::move(entry));
++    }
++    std::sort(out->begin(), out->end(), [](const NandEntry& a, const NandEntry& b) { return a.path < b.path; });
++    return out;
++}
++
++void put_back(const std::vector<NandEntry>& contents) {
++    for (auto& [handle, open] : g_files) {
++        if (open.file) {
++            std::fclose(open.file);
++            open.file = nullptr;
++        }
++    }
++    std::error_code error;
++    for (const auto& child : fs::directory_iterator(g_root, error)) {
++        fs::remove_all(child.path(), error);
++    }
++    for (const NandEntry& entry : contents) {
++        fs::path target = g_root / entry.path;
++        if (entry.directory) {
++            fs::create_directories(target, error);
++            continue;
++        }
++        fs::create_directories(target.parent_path(), error);
++        std::ofstream out(target, std::ios::binary | std::ios::trunc);
++        out.write(reinterpret_cast<const char*>(entry.bytes.data()), static_cast<std::streamsize>(entry.bytes.size()));
++    }
++}
++
++void changed() {
++    g_generation = ++g_last_generation;
++}
++#else
++void changed() {}
++#endif
++#ifdef WP_PAGE_LOG
+ state::Subsystem g_state("nand",
+     [](state::Writer& w) {
++        if (!g_contents.count(g_generation)) {
++            g_contents[g_generation] = capture();
++            while (g_contents.size() > 64) {
++                g_contents.erase(g_contents.begin());
++            }
++        }
++        w.value(state::g_full ? uint64_t{0} : g_generation);   // generations are local to each instance: an exported state is the same everywhere
++        w.value(state::g_full);
++        if (state::g_full) {
++            const auto& contents = *g_contents[g_generation];
++            w.value(static_cast<uint32_t>(contents.size()));
++            for (const NandEntry& entry : contents) {
++                w.text(entry.path); w.value(entry.directory); w.values(entry.bytes);
++            }
++        }
+         w.value(static_cast<uint32_t>(g_files.size()));
+         for (const auto& [handle, open] : g_files) {
+-            w.value(handle); w.text(open.path.string()); w.value(open.written);
++            w.value(handle); w.text(fs::relative(open.path, g_root).generic_string()); w.value(open.written);   // relative: an imported state opens its own NAND
+             w.value(static_cast<int64_t>(open.file ? std::ftell(open.file) : 0));
+         }
+         w.value(g_next_handle);
+     },
+     [](state::Reader& r) {
++        uint64_t generation;
++        bool full;
++        r.value(generation);
++        r.value(full);
++        if (full) {
++            g_contents.clear();   // the receiver's own points are gone: keep only the imported NAND, so it is never the one dropped
++            generation = ++g_last_generation;
++            auto contents = std::make_shared<std::vector<NandEntry>>();
++            uint32_t count;
++            r.value(count);
++            for (uint32_t i = 0; i < count; i++) {
++                NandEntry entry;
++                r.text(entry.path); r.value(entry.directory); r.values(entry.bytes);
++                contents->push_back(std::move(entry));
++            }
++            g_contents[generation] = contents;
++        }
++        g_last_generation = std::max(g_last_generation, generation);
++        if (full || generation != g_generation) {
++            auto it = g_contents.find(generation);
++            if (it == g_contents.end()) {
++                fatal_error("snapshot: NAND contents of that point are no longer kept");
++            }
++            put_back(*it->second);
++            g_generation = generation;
++        }
+         uint32_t n;
+         r.value(n);
+         std::map<int32_t, OpenFile> kept;
+@@ -76,12 +178,13 @@ state::Subsystem g_state("nand",
+             int64_t position;
+             r.value(handle); r.text(path); r.value(written); r.value(position);
+             auto it = g_files.find(handle);
+-            OpenFile open{nullptr, path, written};
++            OpenFile open{nullptr, g_root / path, written};
+             if (it != g_files.end() && it->second.path == open.path) {
+                 open.file = it->second.file;
+                 g_files.erase(it);
+-            } else {
+-                open.file = std::fopen(path.c_str(), "r+b");
++            }
++            if (!open.file) {
++                open.file = std::fopen(open.path.string().c_str(), "r+b");
+             }
+             if (open.file) {
+                 std::fseek(open.file, static_cast<long>(position), SEEK_SET);
+@@ -522,6 +625,7 @@ int32_t write(int32_t handle, uint32_t source, uint32_t length) {
+     int32_t written = static_cast<int32_t>(std::fwrite(host(source), 1, length, it->second.file));
+     std::fflush(it->second.file);
+     it->second.written = true;
++    changed();
+     return written;
+ }
+ 
+@@ -562,6 +666,7 @@ int32_t create_file(const std::string& path) {
+         return kInvalid;
+     }
+     std::fclose(file);
++    changed();
+     return 0;
+ }
+ 
+@@ -572,11 +677,13 @@ int32_t create_directory(const std::string& path) {
+         return kExists;
+     }
+     fs::create_directories(target, error);
++    changed();
+     return error ? kInvalid : 0;
+ }
+ 
+ int32_t remove(const std::string& path) {
+     std::error_code error;
++    changed();
+     return fs::remove_all(host_path(path), error) > 0 ? 0 : kNotFound;
+ }
+ 
+@@ -587,6 +694,7 @@ int32_t rename(const std::string& from, const std::string& to) {
+     if (error) {
+         return kNotFound;
+     }
++    changed();
+     if (inside_save(target)) {
+         save_changed();
+     }

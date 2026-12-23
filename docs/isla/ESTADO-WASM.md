@@ -149,3 +149,40 @@ reproducción/inyección por cuadro (sin grabación, ni el runtime de fibras es 
 las mismas entradas; la coma flotante del wasm es IEEE estricta (sin FMA implícito), así que debería dar lo mismo que el nativo
 salvo `std::` de matemática (sin, cos, pow: de musl en wasm, de glibc en nativo): el hash nativo y el wasm pueden diferir entre sí,
 pero los tres motores de wasm deben coincidir.
+
+## 4. Arranque directo en Isla Aventura (parche 10)
+Pedido de Felipe (23-12 10:03): al entrar, el juego arranca ya dentro del modo, sin aviso, título ni menú de Wii Party, con los
+jugadores, Mii y nivel que preparó el sitio. Secuencia hallada por isla-astra en el código del menú (`RELEVO-RE.md` § Arranque directo);
+el runtime la ejecuta con las propias rutinas del juego (`engine/src/core/arranque.cpp`, `estado/10-acumulado-4a10.patch`).
+
+**Interfaz del wasm**
+- `wp_arranque(humanos, nivel, mii)` una vez, antes del primer `wp_cuadro`. `humanos` 1–4 ocupan los asientos 0…h−1 (el sitio pone
+  primero a los humanos y usa la misma permutación en canales, Mii, resultados y red); `nivel` 0–4 de la CPU; `mii` = 4 × u32 en la
+  memoria del wasm, uno por humano: `0x10000 + j` = invitado j (0–5), o `0x80000000 | ranura` = Mii de la base RFL del sitio
+  (`baseMiis`, la ranura de su `slots`; el runtime busca el índice compacto en 0x80246eb0).
+- `wp_arranque_estado()`: 0 sin pedido, 1 esperando, 2 hecho; 3 llegó fuera de lugar, 4 nivel no habilitado en el guardado,
+  5 Mii inválido (en 3–5 el juego sigue al título normal: el sitio debe avisar y no esperar el tablero).
+- Hace falta una NAND con guardado (la semilla de la cuenta, `WP_NAND_SEMILLA`): sin archivo, el menú espera la elección del alta
+  (`save_telop`). Para una cuenta nueva, sembrar un guardado recién creado por el propio juego.
+- Dibujo y sonido: el menú y el fundido corren sin verse (~290 cuadros); conviene no dibujar ni sonar hasta que `mr001` esté
+  enlazado (escena `mr001`, o el evento `escena` de isla-recomp/isla-mandos).
+- El pedido va en el estado del rollback: una pantalla que entra con un estado exportado ya trae el arranque hecho.
+
+**Cómo lo hace**
+1. Aviso de la correa (`boot.rel`): en cada límite de cuadro mientras el pedido espera, con la tarea del aviso validada como en
+   `leerArranque` de isla-astra, `tarea+0x1b8 = 1` una vez: la pulsación ya hecha, sin botones en WPAD. Conserva el segundo inicial.
+2. En `call_module_function` (las llamadas virtuales pasan por `wp::call(c, ctr)`): la primera llamada a `menu@8030e5c0` con la tarea
+   de carga en fase 3, vuelta al despachador, `ptr(BSS+0x40) = 0x80231b18` y la pila solo con `menu`. En vez de su cuerpo, que
+   encolaría el título, hace con `wp::call`: modo 0 y categoría, `802fe550(0)`, total 4, humanos y canales, `8006c680` + `800100d0`
+   por humano (8 bytes temporales en un marco propio de la pila del hilo), nivel, marca del nivel 3/4 y sorteo de los Mii de la CPU.
+   Termina en `802fe0c0` con el LR del despachador: espera el fundido cediendo el hilo, la pila única lo reanuda y al terminar sigue
+   en el despachador. La tarea exterior del menú empuja `mr001`. En el código de un REL el LR es «sección << 24 | desplazamiento».
+3. Sin título no existe la transición del gestor de pantallas (`gestor+0x210`, la crea el título): al descargarse el menú, el
+   destructor llama a `80309bc0(transición, pantalla)` y sus dos virtuales sobre la transición nula no hacen nada.
+   (Con el cuerpo original además, el título queda vivo con su música y `802fe0c0` no termina de esperar.)
+
+**Medido** (23-12 13:01, Node, wasm u2 -O1, NAND sembrada, sin botones): tablero (`mr001`, estado 0) en el **cuadro 287** con
+1 humano nivel 2 y con 3 humanos nivel 2 (2,6–3,8 s en el Asus con carga). Al salir: modo 0, categoría 2, totales 4 y 4, humanos H,
+nivel 2 en 0x80231d78 y 0x802f5d50, `*0x802f5d4c & 0xe01 = 0x800`, fichas con canal y grupo i, CPU en los asientos ≥ H, Mii de los
+humanos los pedidos y los de la CPU sorteados de la fuente 2. Dos corridas iguales: huellas 4/4. Antes, el guion de isla-recomp
+llegaba al tablero hacia el cuadro 24 000.

@@ -73,7 +73,7 @@ export function leerWpin(b, maximo = Infinity) {
 
 export async function crearSimWasm({ js, disco, nand, preludio = null, cuadrosPreludio = 0, ventana = 240 }) {
   const crear = (await import(path.resolve(js))).default;
-  const M = await crear({ print: () => {}, printErr: (t) => { if (t.startsWith('estado:')) console.log(`  [wasm] ${t}`); } });   // solo wp_estado_mapa
+  const M = await crear({ print: () => {}, printErr: (t) => { if (t.startsWith('estado:') || t.startsWith('arranque:')) console.log(`  [wasm] ${t}`); } });   // solo wp_estado_mapa
   if (M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, nand])) throw new Error('wp_iniciar');
   const ent = M._malloc(MUESTRA * N);
   const poner = (s, b) => { if (b) { M.HEAPU8.set(b, ent + MUESTRA * s); M._wp_entrada(s, ent + MUESTRA * s); } else M._wp_entrada(s, 0); };
