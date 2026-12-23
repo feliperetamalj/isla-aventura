@@ -7,7 +7,7 @@
 //   VOLCAR=c1,c2…:<carpeta>: tras esos cuadros escribe <carpeta>/<c>/mem1.bin y mem2-90000000.bin (formato de las capturas de isla-astra).
 //   SEGUIR=N: al llegar al tablero, los 4 asientos a la CPU (relevo del MAPA § 7.1) y N cuadros más, con el estado del tablero.
 //   MIIS=1: Mii de cuenta al azar por humano con la base del sitio (web/app/isla/shell/miis.js → RFL_DB.dat), pedidos por su ranura.
-//   SEMILLA=<carpeta>: NAND sembrada (árbol title/…/wiiparty.bin), como WP_NAND_SEMILLA; sin guardado el menú espera la elección del alta.
+//   SEMILLA=<carpeta>: NAND sembrada (árbol title/…/wiiparty.bin), como WP_NAND_SEMILLA. Sin semilla, cuenta nueva: nueva = 1 (NUEVA=0/1).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +32,7 @@ const sim = await crearSimWasm({ js, disco: process.env.DISCO ?? `${os.homedir()
 const M = sim.M, leer = M._wp_leer, u32 = (p) => leer(p, 4) >>> 0, u8 = (p) => leer(p, 1) & 0xff;
 const ids = M._malloc(16);
 mii.forEach((v, i) => { M.HEAPU8[ids + 4 * i] = v & 0xff; M.HEAPU8[ids + 4 * i + 1] = (v >>> 8) & 0xff; M.HEAPU8[ids + 4 * i + 2] = (v >>> 16) & 0xff; M.HEAPU8[ids + 4 * i + 3] = v >>> 24; });
-M._wp_arranque(h, nivel, ids);
+M._wp_arranque(h, nivel, ids, +(process.env.NUEVA ?? (process.env.SEMILLA ? 0 : 1)));   // nueva: el sitio confirma el alta
 const valido = (p) => p >= 0x80000000 && p < 0x81800000;
 function escena() {   // MAPA § 4: nombre de la escena cargada (std::string de 12 B en el nodo + 4)
   const n = u32(0x802f5d9c);

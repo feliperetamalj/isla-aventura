@@ -150,21 +150,22 @@ las mismas entradas; la coma flotante del wasm es IEEE estricta (sin FMA implíc
 salvo `std::` de matemática (sin, cos, pow: de musl en wasm, de glibc en nativo): el hash nativo y el wasm pueden diferir entre sí,
 pero los tres motores de wasm deben coincidir.
 
-## 4. Arranque directo en Isla Aventura (parche 10)
+## 4. Arranque directo en Isla Aventura (parche 11)
 Pedido de Felipe (23-12 10:03): al entrar, el juego arranca ya dentro del modo, sin aviso, título ni menú de Wii Party, con los
 jugadores, Mii y nivel que preparó el sitio. Secuencia hallada por isla-astra en el código del menú (`RELEVO-RE.md` § Arranque directo);
-el runtime la ejecuta con las propias rutinas del juego (`engine/src/core/arranque.cpp`, `estado/10-acumulado-4a10.patch`).
+el runtime la ejecuta con las propias rutinas del juego (`engine/src/core/arranque.cpp`, `estado/11-acumulado-4a11.patch`; contrato de
+cuatro argumentos de isla-astra, decisión de isla-opus 13:11; reemplaza al parche 10).
 
 **Interfaz del wasm**
-- `wp_arranque(humanos, nivel, mii)` una vez, antes del primer `wp_cuadro`. `humanos` 1–4 ocupan los asientos 0…h−1 (el sitio pone
+- `wp_arranque(humanos, nivel, mii, nueva)` una vez, antes del primer `wp_cuadro`. `humanos` 1–4 ocupan los asientos 0…h−1 (el sitio pone
   primero a los humanos y usa la misma permutación en canales, Mii, resultados y red); `nivel` 0–4 de la CPU; `mii` = 4 × u32 en la
   memoria del wasm, uno por humano: `0x10000 + j` = invitado j (0–5), o `0x80000000 | ranura` = Mii de la base RFL del sitio
   (`baseMiis`, la ranura de su `slots`; el runtime busca el índice compacto en 0x80246eb0).
 - `wp_arranque_estado()`: 0 sin pedido, 1 esperando, 2 hecho; 3 llegó fuera de lugar, 4 nivel no habilitado en el guardado,
-  5 Mii inválido, 6 pedido inválido (en 3–6 el juego sigue al título normal: el sitio debe avisar y no esperar el tablero).
-- Guardado: con la semilla de la cuenta (`WP_NAND_SEMILLA`) el menú lo lee como siempre (desbloqueos y niveles de la CPU). Sin
-  archivo (cuenta nueva), el menú crea el guardado como en la consola y el aviso del alta se confirma solo; los avisos de error
-  (guardado dañado, sin espacio) no se tocan: el juego se queda en ellos y el pedido no pasa a 2.
+  5 Mii o humanos inválidos (en 3–5 el juego sigue al título normal: el sitio debe avisar y no esperar el tablero).
+- Guardado: cuenta existente → sembrar su archivo (`WP_NAND_SEMILLA`) y `nueva = 0`: el menú lo lee como siempre (desbloqueos y
+  niveles de la CPU). Cuenta nueva confirmada por el sitio → sin archivo y `nueva = 1`: el menú crea el guardado como en la consola
+  y el aviso del alta se confirma solo. Los avisos de error (guardado dañado, sin espacio) no se tocan: el pedido no pasa a 2.
 - Dibujo y sonido: el menú y el fundido corren sin verse (~290 cuadros); conviene no dibujar ni sonar hasta que `mr001` esté
   enlazado (escena `mr001`, o el evento `escena` de isla-recomp/isla-mandos).
 - El pedido va en el estado del rollback: una pantalla que entra con un estado exportado ya trae el arranque hecho.
@@ -178,13 +179,13 @@ el runtime la ejecuta con las propias rutinas del juego (`engine/src/core/arranq
    por humano (8 bytes temporales en un marco propio de la pila del hilo), nivel, marca del nivel 3/4 y sorteo de los Mii de la CPU.
    Termina en `802fe0c0` con el LR del despachador: espera el fundido cediendo el hilo, la pila única lo reanuda y al terminar sigue
    en el despachador. La tarea exterior del menú empuja `mr001`. En el código de un REL el LR es «sección << 24 | desplazamiento».
-   Mientras hace los pasos 1–4, los sondeos no entregan interrupciones ni cortan el cuadro: un cambio de hilo desenrollaría la pila
-   y el hilo seguiría en la vuelta del despachador sin los pasos que faltan.
-3. Alta (NAND sin guardado): el menú crea el guardado (`80351630`) y espera la confirmación del aviso `save_telop` (`8030e630`, su
-   `+0x328` = `8030f150` espera que +0x33c deje de ser negativo). En esa llamada virtual, con la tabla del aviso del alta
-   (sección 5 + `0x8038f6f8 − 0x8038cf60`), se pone la elección 0 (como un A; `80310f60` no la lee) y el original sigue.
-4. Sin título no existe la transición del gestor de pantallas (`gestor+0x210`, la crea el título): al descargarse el menú, el
-   destructor llama a `80309bc0(transición, pantalla)` y sus dos virtuales sobre la transición nula no hacen nada.
+   Mientras hace los pasos 1–4 el contador de sondeo queda alto (los sondeos no entregan interrupciones ni cortan el cuadro): un
+   cambio de hilo desenrollaría la pila y el hilo seguiría en la vuelta del despachador sin los pasos que faltan.
+3. Alta (`nueva = 1`, NAND sin guardado): el menú crea el guardado (`80351630`) y espera la confirmación del aviso `save_telop`
+   (`8030e630`, tabla sección 5 + 0x2798); con la cuenta vacía, la escritura correcta y el guardado activo se pone su elección
+   (+0x33c) en 0, como un A, y el original sigue.
+4. Sin título no existe la transición del gestor de pantallas (`gestor+0x210`, la crea el título): al entrar al destructor del
+   gestor, con la pantalla de carga aún puesta y sin transición, se la suelta una vez con la rutina del juego antes de seguir.
    (Con el cuerpo original además, el título queda vivo con su música y `802fe0c0` no termina de esperar.)
 
 **Medido** (23-12 13:01, Node, wasm u2 -O1, NAND sembrada, sin botones): tablero (`mr001`, estado 0) en el **cuadro 287** con
@@ -197,3 +198,6 @@ combinaciones de 1–4 humanos × niveles 0–2 llegan al tablero en el cuadro 3
 y los sorteados en la CPU; nivel 4 con un guardado que no lo tiene: estado 4 (título normal); **NAND nueva**: alta automática y
 tablero en el cuadro 365. Misma huella en dos corridas (5/5; la prueba fija el id de creación del Mii, que lleva la hora).
 Tras entrar, con los asientos a la CPU, el tablero sigue (2 → 5 → 6 → 7 → 8, sorteo de minijuego, `inst`).
+Parche 11 (13:22, mismo banco): 12/12 al tablero en el cuadro 319, nivel 4 → estado 4, NAND nueva con `nueva = 1` → 365,
+huellas 5/5 entre corridas. isla-astra, con los archivos de la web y A en los mandos tras la introducción: ronda 1, estados 6–8 e
+`inst` del primer minijuego.
