@@ -9,10 +9,10 @@ PARCHES=(
   parches/0001-emscripten-headless.patch parches/0002-tiempos-por-cuadro.patch parches/0003-null-render-load-tlut.patch
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
   fibras/1-emisor-sondeos.patch estado/2-runtime-una-pila-y-estado.patch estado/3-sondeo-intervalo.patch
-  estado/4-reanudacion-tras-manejador.patch estado/5-rollback-entrada.patch                     # isla-vm
+  parches/0007-web-entrada-y-arreglos.patch                                                      # isla-recomp (arreglos)
+  estado/8-acumulado-4a8.patch                                                                   # isla-vm (4 a 8: wp_entrada, estado, NAND)
   gl/0003-webgl2-render.patch                                                                    # isla-gx
   audio/0001-audio-anillo-wasm.patch                                                              # isla-sonido
-  parches/0007-web-entrada-y-arreglos.patch                                                      # isla-recomp
   rend/1-memoria-fija.patch                                                                      # isla-rend
   parches/0008-nand-semilla.patch                                                                # isla-recomp
 )

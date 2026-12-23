@@ -74,16 +74,18 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
 
 ## H2 · el juego en el navegador (u-web)
 - Build: `web/armar-arbol.sh` (arma el árbol con los parches del repo en orden; verificado: reproduce el compilado) +
-  `web/compilar-web.sh`. Árbol = rama isla-wasm (0001–0006) + isla-vm (fibras/1, estado/2–5) +
-  isla-gx (gl/0003) + isla-sonido (audio/0001) + 0007 (wp_entrada y arreglos) + isla-rend (rend/1-memoria-fija), en ese orden. Emscripten 7.0.5, `-O2`, pila única,
+  `web/compilar-web.sh`. Árbol (v3, 23-12) = rama isla-wasm (0001–0006) + isla-vm (fibras/1, estado/2, 3) + 0007 (arreglos) +
+  isla-vm estado/8 (acumulado 4–8: wp_entrada, wp_leer/escribir8, exportar/importar, NAND en el rollback) + isla-gx (gl/0003) +
+  isla-sonido (audio/0001) + isla-rend (rend/1-memoria-fija) + 0008, en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
 - **Instalado en el Pro** (`web/empaquetar.sh` + `~/wsr/isla/instalar-pro.sh`, SHA256SUMS verificado), recortado a lo que usa Isla
   según `pipeline/isla/estudio/catalogo.py` (isla-re-astra; DOL, REL y FST): `assets/isla/recomp/` = principal + **62 REL** (349 MB) y
   `assets/isla/disco/` = **4359 archivos** (763 MB) + manifiesto.json. Probado antes de instalar: guion de 30 000 cuadros en Chrome GPU
   con esos paquetes, **223/223 huellas = nativo**, sin 404 (tablero, minijuegos y resultados «Suerte pirotécnica»).
-- Guardado y Mii: parche 0008 `WP_NAND_SEMILLA` (probado en nativo: el juego carga el guardado sembrado); falta el lado JS
-  (`crearIsla({ archivos, alGuardar })`).
+- Guardado y Mii: `crearIsla({ archivos, alGuardar })` (fa362e05). Chrome GPU: sin semilla 15/15 = nativo y alGuardar con el
+  wiiparty.bin nuevo (81 920 B); con un guardado sembrado, la huella del cuadro 360 = la del nativo sembrado. (0008 `WP_NAND_SEMILLA`:
+  lo mismo para el nativo.) **v3 instalada en el Pro 23-12 02:35** (62 REL; 15/15 = nativo en Chrome GPU).
 - Prueba: `scripts/e2e-isla-recomp.mjs` (servidor local; la huella es la del retrace que escribe el runtime, igual que el nativo).
   Guion en español 1800 cuadros (intro → Keko Torro): **huellas = nativo 15/15 en Chrome con GPU (Windows, `CHROME=~/wsr/chrome-win.mjs`),
   en Chromium de Playwright y en WebKit de Playwright**. Imagen en Chrome con GPU = la del nativo (mismo cuadro). `wp_cuadro` p50: Chrome

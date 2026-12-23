@@ -536,6 +536,14 @@ En la ronda 9, `mg401` (Fotógrafo) tenía el módulo 59 tanto en la escena
 activa como en la cabeza de la lista. Filtrar por números de módulo a partir
 de 64 excluiría un juego válido.
 
+[Nativo, Juego libre] Al leer el REL de `mg110`, el registro de módulos
+mostró `mg411`. Al leer el de `mg111`, mostró `mg417`. Se comprobó
+que los archivos REL descomprimidos de cada par son idénticos. Las
+partidas de `mg110` y `mg411` que volvieron a instrucciones guardaron
+marcas distintas, cada una en la fila del minijuego elegido. La captura
+de `mg111` terminó antes del regreso. Para interpretar una traza, cotejar
+el nombre del archivo solicitado con la selección y el tipo de partida.
+
 1. Para una escena con nombre `mg` y tres dígitos, comprobar que el número coincide con
    `u32(0x80235d8c)`. Ese es el minijuego activo. El ID del encabezado REL es otro número.
    `wp::loaded_module_names()` toma la primera coincidencia de ID. Hay alias, incluso entre
@@ -2311,10 +2319,21 @@ a `Save_DeleteAll`, que intenta borrar también el guardado si puede abrirlo.
 Mantener la NAND temporal escribible y proteger la revisión de la cuenta
 frente a una partida reiniciada por este error.
 
-[Unicorn, 12 controles] Tras una lectura válida del guardado se simularon
-los resultados de lectura, comparación, apertura y escritura del banner.
-Se comprobó el retorno de la carga, la marca de reparación y la rama elegida
-por el menú. Las pruebas se detuvieron antes del diálogo y del borrado.
+[Unicorn, 9 recorridos] La prueba parte de una partida válida ya copiada.
+Si el banner coincide, el menú continúa sin reescribirlo. Para un banner
+diferente o ilegible se probaron los cuatro cruces entre el resultado de
+la reapertura y el de la escritura. Si la reapertura tiene éxito, el menú
+intenta borrar el banner anterior en `0x803511a8`. Con ambos resultados
+de reapertura, lo que decide el retorno es el éxito de la escritura.
+Se comprobaron también la marca de reparación y la rama elegida por el menú.
+
+**Qué pasa tras el diálogo.** [Unicorn, 7 casos con NAND simulada] Desde
+`0x80311034`, si falla la apertura de la partida, la rutina termina sin
+intentar borrar ninguno de los dos archivos. Si la abre, intenta borrar
+primero el banner cuando puede abrirlo y después la partida en `0x80350fc4`,
+incluso si falló la apertura o el borrado del banner. En este recorrido
+el resultado de la rutina depende del último borrado. La prueba intercepta
+las llamadas a la NAND y comprueba sus argumentos y el retorno al menú.
 
 #### 3.2.1 Retroceso durante la creación del guardado
 
@@ -2438,20 +2457,33 @@ cero guarda la suma en +0x1063c. El lector 0x8000e880 compara allí (0x8000e988)
 El banner y el CRC de §5.1 son independientes. Validar el archivo definitivo después de cerrar
 o mover el temporal. La suma detecta errores accidentales y no acredita al ganador.
 
+**Lectura parcial.** [Unicorn, 20 casos con la rutina de suma del DOL]
+`menu@0x80351c1c` comprueba el signo del resultado de `NANDRead`. Acepta
+también cero y el resultado de `NANDClose` no modifica esa decisión.
+Después se comprueban versión y suma en `0x80351058` y `0x80351064`.
+Con el búfer inicialmente a cero y una suma sintética terminada en 1,
+las lecturas de 0, 1, 2 y 0x1063f bytes llegaron al diálogo de error.
+Las de 0x10640, 0x13fff y 0x14000 llegaron a la copia de la estructura
+completa. Entre los errores de lectura simulados, −5 y −15 llevaron al
+diálogo y −12 pasó a `0x80311038` sin mostrarlo. Se repitió cada caso
+con cierre correcto y fallido. La prueba con el validador de la cuenta
+aceptó únicamente el contenedor de 0x14000 bytes de esas siete longitudes.
+Conservar esa comprobación de tamaño al importar y al guardar.
+
 **Primer guardado.** [Leído] Cuando falta el archivo, `menu@0x80351200` crea
 primero el destino y después intenta escribir el temporal. Pueden existir dos
 archivos vacíos durante el arranque. En la ruta habitual, el cierre del temporal
 precede a `NANDMove`. Si la vía temporal falla, el juego intenta escribir directamente
 en el destino. Estos son los puntos de llamada dentro de cada REL.
 
-| Operación | Menú | Tablero | Salida por pausa (`openmess`) |
-|---|---|---|---|
-| Abrir para escribir | 0x80351cb0 | 0x8035fb60 | 0x80308280 |
-| Escribir | 0x80351ccc | 0x8035fb7c | 0x8030829c |
-| Cerrar tras escribir | 0x80351cec | 0x8035fb9c | 0x803082bc |
-| Mover la partida al directorio del título | 0x80351458 | 0x8035f3e8 | 0x80307b08 |
+| Operación | Menú | Tablero | Salida por pausa (`openmess`) | Instrucciones (`inst`) |
+|---|---|---|---|---|
+| Abrir para escribir | 0x80351cb0 | 0x8035fb60 | 0x80308280 | 0x8031cb90 |
+| Escribir | 0x80351ccc | 0x8035fb7c | 0x8030829c | 0x8031cbac |
+| Cerrar tras escribir | 0x80351cec | 0x8035fb9c | 0x803082bc | 0x8031cbcc |
+| Mover la partida al directorio del título | 0x80351458 | 0x8035f3e8 | 0x80307b08 | 0x8031c418 |
 
-En los tres REL, `Save_WriteFile` considera satisfactoria una devolución no negativa
+En los cuatro REL, `Save_WriteFile` considera satisfactoria una devolución no negativa
 de `NANDWrite`. El resultado del cierre no interviene en esa decisión. Para guardar
 por cuenta, verificar los bytes definitivos tras el movimiento o tras el cierre de
 una escritura directa. Si la validación falla, conservar la última revisión válida
@@ -2462,8 +2494,26 @@ importar la partida y escribir el temporal dejaron `alGuardar` en silencio.
 Al sustituir el destino dos veces, incluso con igual fecha y tamaño,
 cada cambio de inodo produjo un aviso. Si el destino vacío quedó visible
 durante un cuadro antes del movimiento, también hubo un aviso de cero
-bytes. El servidor rechaza ese envío. Falta comprobar si el juego deja
-esa ventana de un cuadro en el navegador.
+bytes.
+
+[Node, motor WebAssembly y NAND temporal] En el perfil sin partida,
+el destino apareció vacío en el cuadro 307. El primer archivo válido de
+0x14000 bytes apareció en el 323 y el banner en el 336. En el 1581 se
+registró otra escritura válida. Ninguna tenía desbloqueos. Los cuadros
+corresponden a esta ejecución de `session1.wpin` con 1200 cuadros de la
+grabación y 440 de entrada de prueba. Falta comprobar los tiempos del
+juego en el navegador.
+
+[Node, seis casos con trabajador, motor simulado, cola de `play.js` y
+rutas con SQLite en memoria] Se ensayó un archivo de 0, 0x10640 o 0x13fff
+bytes en el cuadro 307 y uno válido en el 323, con y sin revisión previa.
+El archivo vacío provocó un 400 por la cadena vacía en base64 y un aviso
+en la interfaz. Los dos archivos parciales recibieron 422 sin ese aviso.
+Los rechazos dejaron intactas la revisión y la marca previa y no ejecutaron
+el callback de logros. El siguiente guardado válido se aceptó en los seis
+casos. Si este último contenía una partida nueva sin la marca previa,
+la marca se perdió. Una suma correcta no garantiza continuidad del progreso.
+Filtrar el archivo vacío antes de enviarlo evita el aviso del primer cuadro.
 
 **Dos pantallas con la misma cuenta.** La revisión usada para guardar debe
 corresponder a la partida que se cargó en el juego. Para probarlo, abrir la
@@ -2552,6 +2602,45 @@ ajenas al tablero. En ambas se concedieron 0, 1, 1 y 2 logros de minijuegos,
 respectivamente. La prueba mide el criterio del servidor. Queda por comprobar
 si el recorrido normal del sitio puede producir marcas de otros modos.
 
+[Nativo, Juego libre] Se contrastaron 39 ejecuciones terminadas con una
+lectura del REL elegido y un módulo activo verificado. En 17 se registró
+una nueva apertura del archivo temporal después del regreso a `inst`.
+El guardado final contenía una sola marca y coincidía con la fila de la
+selección en los 17 casos (8 duelos y 9 juegos de cuatro). Otras 21 trazas
+acabaron antes del regreso. En `mg438` se registró el regreso, pero la
+traza acabó antes de una nueva apertura del temporal. Esos 22 archivos
+conservaban cero marcas. El campo de modo en `+0x04` valía `0x12` en los
+17 archivos con marca y cero en los otros 22. Por tanto, el modo leído
+del archivo puede ser anterior al de la partida en curso. Los 39 pasaron
+las comprobaciones de tamaño, versión y suma del servidor y ninguno tenía
+premios activos. Se excluyeron cuatro trazas sin confirmación del módulo activo.
+
+**Guardado en instrucciones.** [Leído en `inst`] La llamada a
+`0x8000a370` en `0x802fb5c0` registra la selección en memoria. El REL
+tiene dos rutas de escritura. **El regreso normal al tablero de Isla
+omite ambas**, aunque el minijuego ya figure en memoria.
+
+- **Resultados.** `0x802ff024` llama a `0x803021b0`. El selector consulta
+  el ID con `0x80007730` y el modo con `0x80007530`. En Juego libre
+  (modo `0x12`) y con ID menor que 500 pasa por `0x80302338`. El modo
+  `0x17` usa `0x80302fc4`. Ambos caminos llaman a `0x80301450`, que
+  solicita guardar en `0x80301a64`. En modo cero, `0x80302468` salta
+  a `0x803030a8` y evita esas dos llamadas.
+- **Salir desde las instrucciones.** Al entrar, `0x802f8a44` guarda
+  en el byte `+0x1c4` del objeto si estaba activo algún bit de `0x180`
+  en `0x802f5d4c`. La escena conserva ese dato al limpiar las banderas.
+  Al salir, `0x802f8dd8` comprueba `0x20` y `0x802f8dfc` lee el byte
+  conservado. Solo cuando se cumplen ambas condiciones, `0x802f8e3c`
+  llama a `0x802f8eb0`, que solicita guardar en `0x802f94c4`. Después
+  `0x802f8e80` retira dos escenas si había orden de salir y una en
+  caso contrario.
+
+Ambas solicitudes comprueban antes la máscara `0x04` de `0x802f5d4c`
+y omiten la escritura si está activa. De lo contrario llaman a
+`0x8031c5f0(0)` y esperan tanto el inicio como el fin del hilo
+`0x8031c180`. El hilo escribe el resultado en `0x8031c19c` antes de
+quitar la marca de actividad en `0x8031c1a4`.
+
 [Observado en Dolphin, cuatro CPU forzadas] Durante mg426 solo estaba registrado
 mg406. Al volver al tablero ya figuraban los dos. El registro seguía igual al
 entrar en las instrucciones de la tercera ronda y durante mg415. Al volver al
@@ -2631,15 +2720,41 @@ omite el paso por `openmess` y pueden perderse las marcas que solo estaban
 en memoria. Falta medir en navegador la salida tras volver de un minijuego
 y comparar la revisión de la cuenta al volver a entrar.
 
-[Unicorn, 67 controles] Se probaron 8 salidas del tablero, 16 combinaciones
+**Orden de cierre.** [Node, trabajador real con motor y NAND simulados,
+SQLite en memoria] Se retuvo la respuesta de un cuadro después de leer
+un guardado válido y antes de entregarlo a la página. El segundo punto
+de espera fue la escritura de la cuenta. Se observó la marca de minijuego
+en el servidor al cerrar y tras liberar los envíos pendientes.
+
+| Espera antes del cierre | Envíos | Marca al cerrar | Marca al terminar los envíos |
+|---|---:|---|---|
+| Ninguna | 0 | Ausente | Ausente |
+| Solo la cola de guardado | 0 | Ausente | Ausente |
+| Solo el cuadro en curso | 1 | Ausente | Presente |
+| Primero el cuadro y luego la cola actualizada | 1 | Presente | Presente |
+
+`isla.cuadro()` llama a `alGuardar` al recibir la respuesta del
+trabajador. Leer `guardando` antes de esa respuesta puede devolver la
+promesa anterior, ya resuelta. Al salir, detener los cuadros nuevos,
+esperar al que ya se pidió y recién entonces consultar la cola de envíos.
+El ensayo controla el orden de entrega. No mide la frecuencia del cruce
+en un navegador ni cubre una escritura que requiera más cuadros del juego.
+
+[Unicorn, 161 controles] Se probaron 8 salidas del tablero, 16 combinaciones
 de bandera, resultado y espera del hilo, 13 recorridos de escritura con
-destino existente y 8 combinaciones de longitud y cierre por cada REL.
-Con `--dol` se incluyen 6 casos de HOME con 0, 1 y 3 esperas adicionales.
+destino existente y 8 combinaciones de longitud y cierre por cada uno de
+los tres REL de partida. Con `--inst` se añaden 16 entradas y salidas,
+22 controles de solicitud, espera y resultado y 8 de escritura y cierre.
+Con `--dol` se incluyen 6 casos de HOME con 0, 1 y 3 esperas adicionales,
+20 de lectura en el menú, 9 de reparación del banner y 7 de borrado simulado
+(§3.2 y §3.3).
+Juntas, las dos opciones añaden además 12 decisiones de resultados con
+los lectores del DOL, incluidos los ID de prueba 499 y 500.
 Se simularon el sistema operativo, los avisos y la NAND. La prueba no abre
-partidas de usuario. Usar Capstone y Unicorn 2.1.4 con los tres REL propios.
+partidas de usuario. Usar Capstone y Unicorn 2.1.4 con el DOL y los REL propios.
 
 ```sh
-python3 pipeline/isla/estudio/probar_openmess.py "$DIR_REL" --dol "$DOL"
+python3 pipeline/isla/estudio/probar_openmess.py "$DIR_REL" --dol "$DOL" --inst
 ```
 
 #### 3.5 Prueba aislada de los cuatro desbloqueos

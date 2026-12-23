@@ -1,4 +1,4 @@
-"""SUPE01. Pruebas aisladas de la salida por pausa con REL propios y NAND simulada."""
+"""SUPE01. Pruebas aisladas de carga y salida por pausa con REL propios y NAND simulada."""
 import argparse
 from itertools import product
 from pathlib import Path
@@ -31,13 +31,13 @@ class Rama:
             self.cpu.reg_write(UC_PPC_REG_0 + i, valor & 0xffffffff)
         return self.cpu.reg_read(UC_PPC_REG_0 + i)
 
-    def hasta(self, destino):
+    def hasta(self, destino, limite=500):
         def parar(cpu, *_):
             cpu.emu_stop()
 
         gancho = self.cpu.hook_add(UC_HOOK_CODE, parar, None, destino, destino)
         try:
-            self.cpu.emu_start(self.pc, 0x10000010, count=500)
+            self.cpu.emu_start(self.pc, 0x10000010, count=limite)
         finally:
             self.cpu.hook_del(gancho)
         self.pc = self.cpu.reg_read(UC_PPC_REG_PC)
@@ -97,6 +97,90 @@ def salir_del_tablero(r):
     print('8 casos de salida del tablero con paso a openmess')
 
 
+def simular_hilo(r, hilo, exito, demora):
+    r.simular(0x8013fd60, 1, (None, hilo, 0, None, 0x4000, 0x1e, 1))
+    r.hasta(0x801403f0)
+    resultado = r.reg(3) + 0x4318
+    r.cpu.mem_write(resultado, bytes([1 - exito]))
+    r.simular(0x801403f0, 1)
+    for ocupado in (0, 1):
+        for _ in range(demora):
+            r.simular(0x8006b760, ocupado)
+            r.simular(0x80147860)
+        if ocupado:
+            r.cpu.mem_write(resultado, bytes([exito]))
+        r.simular(0x8006b760, 1 - ocupado)
+    return resultado
+
+
+def salida_instrucciones(r):
+    objeto = 0x10002000
+    for entrada, salida in product((0, 0x80, 0x100, 0x180), (1, 0x11, 0x21, 0x25)):
+        # La escena conserva la fase de entrada aunque después cambien las banderas.
+        r.cpu.mem_write(0x802f5d4c, entrada.to_bytes(4, 'big'))
+        r.iniciar(0x802f8a20)
+        r.reg(31, objeto)
+        r.hasta(0x802f8a48)
+        assert r.cpu.mem_read(objeto + 0x1c4, 1) == bytes([bool(entrada)])
+        r.cpu.mem_write(0x802f5d4c, salida.to_bytes(4, 'big'))
+        r.iniciar(0x802f8dd0)
+        r.reg(29, objeto)
+        if salida & 0x20:
+            r.simular(0x8000e070, 0)
+            if entrada:
+                for fn in (0x80041f70, 0x8001aaa0, 0x80076130, 0x80075ed0):
+                    r.simular(fn)
+                r.simular(0x802f8eb0, args=(objeto,))
+                r.simular(0x80075f20)
+                r.simular(0x80076130)
+        r.simular(0x8006a800, args=(1,))
+        r.hasta(0x80029330)
+        assert r.reg(3) == (2 if salida & 0x20 else 1)
+    print('16 casos de entrada y salida de inst')
+
+
+def modo_resultados(r, dol):
+    leer = dol_leer(dol)
+    for inicio in (0x80007530, 0x80007730):
+        r.cpu.mem_write(inicio, b''.join(leer(a).to_bytes(4, 'big') for a in range(inicio, inicio + 16, 4)))
+    for modo, mg in product((0, 0x12, 0x17), (110, 411, 499, 500)):
+        r.cpu.mem_write(0x80231d6c, modo.to_bytes(4, 'big'))
+        r.cpu.mem_write(0x80235d8c, mg.to_bytes(4, 'big'))
+        r.iniciar(0x803021fc)
+        if modo == 0x12 and mg < 500:
+            r.hasta(0x80302214)
+        elif modo == 0x17:
+            r.hasta(0x8030246c)
+        else:
+            r.hasta(0x803030a8)
+    print('12 decisiones de resultados con los lectores de modo y minijuego del DOL')
+
+
+def instrucciones(r):
+    for pc, fin in ((0x802f94b0, 0x802f94c8), (0x80301a50, 0x80301a68)):
+        for flags in (4, 0x104):
+            r.cpu.mem_write(0x802f5d4c, flags.to_bytes(4, 'big'))
+            r.iniciar(pc)
+            r.hasta(fin)
+        for flags, exito, demora in product((0, 0x100), (0, 1), (0, 2)):
+            r.cpu.mem_write(0x802f5d4c, flags.to_bytes(4, 'big'))
+            r.iniciar(pc)
+            r.hasta(0x8031c5f0)
+            assert r.reg(3) == 0
+            resultado = simular_hilo(r, 0x8031c180, exito, demora)
+            r.hasta(fin)
+            assert r.reg(3) == exito
+    # Comprobar que el hilo deposita el resultado donde lo espera el solicitante.
+    for exito in (0, 1):
+        r.iniciar(0x8031c180)
+        r.simular(0x8006b750, args=(1,))
+        r.cpu.mem_write(resultado, bytes([1 - exito]))
+        r.simular(0x8031c1c0, exito)
+        r.hasta(0x8006b750)
+        assert r.reg(3) == 0 and r.cpu.mem_read(resultado, 1) == bytes([exito])
+    print('22 casos de solicitud, espera y resultado del guardado en inst')
+
+
 def tarea(r):
     objeto, gestor = 0x10002000, 0x10003000
     r.cpu.mem_write(objeto + 0x1b8, gestor.to_bytes(4, 'big'))
@@ -109,18 +193,7 @@ def tarea(r):
         r.hasta(0x80307ce0)
         assert r.reg(3) == 0
         if not flags & 4:
-            r.simular(0x8013fd60, 1, (None, 0x80307870, 0, None, 0x4000))
-            r.hasta(0x801403f0)
-            resultado = r.reg(3) + 0x4318
-            r.cpu.mem_write(resultado, bytes([1 - exito]))
-            r.simular(0x801403f0, 1)
-            for ocupado in (0, 1):
-                for _ in range(demora):
-                    r.simular(0x8006b760, ocupado)
-                    r.simular(0x80147860)
-                if ocupado:
-                    r.cpu.mem_write(resultado, bytes([exito]))
-                r.simular(0x8006b760, 1 - ocupado)
+            simular_hilo(r, 0x80307870, exito, demora)
         r.hasta(0x802f8a34)
         assert r.reg(3) == (1 if flags & 4 else exito)
         r.simular(0x80309370, args=(gestor,))
@@ -171,6 +244,108 @@ def escribir(r, ruta, exito):
     r.simular(0x80049050, args=(buf,))
 
 
+def lectura_menu(r, dol):
+    leer = dol_leer(dol)
+    r.cpu.mem_write(0x8000e880, b''.join(leer(a).to_bytes(4, 'big')
+                                        for a in range(0x8000e880, 0x8000e9a0, 4)))
+    buf, global_ = 0x80480000, 0x80231d68
+    # La suma sintética termina en 1 para detectar incluso la falta del último byte.
+    datos = bytearray(0x14000)
+    datos[:4] = datos[0x1063c:0x10640] = (0x16400001).to_bytes(4, 'big')
+    r.cpu.mem_write(global_, bytes(datos[:2]))
+    for n, cierre in product((-15, -12, -5, 0, 1, 2, 0x1063f, 0x10640, 0x13fff, 0x14000), (-1, 0)):
+        r.cpu.mem_write(buf, bytes(len(datos)))
+        r.cpu.mem_write(0x80424b9c, bytes(2))
+        r.iniciar(0x80351000)
+        r.simular(0x801c83b0)
+        r.simular(0x80048fe0, buf, (len(datos),))
+        r.hasta(0x80351ba0)
+        preservados = [r.reg(i) for i in range(27, 32)]
+        r.simular(0x801c83b8, r.reg(3), (0x8039dd00, buf, len(datos)))
+        r.simular(0x80137970, args=(buf, len(datos)))
+        r.simular(0x8016c2f0, args=(0x8039dd00, None, 1))
+        r.simular(0x8016b200, n, (None, buf, len(datos)))
+        if n > 0:
+            r.cpu.mem_write(buf, bytes(datos[:n]))
+        r.simular(0x8016c590, cierre)
+        r.hasta(0x801c8404)
+        assert r.reg(3) == int(n >= 0)
+        for i, valor in enumerate(preservados, 27):
+            r.reg(i, valor)
+        r.simular(0x801c8404, r.reg(3))
+        if n >= 2:
+            r.hasta(0x8000e880)
+            r.hasta(0x80351068, limite=40000)
+            assert r.reg(3) == int(n >= 0x10640)
+        if n >= 0x10640:
+            r.hasta(0x800043c4)
+            assert [r.reg(i) for i in (3, 4, 5)] == [global_, buf, 0x10640]
+            continue
+        if n >= 0:
+            r.simular(0x800121f0, args=(0,))
+        r.simular(0x80049050, args=(buf,))
+        r.hasta(0x803511e0)
+        assert r.reg(3) == 0
+        assert r.cpu.mem_read(0x80424b9c, 1)[0] == int(n >= 0)
+        r.iniciar(0x80310f8c, 0)
+        r.hasta(0x80311038 if n == -12 else 0x80310fb8)
+    print('20 lecturas del menú con longitudes, errores y cierres simulados')
+
+
+def reparar_banner(r):
+    ruta, original, copia = 0x8039dd10, 0x80480000, 0x804a0000
+    casos = [('igual', None, None)]
+    casos.extend(product(('distinto', 'ilegible'), (0, -12), (0, 1)))
+    for estado, abrir, escrito in casos:
+        # Retomar la carga tras copiar una partida válida. Ya hay un banner en memoria.
+        r.iniciar(0x803510b8)
+        r.reg(26, 1)
+        r.reg(29, 0x80420878)
+        r.cpu.mem_write(0x80424b94, bytes(10))
+        r.simular(0x8000e750, original)
+        r.simular(0x80048fe0, copia, (0xf0a0,))
+        r.simular(0x80004714, copia, (copia, 0, 0xf0a0))
+        r.simular(0x80351ba0, int(estado != 'ilegible'), (ruta, copia, 0xf0a0))
+        if estado != 'ilegible':
+            r.simular(0x801cc890, int(estado != 'igual'), (copia, original, 0xf0a0))
+        r.simular(0x80049050, args=(copia,))
+        if estado != 'igual':
+            r.simular(0x8016c2f0, abrir, (ruta, None, 1))
+            if abrir == 0:
+                r.simular(0x8016c590)
+                r.simular(0x8016aff0, args=(ruta,))
+            r.simular(0x80351760, escrito)
+        r.hasta(0x803511e0)
+        ok = estado == 'igual' or escrito == 1
+        assert r.reg(3) == int(ok)
+        assert r.cpu.mem_read(0x80424b9d, 1)[0] == int(not ok)
+        r.iniciar(0x80310f8c, r.reg(3))
+        r.hasta(0x803111a8 if ok else 0x80310fb8)
+    print('9 recorridos de comparación y reparación del banner')
+
+
+def borrado_menu(r):
+    partida, banner = 0x8039dd00, 0x8039dd10
+    # Solo hay una apertura si falla la primera. El banner puede faltar o fallar al borrarlo.
+    casos = [(-12, None, None, None)]
+    for borrar in (0, -12):
+        casos.append((0, -12, None, borrar))
+        casos.extend((0, 0, resultado, borrar) for resultado in (0, -12))
+    for abrir, abrir_banner, borrar_banner, borrar in casos:
+        r.iniciar(0x80311034)
+        r.simular(0x8016c2f0, abrir, (partida, None, 1))
+        if abrir == 0:
+            r.simular(0x8016c590)
+            r.simular(0x8016c2f0, abrir_banner, (banner, None, 1))
+            if abrir_banner == 0:
+                r.simular(0x8016c590)
+                r.simular(0x8016aff0, borrar_banner, (banner,))
+            r.simular(0x8016aff0, borrar, (partida,))
+        r.hasta(0x80311038)
+        assert r.reg(3) == int(abrir == 0 and borrar == 0)
+    print('7 casos de apertura y borrado simulado tras el diálogo del menú')
+
+
 def escritura_nand(r, pc):
     for longitud, cierre in product((-1, 0, 1, 0x14000), (-1, 0)):
         r.iniciar(pc, 0x80460000, 0x80480000, 0x14000)
@@ -187,8 +362,16 @@ def escritura_nand(r, pc):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('rel', type=Path, help='carpeta con openmess.rel, mr001.rel y menu.rel')
-    parser.add_argument('--dol', type=Path, help='main.dol propio para comprobar la salida por HOME')
+    parser.add_argument('--dol', type=Path, help='main.dol propio para comprobar la carga, HOME y los modos de inst')
+    parser.add_argument('--inst', action='store_true', help='comprobar también el guardado en inst.rel')
     args = parser.parse_args()
+    if args.inst:
+        inst = Rama(args.rel / 'inst.rel')
+        salida_instrucciones(inst)
+        if args.dol:
+            modo_resultados(inst, args.dol)
+        instrucciones(inst)
+        escritura_nand(inst, 0x8031cb40)
     if args.dol:
         salir_por_home(args.dol)
     for nombre, pc in [('openmess', 0x80308230), ('mr001', 0x8035fb10), ('menu', 0x80351c60)]:
@@ -198,4 +381,8 @@ if __name__ == '__main__':
             guardar(rama)
         elif nombre == 'mr001':
             salir_del_tablero(rama)
+        elif nombre == 'menu' and args.dol:
+            lectura_menu(rama, args.dol)
+            reparar_banner(rama)
+            borrado_menu(rama)
         escritura_nand(rama, pc)

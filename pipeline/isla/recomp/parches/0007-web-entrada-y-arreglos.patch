@@ -1,64 +1,19 @@
 Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
-Licencia: GPL-3.0 (ver ../LICENSE). Va después de 0001–0006 y de los parches de isla-vm (fibras/1, estado/2–5), isla-gx (gl/0003)
-y isla-sonido (audio/0001): g_page_stamp válido desde el arranque, wasm_api incluye runtime.h, y wp_entrada (entrada por asiento y retrace).
+Licencia: GPL-3.0 (ver ../LICENSE). Va después de estado/3 de isla-vm y antes de su acumulado estado/8 (que ya trae wp_entrada):
+g_page_stamp válido desde el arranque y wasm_api incluye runtime.h.
 
 diff --git a/engine/src/app/wasm_api.cpp b/engine/src/app/wasm_api.cpp
-index 814fa4b..4011f70 100644
+index 814fa4b..f82080b 100644
 --- a/engine/src/app/wasm_api.cpp
 +++ b/engine/src/app/wasm_api.cpp
-@@ -5,10 +5,13 @@
- #include <emscripten/emscripten.h>
- 
- #include <cstdint>
-+#include <cstring>
- #include <string>
+@@ -9,6 +9,7 @@
  
  #include "wp/cpu.h"
  #include "wp/determinism.h"
-+#include "wp/frame_input.h"
 +#include "wp/runtime.h"
  #include "wp/state.h"
  #include "wp/threads.h"
  #include "wp/video.h"
-@@ -18,6 +21,8 @@ int prepare(const std::string& extracted, std::string nand_root, uint32_t& entry
- namespace {
- wp::Cpu g_cpu{};
- uint32_t g_entry = 0;
-+// isla-recomp: entrada del sitio por asiento (muestra de 15 B del formato .wpin); la toma el próximo retrace.
-+wp::frame_input::Packed g_entrada[wp::frame_input::kChannels];
- bool g_marking = false;
- }
- 
-@@ -28,11 +33,29 @@ EMSCRIPTEN_KEEPALIVE int wp_iniciar(const char* extracted, const char* nand) {
-     if (int failed = prepare(extracted, nand, g_entry)) {
-         return failed;
-     }
-+    for (uint32_t canal = 0; canal < wp::frame_input::kChannels; canal++) {
-+        wp::frame_input::set_remote_source(canal, [](uint64_t, uint32_t c, wp::frame_input::Packed& out) {
-+            out = g_entrada[c];
-+            return true;
-+        });
-+    }
-     wp::video::start();
-     wp::init_threads(g_cpu);
-     return 0;
- }
- 
-+// isla-recomp: muestra del asiento `canal` (15 B, formato .wpin) o nullptr = desconectado; la usa el próximo retrace
-+EMSCRIPTEN_KEEPALIVE void wp_entrada(uint32_t canal, const uint8_t* muestra) {
-+    if (canal >= wp::frame_input::kChannels) {
-+        return;
-+    }
-+    if (muestra) {
-+        std::memcpy(g_entrada[canal].bytes, muestra, wp::frame_input::kPackedSize);
-+    } else {
-+        g_entrada[canal] = wp::frame_input::Packed{};
-+    }
-+}
-+
- // runs the guest until the first poll after the next retrace
- EMSCRIPTEN_KEEPALIVE void wp_cuadro() {
-     wp::run_frame(g_cpu, g_entry);
 diff --git a/engine/src/core/state.cpp b/engine/src/core/state.cpp
 index 5db4139..b555d3f 100644
 --- a/engine/src/core/state.cpp
