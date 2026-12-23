@@ -32,10 +32,16 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     sim.cuadro(ents, c < frente);
     if ((c + 1) % cadaHash === 0) hashes.set(c, sim.huella());
   }
+  // restaurar un punto invalida los posteriores (state::rewind del wasm): se sueltan y se rehacen al volver a simular
+  const soltarDespues = (k) => { for (const x of snaps.keys()) if (x > k) snaps.delete(x); };
+  // carga a medias en c: el estado actual es el de comienzo de c (el punto sirve para exportar el cuadro anterior)
+  const quedarEn = (c) => { f = c; for (const k of hashes.keys()) if (k >= c) hashes.delete(k); snaps.set(c, sim.guardar()); return 'falta'; };
   function podar() {
     const limite = f - maxAtras - cadaSnap;
     for (const m of [snaps, hashes]) for (const k of m.keys()) if (k < limite) m.delete(k);
     for (const r of regs) { let i = 0; while (i + 1 < r.length && r[i + 1][0] <= limite) i++; if (i) r.splice(0, i); }
+    // el simulador libera lo anterior al punto más viejo que queda (wp_olvidar_antes del wasm: por ficha, nunca por resta de ids)
+    if (sim.olvidarAntes && snaps.size) sim.olvidarAntes(snaps.get(Math.min(...snaps.keys())));
   }
   // vuelve a la instantánea ≤ sucio y rehace hasta f; 'viejo' si ya no hay (hay que pedir el estado al servidor)
   function corregir() {
@@ -46,9 +52,10 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     const hasta = f;
     sucio = null;
     sim.restaurar(snaps.get(base));
+    soltarDespues(base);
     for (let c = base; c < hasta; c++) {
       // al rehacer, el juego pidió un archivo que aún no está: se queda en c (lo de después ya no vale)
-      if (sim.falta?.()) { f = c; for (const k of hashes.keys()) if (k >= c) hashes.delete(k); return 'falta'; }
+      if (c > base && sim.falta?.()) return quedarEn(c);
       simular(c);
     }
     stats.rollbacks++; stats.cuadrosRehechos += hasta - base; stats.maxProfundidad = Math.max(stats.maxProfundidad, hasta - base);
@@ -80,7 +87,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     avanzar(hasta) {
       const r = corregir();
       if (r === 'viejo' || r === 'falta') return r;
-      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return 'falta'; } simular(f); }
+      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f); }
       frente = Math.max(frente, f);
       podar();
       return r;
@@ -91,6 +98,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
       const s = snaps.get(c + 1);
       if (!s || c + 1 > f) return null;
       sim.restaurar(s);
+      soltarDespues(c + 1);
       const b = sim.exportar();
       sucio = sucio === null ? c + 1 : Math.min(sucio, c + 1);
       return b;

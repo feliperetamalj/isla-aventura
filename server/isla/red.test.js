@@ -1,0 +1,165 @@
+// Isla Aventura en línea de punta a punta, determinista y en tiempo virtual (como server/tanques/br-red.test.js): el servidor real
+// (server/isla/salas.js, hub falso y SQLite) y 4 pantallas reales (web/app/isla/net/red.js) con el simulador falso (net/simfalso.js), unidas
+// por una red simulada (latencia y vaivén por sentido, en orden por conexión; «pérdida» = retransmisión de TCP de 200–400 ms), con relojes
+// corridos, tirones, cortes, abandono, pausa, cargas de disco y un desvío forzado. Las instantáneas viajan por el mismo transporte que usa
+// la pantalla (subir/bajar), con su latencia. Cada semilla se repite igual.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openDb } from '../db.js';
+import { WsFail } from '../hub.js';
+import { createIslaSalas, DT, RECONEXION_MS } from './salas.js';
+import { crearRedIsla } from '../../web/app/isla/net/red.js';
+import { crearSimFalso } from '../../web/app/isla/net/simfalso.js';
+import { empaquetar } from '../../web/app/isla/input/muestra.js';
+import { crearRng } from '../../web/app/tanques/sim/rng.js';
+
+// n personas (el resto CPU); red = { ms, jitter, perdida (‰ de mensajes que se retransmiten), desfase, tirones };
+// corte = [ms, duración] de la pantalla 1; abandono = ms en que la pantalla n−1 sale; pausa = [ms, duración] (la pide el anfitrión);
+// carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1
+export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, rondas = 3, maxS = 240 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
+  const db = openDb(dir);
+  const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
+  let t = 1_000_000;
+  const cola = [];
+  let orden = 0, enVuelo = 0;
+  const entregar = (llega, fn) => cola.push([llega, orden++, fn]);
+  const handlers = new Map(), hooks = { close: [] };
+  const hub = {
+    on: (tipo, fn) => handlers.set(tipo, fn),
+    send: (conn, msg) => conn.recibir(JSON.parse(JSON.stringify(msg))),
+    allow: () => true, profileOf: (id) => ({ username: `u${id}`, name: `U${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [],
+  };
+  const fines = [];
+  const isla = createIslaSalas({ hub, db, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
+  const retraso = (p) => p.ms + azar(jitter + 1) + (perdida && azar(1000) < perdida ? 200 + azar(201) : 0);
+  const pantallas = [], K = Math.min(1, n - 1);   // la pantalla que se corta o se desvía
+  for (let k = 0; k < n; k++) {
+    const id = 100 + k;
+    db.prepare('INSERT INTO players (user_id, username, first_seen) VALUES (?, ?, ?)').run(id, `u${id}`, '2026-12-22');
+    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, errores: [], avisos: [] };
+    const emitir = (tipo, m) => (p.on.get(tipo) ?? []).forEach((fn) => fn(m));
+    p.nuevaConn = () => { const c = { userId: id, username: `u${id}`, ws: { open: true }, recibir: (m) => { p.libreBaj = Math.max(p.libreBaj, t + retraso(p)); entregar(p.libreBaj, () => { if (p.conn === c && c.ws.open) emitir(m.t, m); }); } }; return c; };
+    p.conn = p.nuevaConn();
+    p.cortar = () => { p.conn.ws.open = false; p.ws.state = 'closed'; emitir('_close', {}); hooks.close.forEach((fn) => fn(p.conn)); };
+    p.volver = () => { p.conn = p.nuevaConn(); p.ws.state = 'open'; emitir('_open', {}); };
+    p.ws = {
+      state: 'open', now: () => t + p.desfase + p.salto,
+      on: (tipo, fn) => { if (!p.on.has(tipo)) p.on.set(tipo, []); p.on.get(tipo).push(fn); return () => {}; },
+      send: (m) => {
+        p.libreSub = Math.max(p.libreSub, t + retraso(p));
+        if (p.ws.state !== 'open') return;
+        const conn = p.conn;
+        entregar(p.libreSub, () => { if (!conn.ws.open) return; try { handlers.get(m.t)?.(conn, JSON.parse(JSON.stringify(m))); } catch (e) { if (!(e instanceof WsFail)) throw e; p.errores.push(e.code); } });
+      },
+    };
+    // instantáneas: el mismo contrato que transporteHttp, con la latencia de la pantalla (y la subida pesa: +1 ms por KB)
+    p.transporte = {
+      subir: ({ partida, f }, bytes) => new Promise((ok) => { enVuelo++; entregar(t + retraso(p) + (bytes.byteLength >> 10), () => { enVuelo--; isla.subirInstantanea(id, { partida, f, bytes: bytes.slice() }); ok(); }); }),
+      bajar: ({ partida }) => new Promise((ok) => { enVuelo++; entregar(t + retraso(p), () => { const r = isla.instantanea(id, partida); entregar(t + retraso(p), () => { enVuelo--; ok(r && { f: r.f, bytes: r.bytes?.slice() ?? null }); }); }); }),
+    };
+    pantallas.push(p);
+  }
+  const correr = async (hasta, cada = () => {}) => {
+    while (t < hasta) {
+      t += 1;
+      const habia = enVuelo;
+      cola.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      while (cola.length && cola[0][0] <= t) cola.shift()[2]();
+      if (habia || enVuelo) await new Promise(setImmediate);   // deja correr las promesas del transporte (también la que se resolvió recién)
+      cada();
+    }
+  };
+  const [A] = pantallas;
+  let sala = null;
+  A.ws.on('il.state', (m) => { sala = m.sala; });
+  A.ws.send({ t: 'il.create', visibility: 'private' });
+  await correr(t + 1000);
+  for (const p of pantallas.slice(1)) { p.ws.send({ t: 'il.join', code: sala.code }); p.ws.send({ t: 'il.ready', ready: true }); }
+  await correr(t + 1000);
+  const starts = [];
+  pantallas.forEach((p) => p.ws.on('il.start', (m) => { starts[p.k] = m; }));
+  pantallas.forEach((p) => p.ws.on('il.fin', (m) => { p.fin = m; }));
+  A.ws.send({ t: 'il.start' });
+  await correr(t + 1000);
+  const setIntervalReal = globalThis.setInterval;
+  let tCarga = -1;
+  try {
+    for (const p of pantallas) {
+      const st = starts[p.k], yo = st.asientos.findIndex((a) => a.username === p.conn.username);
+      // la pantalla 2 tarda `carga` ms en tener cada archivo que pide el juego
+      const tiene = new Map();
+      const tengo = (a) => { if (!carga || p.k !== Math.min(2, n - 1)) return true; if (!tiene.has(a)) tiene.set(a, t + carga); tCarga = t; return t >= tiene.get(a); };
+      globalThis.setInterval = (fn) => { p.temporizador = fn; return 0; };
+      p.sim = crearSimFalso({ semilla: st.seed, humanos: st.humanos, rondas, tengo });
+      p.red = crearRedIsla({ ws: p.ws, start: st, yo, sim: p.sim, entrada: (f) => bot(p, f), transporte: p.transporte, now: () => p.ws.now() });
+      p.red.on('aviso', (a) => p.avisos.push(a.tipo));
+      p.yo = yo; p.proximo = t;
+      // desvío: el simulador de la pantalla 1 se equivoca en un cuadro (como un motor que calcula distinto): sale igual en cada rollback
+      if (desvio && p.k === K) { const s = p.sim, cuadro = s.cuadro; s.cuadro = (e, r) => { cuadro(e, r); if (s.cuadroActual === Math.round(desvio / DT)) { const x = s.guardar(); x[9] += 5; s.restaurar(x); } }; }
+    }
+  } finally { globalThis.setInterval = setIntervalReal; }
+  // bot: A cada tanto (lanza el dado en su turno, suma en los minijuegos), puntero y acelerómetro que se mueven
+  function bot(p, f) {
+    const w = Math.sin((f + p.yo * 37) / 40);
+    return empaquetar({ buttons: (f + p.yo * 7) % 24 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: w, pointer_y: -w / 2, motion_valid: true, accel: [w / 3, 0, 1] });
+  }
+  const fin = t + maxS * 1000, t0 = t;
+  const en = (x) => (x ? t0 + x : -1);
+  let ultimoTick = t;
+  await correr(fin, () => {
+    if (t - ultimoTick >= 16) { ultimoTick = t; isla.avanzar(sala.code); }
+    if (t % 100 === 0) for (const p of pantallas) if (!p.salio) p.temporizador?.();
+    if (corte && t === en(corte[0])) { pantallas[K].cortar(); pantallas[K].salio = corte[1] > RECONEXION_MS; }
+    if (corte && t === en(corte[0]) + corte[1] && !pantallas[K].salio) pantallas[K].volver();
+    if (abandono && t === en(abandono)) { const p = pantallas[n - 1]; p.salio = true; p.red.salir(); }
+    // salto del reloj de pared del servidor (WSL lo corrige de golpe): las pantallas, con reloj monótono, quedan adelantadas
+    if (salto && t === en(salto[0])) for (const p of pantallas) p.salto += salto[1];
+    if (pausa && t === en(pausa[0])) A.red.pausa(true);
+    if (pausa && t === en(pausa[0]) + pausa[1]) A.red.pausa(false);
+    for (const p of pantallas) {
+      if (p.salio || t < p.proximo) continue;
+      if (tirones && azar(1000) < tirones) { p.proximo = t + 150 + azar(450); continue; }
+      p.proximo = t + DT;
+      p.red.paso();
+    }
+    if (pantallas.every((p) => p.fin || p.salio)) t = fin;
+  });
+  const srv = isla.sala(sala.code);
+  db.close(); fs.rmSync(dir, { recursive: true, force: true });
+  return { pantallas: pantallas.filter((p) => !p.salio), todas: pantallas, srv, fines, tCarga };
+}
+
+const casos = [
+  { nombre: 'red normal, 4 personas', semilla: 1 },
+  { nombre: '100 ± 20 ms, pérdida, relojes ±600 ms, tirones y un corte de 3 s', semilla: 3, ms: 100, jitter: 20, perdida: 20, desfase: 600, tirones: 4, corte: [8000, 3000] },
+  { nombre: '2 personas + 2 CPU, pausa de 5 s y cargas lentas', semilla: 5, n: 2, pausa: [6000, 5000], carga: 2500 },
+  { nombre: 'abandono → la CPU toma el asiento', semilla: 7, ms: 60, jitter: 20, abandono: 7000 },
+  { nombre: 'corte sin vuelta (más de 60 s) → CPU', semilla: 9, corte: [5000, RECONEXION_MS + 5000], rondas: 6 },
+  { nombre: 'desvío forzado → instantánea de la referencia', semilla: 11, ms: 50, jitter: 30, desvio: 9000 },
+  { nombre: 'el reloj del servidor salta 1,2 s (WSL): las pantallas se recalibran', semilla: 13, ms: 100, jitter: 20, salto: [7000, 1200] },
+];
+const barrido = process.env.ISLA_RED_SEMILLAS?.split('-').map(Number);
+if (barrido) for (let s = barrido[0]; s <= barrido[1]; s++) casos.push({ nombre: `semilla ${s}`, semilla: s, n: 1 + (s % 4), ms: 40 + (s % 4) * 30, jitter: 10 + (s % 3) * 20, perdida: (s % 3) * 15, desfase: (s % 5) * 200, tirones: (s % 3) * 3, corte: s % 4 === 0 ? [5000, 3000] : null, carga: s % 5 === 0 ? 2000 : 0 });
+
+for (const c of casos) {
+  test(`isla en línea de punta a punta (virtual): ${c.nombre}`, async () => {
+    const { pantallas, todas, srv, fines } = await partidaVirtual(c);
+    const msg = () => JSON.stringify(todas.map((p) => ({ k: p.k, cuadro: p.red.rb.cuadro, dbg: { ...p.red.dbg, stats: undefined }, avisos: [...new Set(p.avisos)], errores: p.errores })));
+    assert.ok(pantallas.every((p) => p.fin?.motivo === 'fin'), `todas reciben il.fin: ${msg()}`);
+    assert.equal(fines.length, 1, 'el servidor escribe el resultado una vez');
+    assert.ok(pantallas.every((p) => JSON.stringify(p.fin.resultado) === JSON.stringify(fines[0])));
+    // el resultado con consenso es el de cada simulación (todas terminaron igual)
+    assert.ok(pantallas.every((p) => JSON.stringify(p.sim.fin()) === JSON.stringify(fines[0])));
+    if (c.desvio) assert.ok(srv.desvios >= 1 && todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, `el desvío se detecta y se repara: ${msg()}`);
+    else assert.equal(srv.desvios, 0, `sin desvíos: ${msg()}`);
+    if (c.corte && c.corte[1] < RECONEXION_MS) assert.ok(todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, 'quien vuelve carga una instantánea');
+    if (c.corte && c.corte[1] > RECONEXION_MS) assert.ok(srv.cpu.has(todas[Math.min(1, todas.length - 1)].yo), 'tras la gracia la CPU toma el asiento');
+    if (c.abandono) assert.ok(srv.cpu.has(todas[(c.n ?? 4) - 1].yo), 'la CPU toma el asiento de quien sale');
+    if (c.pausa) assert.ok(pantallas.every((p) => p.red.dbg.pausas >= 1));
+    if (c.carga) assert.ok(todas[Math.min(2, todas.length - 1)].red.dbg.cargas >= 1 && pantallas.every((p) => p.red.dbg.pausas >= 1), `todas esperan la carga: ${JSON.stringify(todas.map((p) => [p.k, p.red.dbg.cargas, p.red.dbg.pausas, p.avisos.filter((x) => x !== 'voto')]))}`);
+  });
+}
