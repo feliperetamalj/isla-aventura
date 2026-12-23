@@ -11,8 +11,17 @@ import { fail, iso } from '../http.js';
 
 const entero = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
-/** Puestos del resultado del juego (`puestos[i]` = asiento que terminó i-ésimo) → puesto de cada asiento (1…4), o null si no es válido. */
+/**
+ * Resultado del juego → puesto de cada asiento (1…4), o null si no es una clasificación válida. Dos formas:
+ *  · del juego (isla-red/isla-vm): `puesto[asiento]` desde 1, con empates compartidos ([2, 2, 1, 4])
+ *  · del simulador: `puestos[i]` = asiento que terminó i-ésimo (sin empates)
+ */
 export function puestosDe(resultado, humanos = 4) {
+  const q = resultado?.puesto;
+  if (Array.isArray(q)) {
+    if (q.length !== 4 || !q.every((n) => entero(n, 1, 4)) || !q.includes(1)) return null;
+    return { de: (asiento) => q[asiento] ?? null, humanos };
+  }
   const p = resultado?.puestos;
   if (!Array.isArray(p) || p.length < 1 || p.length > 4 || !p.every((s) => entero(s, 0, 3)) || new Set(p).size !== p.length) return null;
   const por = new Map(p.map((asiento, i) => [asiento, i + 1]));
@@ -47,14 +56,18 @@ export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }
     const n = Number.isInteger(limite) ? Math.min(50, Math.max(1, limite)) : 20;
     return tabla.all(ocultos, n).map(({ user_id, username, name, mii, partidas, victorias, puesto }) => ({ userId: user_id, puesto, username, name: name ?? username, mii: parseMii(mii), partidas, victorias }));
   }
-  /** salas.js: el resultado por consenso de una partida en línea → una fila por persona (la CPU del juego no tiene cuenta) */
+  /**
+   * salas.js: el resultado por consenso de una partida en línea → una fila por persona (la CPU del juego no tiene cuenta).
+   * Quien se fue y dejó su asiento a la CPU (sala.cpu) cuenta la partida como jugada y perdida (último puesto): irse no puede salir gratis.
+   * La clave lleva la sala: dos salas arrancan en la partida 1.
+   */
   function alTerminar(sala, resultado, asientos) {
     const p = puestosDe(resultado);
     if (!p) return;
-    const personas = asientos.filter((a) => a?.userId != null);
+    const cpu = sala.cpu instanceof Set ? sala.cpu : new Set(), personas = asientos.filter((a) => a?.userId != null).length;
     asientos.forEach((a, k) => {
-      const puesto = p.de(k);
-      if (a?.userId != null && puesto) registrar(a.userId, { id: `il:${sala.partida}`, puesto, jugadores: personas.length, modo: 'enlinea' });
+      const puesto = cpu.has(k) ? 4 : p.de(k);
+      if (a?.userId != null && puesto) registrar(a.userId, { id: `il:${sala.id ?? ''}:${sala.partida}`, puesto, jugadores: personas, modo: 'enlinea' });
     });
   }
 

@@ -21,6 +21,12 @@ test('puestosDe lee el resultado del juego y rechaza lo que no es una clasificac
   assert.equal(puestosDe({ puestos: [0, 0] }), null);
   assert.equal(puestosDe({ puestos: [0, 5] }), null);
   assert.equal(puestosDe({}), null);
+  // el resultado del juego: puesto por asiento, con empates compartidos
+  const j = puestosDe({ orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [5, 5, 0, 9] });
+  assert.deepEqual([0, 1, 2, 3].map(j.de), [2, 2, 1, 4]);
+  assert.equal(puestosDe({ puesto: [2, 2, 3, 4] }), null);   // nadie ganó
+  assert.equal(puestosDe({ puesto: [1, 2, 5, 4] }), null);
+  assert.equal(puestosDe({ puesto: [1, 2, 3] }), null);
   assert.equal(puestosDe(null), null);
 });
 
@@ -59,6 +65,28 @@ test('alTerminar escribe una fila por persona con su puesto; la CPU y un resulta
   assert.equal(e.resumen(2).partidas, 1);
   e.alTerminar({ partida: 'p2' }, { mal: true }, asientos);
   assert.equal(e.resumen(2).partidas, 1);
+});
+
+test('alTerminar con el resultado del juego respeta el empate (puesto por asiento, no el orden)', (t) => {
+  const { e } = nueva(t);
+  e.alTerminar({ partida: 'p9' }, { orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [5, 5, 0, 9] }, [{ userId: 1 }, { userId: 2 }, { userId: 3 }, { cpu: true }]);
+  assert.deepEqual([1, 2, 3].map((u) => e.resumen(u).porPuesto.findIndex((n) => n) + 1), [2, 2, 1]);
+  assert.equal(e.resumen(3).victorias, 1);
+});
+
+test('alTerminar: salas distintas con la misma partida no se pisan; quien dejó su asiento a la CPU pierde la partida', (t) => {
+  const { e } = nueva(t);
+  const cuatro = [{ userId: 1 }, { userId: 2 }, { userId: 3 }, { userId: 4 }], r = { puesto: [1, 2, 3, 4] };
+  e.alTerminar({ id: 'sala-a', partida: 1 }, r, cuatro);
+  e.alTerminar({ id: 'sala-b', partida: 1 }, r, cuatro);
+  assert.equal(e.resumen(1).partidas, 2);
+  e.alTerminar({ id: 'sala-a', partida: 1 }, r, cuatro);   // repetido
+  assert.equal(e.resumen(1).partidas, 2);
+  e.alTerminar({ id: 'sala-c', partida: 1, cpu: new Set([2]) }, { puesto: [2, 3, 1, 4] }, cuatro);
+  assert.equal(e.resumen(3).partidas, 3, 'J3 se fue: la partida cuenta, pero perdida');
+  assert.equal(e.resumen(3).victorias, 0);
+  assert.equal(e.resumen(3).porPuesto[3], 1, 'derrota por abandono: último puesto');
+  assert.equal(e.resumen(1).partidas, 3);
 });
 
 test('rutas: POST guarda el resultado local de la cuenta y GET /api/isla/ranking responde', async (t) => {

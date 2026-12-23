@@ -125,10 +125,14 @@ export function renderIslaPlay(app, params = {}) {
   // (perfil); los invitados lo guardan en este navegador (shell/jugadoresLocales.js). Una vez por partida: el id es de esta pantalla.
   const idPartida = `local:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 8)}`;
   let contado = false;
-  function resultadoLocal(puestos) {
-    if (contado || !puestos.every((s) => Number.isInteger(s) && s >= 0 && s <= 3)) return;
+  // `fin` del motor: { puesto: [por asiento, desde 1, con empates] } (el juego) o { puestos: [asiento que terminó i-ésimo] } (simulador)
+  function resultadoLocal(ev) {
+    const q = Array.isArray(ev.puesto) && ev.puesto.length === 4 && ev.puesto.every((n) => Number.isInteger(n) && n >= 1 && n <= 4) ? ev.puesto : null;
+    const o = !q && Array.isArray(ev.puestos) && ev.puestos.length === 4 && ev.puestos.every((s) => Number.isInteger(s) && s >= 0 && s <= 3) ? ev.puestos : null;
+    if (contado || !(q || o)) return;
+    const puestoDe = q ? (asiento) => q[asiento] : (asiento) => o.indexOf(asiento) + 1 || null;
+    if (![0, 1, 2, 3].some((s) => puestoDe(s) === 1)) return;
     contado = true;
-    const puestoDe = (asiento) => puestos.indexOf(asiento) + 1 || null;
     const personas = asientos.filter((a) => a.humano).length;
     const j1 = asientos[0], p1 = puestoDe(0);
     if (j1?.humano && p1 && app.user) app.api.islaPartida({ id: idPartida, puesto: p1, jugadores: personas }).catch(() => {});
@@ -157,7 +161,7 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'red') avisoRed(ev);
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
-    else if (ev.tipo === 'fin' && Array.isArray(ev.puestos)) resultadoLocal(ev.puestos);
+    else if (ev.tipo === 'fin') resultadoLocal(ev);
   };
   let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
