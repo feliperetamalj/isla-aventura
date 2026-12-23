@@ -15,7 +15,8 @@ const rol = e.minijuego, a = e.asiento(1);
 const botones = new Set(rol.botones), movs = new Set(rol.mov), apunta = rol.pose === 'apuntar';
 const salida = Buffer.alloc(N * 15);
 let ciclo = 0;
-const toque = (code) => { a.tecla(code, true); a.tecla(code, false); };
+// un toque tiene que durar al menos 3 cuadros: apretar y soltar dentro del mismo cuadro no llega al paquete (comprobado)
+const pulso = (code, c, periodo, ini = 0) => { const on = c % periodo >= ini && c % periodo < ini + 3; if (on !== (pulso[code] ?? false)) { a.tecla(code, on); pulso[code] = on; } };
 for (let c = 1; c <= N; c++) {
   if (c < F0) continue;
   const t = (c - F0) % 600;   // un ciclo de 10 s
@@ -25,11 +26,11 @@ for (let c = 1; c <= N; c++) {
     const p = listo ? SITIOS[Math.floor((c - F0) / 120) % 5] : [0.7 * Math.sin(c / 37), 0.5 * Math.sin(c / 53 + 1)];
     a.puntero(p[0], p[1]);
   }
-  if (botones.has('A') && c % 24 === 0) toque('Enter');
-  if (botones.has('B') && c % 40 === 0) toque('ShiftLeft');
-  if (botones.has('1') && c % 8 === 0 && (c / 8) % 2 === 0) toque('KeyZ');
-  if (botones.has('2') && c % 8 === 0 && (c / 8) % 2 === 1) toque('KeyX');
-  if (botones.has('cruz') && c % 12 === 0) toque(['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'][(c / 12) % 4]);
+  if (botones.has('A')) pulso('Enter', c, 24);
+  if (botones.has('B')) pulso('ShiftLeft', c, 40, 12);
+  if (botones.has('1')) pulso('KeyZ', c, 16);
+  if (botones.has('2')) pulso('KeyX', c, 16, 8);
+  if (botones.has('cruz')) { const k = ['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'][Math.floor(c / 24) % 4]; pulso(k, c, 24, 0); }
   if (movs.has('agitar')) { const on = t % 90 < 60; if (on !== (a._ag ?? false)) { a.tecla('Space', on); a._ag = on; } }
   if (movs.has('inclinar')) { const fase = Math.floor(t / 90) % 4; const izq = fase === 0, der = fase === 2; if (izq !== (a._iz ?? false)) { a.tecla('KeyA', izq); a._iz = izq; } if (der !== (a._de ?? false)) { a.tecla('KeyD', der); a._de = der; } }
   if (movs.has('girar')) { const fase = Math.floor(t / 90) % 4; const q = fase === 0, e2 = fase === 2; if (q !== (a._q ?? false)) { a.tecla('KeyQ', q); a._q = q; } if (e2 !== (a._e ?? false)) { a.tecla('KeyE', e2); a._e = e2; } }

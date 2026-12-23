@@ -5,5 +5,5 @@ AQUI=$(cd "$(dirname "$0")" && pwd); R=$HOME/isla-recomp-build/corridas; S=$HOME
 for mg in "$@"; do
   until [ "$(cut -d. -f1 /proc/loadavg)" -lt 16 ]; do sleep 60; done
   BIN=w-nativo-todo WP_FRAME_STEP=1 WP_SAVE_BACKUPS=0 nice -n 19 bash "$AQUI/../recomp/correr.sh" nativo "p-mg$mg" "$S/mg$mg.wpin" 120 > "$S/nativo-pila-mg$mg.out" 2>&1
-  echo "mg$mg $(python3 "$AQUI/analizar.py" "$R/p-mg$mg/game.log" mg${mg%L} | cut -c1-200) | $(python3 "$AQUI/huellas-pila.py" mg$mg)" >> "$S/nativo-pila.txt"
+  echo "mg$mg $(python3 "$AQUI/analizar.py" "$R/p-mg$mg/game.log" mg${mg%%[L-]*} | cut -c1-200) | $(python3 "$AQUI/huellas-pila.py" mg$mg)" >> "$S/nativo-pila.txt"
 done
