@@ -10,16 +10,54 @@ toma la mayor diferencia absoluta entre los canales rojo, verde y azul. En Chrom
 principal obtuvo 2,26/255 entre 326 candidatos. La selección de jugadores de Isla y la
 comparación del mismo cuadro en el juego completo siguen pendientes.
 
+**Determinismo del arranque.** En la prueba de [ESTADO-WASM](ESTADO-WASM.md)
+coincidieron con Node las 30 muestras de Chromium y las 30 de WebKit en
+1800 cuadros. En [la prueba H2](RECOMP.md) del arranque en español, las 15 muestras
+de Chrome con GPU, Chromium y WebKit coincidieron con el nativo en cada navegador.
+En esa primera prueba WebKit ejecutó el guion sin dibujo y Chromium perdió
+el contexto gráfico.
+
+**Imagen del arranque en español.** En la segunda prueba de H2, Chrome con GPU
+dibujó el cuadro 1800 tanto en el trabajador como en la página. Ambas imágenes
+coincidieron píxel a píxel. WebKit de Linux dibujó en la página. Tras recortar
+las franjas y ajustar la escala al cuadro nativo, la diferencia media fue de
+2,97/255 en Chrome y 3,05/255 en WebKit. Las franjas procedían del lienzo de
+640 × 480. Al repetir con un lienzo de 1280 × 720, la imagen ocupó todo el
+ancho en ambos navegadores. La diferencia media con el nativo fue de 2,81/255
+en Chrome y 2,89/255 en WebKit. En ambos coincidieron las 15 huellas. Falta
+comprobar la imagen en el iPhone.
+
+**Dos pantallas en red virtual.** En el [ensayo de 600 cuadros](ESTADO-WASM.md)
+con el juego en WebAssembly, las seis huellas confirmadas coincidieron. Con
+seis cuadros de latencia y hasta tres más de variación, cambiar el puntero y
+el acelerómetro en cada cuadro obligó a rehacer 5,5 cuadros en promedio por
+cada cuadro nuevo. Con un retardo de entrada de cuatro cuadros, el promedio
+bajó a 3,4. Con ocho bajó a 0,76. Las dos pantallas terminaron sincronizadas
+en los tres casos. Queda probar una partida completa en sala, incluido el
+relevo por CPU y el acuerdo sobre el ganador. Cada fila requiere comprobar
+la escena correspondiente.
+
+**Retroceso durante el guardado.** En el [ensayo de 400 cuadros](MAPA.md#321-retroceso-durante-la-creación-del-guardado)
+con puntos cada cinco cuadros, la primera diferencia se detectó en 364 incluso
+sin pasar el asiento a la CPU. Una pantalla intentó crear dos veces el mismo
+archivo temporal. Al restaurar también el contenido de la NAND en una copia
+del ensayo, las coincidencias pasaron de 29/36 a 36/36. Con el mando desconectado
+se repitió un traslado de archivo y el mismo control corrigió la diferencia.
+Las tres variantes, incluida la de relevo con mando en reposo, alcanzaron 36/36
+con los archivos restaurados. El equipo de la VM repitió el ensayo en Node
+con el parche 8 integrado y obtuvo 36/36 con y sin relevo. Falta comprobar el
+motor distribuido y el guardado por cuenta al cerrar la partida.
+
 ## Tablero (28)
 
 | Escena o minijuego | Carga y termina en wasm | Imagen = nativo/Dolphin | Sonido | Controles (pose y botones) | En línea | Notas |
 |---|---|---|---|---|---|---|
-| Menú de Isla y selección de jugadores | — | — | — | — | — | — |
+| Menú de Isla y selección de jugadores | OK | — | — | — | — | WebKit, H2 con memoria fija, guion de Isla en español. Menú activo en 285 y tablero en 23 926. Sin dibujo ni salida de audio. |
 | Selección de Mii y dificultad | — | — | — | — | — | — |
 | Presentación del tablero y reglas | — | — | — | — | — | — |
 | Inicio de ronda y sorteo ordinario | — | — | — | — | — | Banco WebGL2, ronda 1. Media de 7,27/255 en Chrome entre 104 candidatos. Falta alinear cámara y agua en el mismo cuadro. Distinguir el sorteo automático de la elección del último. |
-| Instrucciones y práctica | — | — | — | — | — | — |
-| Regreso al tablero y orden de juego | — | — | — | — | — | En Dolphin, tras mg426 se enlazaron inst y mr001. Comprobar que la postura vuelve a la del tablero aunque siga presente el ID del minijuego. |
+| Instrucciones y práctica | — | — | — | — | — | WebKit, H2. Instrucciones antes y después de mg413. Falta comprobar la práctica. |
+| Regreso al tablero y orden de juego | — | — | — | — | — | WebKit, H2. Vuelta al tablero en 30 129 tras mg413. Falta comprobar el orden. En Dolphin, tras mg426 se enlazaron inst y mr001. Comprobar la postura aunque siga presente el ID anterior. |
 | Tirada normal, dados extra y dobles | — | — | — | — | — | Dolphin, ronda 6. Se observaron 4 y 1 para J4 y dobles de 2 para J3. Falta capturar la tirada adicional antes del cruce. |
 | Casilla de avance | — | — | — | — | — | Dolphin, ronda 6. J4 llegó a una casilla de avance y apareció cinco casillas más adelante al cambiar el turno. |
 | Casilla de retroceso | — | — | — | — | — | — |
@@ -36,81 +74,81 @@ comparación del mismo cuadro en el juego completo siguen pendientes.
 | Camino de cajas | — | — | — | — | — | Dolphin, ronda 7. J4 pasó de la entrada con cinco pasos pendientes a la salida sin pasos. Falta capturar la elección. Probar ambas opciones con puntero y A y verificar el relevo según [MAPA §7.1](MAPA.md#71-contrato-para-un-abandono-confirmado). |
 | Cruce del volcán | — | — | — | — | — | Dolphin, ronda 6. J3 sacó 1, perdió los pasos restantes y pasó a la cueva. Falta comprobar el éxito. |
 | Bola de pinchos | — | — | — | — | — | Dolphin, ronda 8. J2 sacó 1 contra 5. J1, J2 y J3 retrocedieron al mismo punto y el umbral bajó a 4. Falta comprobar el éxito y el mínimo de 2. |
-| Fase final, ruleta y elección del último | — | — | — | — | — | [MAPA §6.2](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final) describe cómo preparar las capturas de ruleta, retos y puerta. |
-| Puerta final | — | — | — | — | — | Dolphin con cuatro CPU. Tras colocar a J3 en la puerta se activó la victoria y se pasó a resultados. Faltan las caras y el puntero de la ficha ganadora. [210 casos aislados por captura](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). |
+| Fase final, ruleta y elección del último | — | — | — | — | — | [Dolphin, ronda 10 intervenida](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). J4 iba último y eligió Desafío de golf en el centro. El FIFO confirma las tres opciones y el anuncio. En PowerPC aislado se probaron además empates y relevo. |
+| Puerta final | — | — | — | — | — | [Dolphin, ronda 9 intervenida](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). Se colocó a J3 en la puerta y se fijaron las caras. Dos capturas confirmaron 6 + 1, el puntero al ganador y la marca temporal de J3. |
 | Pausa entre turnos y reanudación | — | — | — | — | — | Dolphin, ronda 2 con cuatro CPU. Se observaron dos cambios de turno ordinarios. En [la prueba aislada del diálogo](MAPA.md#71-contrato-para-un-abandono-confirmado) pasaron 48 casos por captura. Falta pausar y reanudar en sala. |
 | Desconexión y relevo por CPU | — | — | — | — | Falla | En Node persistió una sacudida tras el corte y una entrada futura reactivó el canal. Tras corregir la espera de archivos, las ocho exportaciones conservaron el relevo. [Casos y prueba aislada del dado](MAPA.md#72-cómo-comprobar-el-relevo-en-el-siguiente-turno). Pendiente repetir en sala con el juego completo. |
-| Resultados y desbloqueos | — | — | — | — | — | Dolphin llegó al estado 22. [108 clasificaciones y 16 configuraciones de control](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final) por captura en pruebas aisladas. [Cuatro condiciones y suma](MAPA.md#35-prueba-aislada-de-los-cuatro-desbloqueos). Falta contrastar la presentación, el guardado y los logros por cuenta. |
-| Guardado y regreso al menú | — | — | — | — | — | — |
+| Resultados y desbloqueos | — | — | — | — | — | [Dolphin, ronda 9 intervenida](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). J3 ganó, J1 y J2 empataron y J4 quedó cuarto. El orden visual y los 40 valores de la gráfica coinciden con la memoria. [Cuatro condiciones y suma](MAPA.md#35-prueba-aislada-de-los-cuatro-desbloqueos). Quedan el guardado y los logros por cuenta. |
+| Guardado y regreso al menú | — | — | — | — | — | [Contraste en Dolphin](MAPA.md#33-verificación-del-archivo-de-una-cuenta). El archivo válido del perfil era anterior a la partida. Falta comprobar el archivo tras volver al menú y recargarlo. |
 
 ## Cuatro jugadores (41)
 
 | Escena o minijuego | Carga y termina en wasm | Imagen = nativo/Dolphin | Sonido | Controles (pose y botones) | En línea | Notas |
 |---|---|---|---|---|---|---|
-| mg400 · Carrera de caballos | — | — | — | — | — | — |
-| mg401 · Fotógrafo | — | — | — | — | — | Dolphin, ronda 9. Coincidieron el módulo activo y el solicitado. El traspaso conservó el nuevo umbral de la bola y el historial de las cuatro fichas con CRC válido. |
-| mg402 · Pica que pica | — | — | — | — | — | — |
-| mg403 · Camina y adivina | — | — | — | — | — | — |
-| mg404 · Equilibrio de regalos | — | — | — | — | — | — |
-| mg405 · Carrera de obstáculos | — | — | — | — | — | — |
-| mg406 · Salto de esquí | — | — | — | — | — | Banco WebGL2, inicio en Chrome. Media de 2,20/255 entre 315 candidatos. El 2,99 % de los píxeles superó 8/255. Falta el mismo cuadro en el juego completo. |
-| mg407 · Alunizaje | — | — | — | — | — | — |
-| mg408 · Latas arriba | — | — | — | — | — | — |
-| mg410 · Mii rompecabezas | — | — | — | — | — | — |
-| mg411 · Todos por la bandera | — | — | — | — | — | — |
-| mg412 · Fotógrafo canino | — | — | — | — | — | — |
-| mg413 · Suerte pirotécnica | — | — | — | — | — | — |
-| mg414 · Ovni infraganti | — | — | — | — | — | — |
-| mg415 · Laberinto del revés | — | — | — | — | — | En Dolphin, ronda 3, inst se enlazó antes de que hubiera escena activa. Se confirmó mg415 en tres capturas y su registro como jugado al volver al tablero. |
-| mg416 · Desafío de golf | — | — | — | — | — | — |
-| mg418 · El vil barril | — | — | — | — | — | — |
-| mg419 · Mii a la carta | — | — | — | — | — | — |
-| mg420 · Goles a montones | — | — | — | — | — | — |
-| mg421 · Cronómetro mental | — | — | — | — | — | — |
-| mg422 · Helicópteros rivales | — | — | — | — | — | Dolphin, ronda 8. El módulo activo coincidió con el solicitado y el CRC fue válido. La marca de juego apareció en inst antes del regreso al tablero y se conservó en mr001. |
-| mg423 · Reconfigura | — | — | — | — | — | — |
-| mg424 · Plumas al viento | — | — | — | — | — | — |
-| mg426 · Juntos y revueltos | — | — | — | — | — | Dolphin, ronda 2 con cuatro CPU. Se observó la carga, el módulo activo y el regreso al tablero. Falta repetir en wasm. |
-| mg427 · Disparejos | — | — | — | — | — | — |
-| mg428 · ¡Puños fuera! | — | — | — | — | — | — |
-| mg430 · Evade al zombi | — | — | — | — | — | — |
-| mg431 · Buscaperlas | — | — | — | — | — | Dolphin, ronda 5 con cuatro CPU. El tablero recuperó la posición de J4 en la cueva y su referencia al volcán. El registro ya incluía mg431. Falta repetir en wasm. |
-| mg432 · Pillos con martillos | — | — | — | — | — | — |
-| mg433 · Bolas choconas | — | — | — | — | — | — |
-| mg434 · Columpio de la selva | — | — | — | — | — | — |
-| mg436 · Lucha intergaláctica | — | — | — | — | — | — |
-| mg437 · Descenso tormentoso | — | — | — | — | — | Dolphin, ronda 6 con cuatro CPU. Coincidieron el minijuego solicitado y el módulo cargado. Al volver, el registro incluía mg437 y J4 conservó la posición en la cueva. |
-| mg438 · Carrera intergaláctica | — | — | — | — | — | — |
-| mg439 · Canción de cuna | — | — | — | — | — | En Dolphin, ronda 4, se observó el minijuego activo y su registro al volver al tablero. |
-| mg440 · Rebaño revoltoso | — | — | — | — | — | — |
-| mg441 · Arrebato de estrellato | — | — | — | — | — | — |
-| mg442 · Domina las dominadas | — | — | — | — | — | — |
-| mg443 · Vías de la suerte | — | — | — | — | — | — |
-| mg445 · Carritos y globitos | — | — | — | — | — | Dolphin, ronda 7. Coincidieron el minijuego solicitado y el módulo activo. Se conservaron las distancias previstas de J3 y J4 y el registro incluyó mg445 al volver al tablero. |
-| mg446 · Retaguardia | — | — | — | — | — | En tres ejecuciones nativas se enlazó y se volvió al tablero. Ver [MAPA §6.1](MAPA.md#61-identificar-el-rel-activo-y-la-postura-de-cada-asiento). |
+| mg400 · Carrera de caballos | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 34170; Chromium = WebKit en 65/65 huellas. |
+| mg401 · Fotógrafo | OK | — | — | — | — | Dolphin, ronda 9. Coincidieron el módulo activo y el solicitado. El traspaso conservó el nuevo umbral de la bola y el historial de las cuatro fichas con CRC válido. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 30540; Chromium = WebKit en 35/35 huellas. |
+| mg402 · Pica que pica | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 37860; Chromium = WebKit en 96/96 huellas. |
+| mg403 · Camina y adivina | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 29160, resultados ≈ 32580; Chromium = WebKit en 52/52 huellas. |
+| mg404 · Equilibrio de regalos | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 32190; Chromium = WebKit en 48/48 huellas. |
+| mg405 · Carrera de obstáculos | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33930; Chromium = WebKit en 63/63 huellas. |
+| mg406 · Salto de esquí | OK | — | — | — | — | Banco WebGL2, inicio en Chrome. Media de 2,20/255 entre 315 candidatos. El 2,99 % de los píxeles superó 8/255. Falta el mismo cuadro en el juego completo. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 34170; Chromium = WebKit en 65/65 huellas. |
+| mg407 · Alunizaje | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 30180; Chromium = WebKit en 32/32 huellas. |
+| mg408 · Latas arriba | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33840; Chromium = WebKit en 62/62 huellas. |
+| mg410 · Mii rompecabezas | — | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740; no llegó a resultados en 42670 cuadros (en estudio). Con el humano quieto no llega a resultados en 52 000 cuadros (pide jugador); en estudio con entrada activa. |
+| mg411 · Todos por la bandera | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33000; Chromium = WebKit en 55/55 huellas. |
+| mg412 · Fotógrafo canino | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28950, resultados ≈ 34500; Chromium = WebKit en 68/68 huellas. |
+| mg413 · Suerte pirotécnica | OK | — | — | — | — | WebKit, H2 con 115 módulos. Activo en 26 899, vuelta a instrucciones en 29 818 y al tablero en 30 129. Las 223 muestras coinciden hasta donde llegó el nativo reducido, antes del minijuego. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28950, resultados ≈ 31920; Chromium = WebKit en 46/46 huellas. |
+| mg414 · Ovni infraganti | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 32580; Chromium = WebKit en 52/52 huellas. |
+| mg415 · Laberinto del revés | OK | — | — | — | — | En Dolphin, ronda 3, inst se enlazó antes de que hubiera escena activa. Se confirmó mg415 en tres capturas y su registro como jugado al volver al tablero. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 36150; Chromium = WebKit en 81/81 huellas. |
+| mg416 · Desafío de golf | OK | — | — | — | — | [Dolphin, ronda 10](MAPA.md#62-capturas-de-ruleta-retos-y-puerta-final). Se vio la elección y el anuncio. La grabación termina antes de las instrucciones. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 37980; Chromium = WebKit en 97/97 huellas. |
+| mg418 · El vil barril | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 30240; Chromium = WebKit en 32/32 huellas. |
+| mg419 · Mii a la carta | OK | — | — | — | — | WebKit, H2. Anunciado en instrucciones en 40 082. El guion terminó en 44 999 sin entrar al minijuego. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28950, resultados ≈ 48930. Con 26 000 cuadros de cola termina (partida larga con el humano quieto). Solo Chromium; sin WebKit en el guion largo. |
+| mg420 · Goles a montones | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 35550; Chromium = WebKit en 76/76 huellas. |
+| mg421 · Cronómetro mental | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 29910; Chromium = WebKit en 29/29 huellas. |
+| mg422 · Helicópteros rivales | OK | — | — | — | — | Dolphin, ronda 8. El módulo activo coincidió con el solicitado y el CRC fue válido. La marca de juego apareció en inst antes del regreso al tablero y se conservó en mr001. isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28740, resultados ≈ 34230; Chromium = WebKit en 65/65 huellas. |
+| mg423 · Reconfigura | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg424 · Plumas al viento | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg426 · Juntos y revueltos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 12 000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. Dolphin, ronda 2 con cuatro CPU. Se observó la carga, el módulo activo y el regreso al tablero. Falta repetir en wasm. |
+| mg427 · Disparejos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre: no terminó en 16 000 cuadros (12 escalones, rondas de ~1000); se repite con 32 000. Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg428 · ¡Puños fuera! | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg430 · Evade al zombi | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg431 · Buscaperlas | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. Dolphin, ronda 5 con cuatro CPU. El tablero recuperó la posición de J4 en la cueva y su referencia al volcán. El registro ya incluía mg431. Falta repetir en wasm. |
+| mg432 · Pillos con martillos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg433 · Bolas choconas | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg434 · Columpio de la selva | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg436 · Lucha intergaláctica | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg437 · Descenso tormentoso | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. Dolphin, ronda 6 con cuatro CPU. Coincidieron el minijuego solicitado y el módulo cargado. Al volver, el registro incluía mg437 y J4 conservó la posición en la cueva. |
+| mg438 · Carrera intergaláctica | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg439 · Canción de cuna | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. En Dolphin, ronda 4, se observó el minijuego activo y su registro al volver al tablero. |
+| mg440 · Rebaño revoltoso | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg441 · Arrebato de estrellato | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg442 · Domina las dominadas | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg443 · Vías de la suerte | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg445 · Carritos y globitos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 9 500 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. Dolphin, ronda 7. Coincidieron el minijuego solicitado y el módulo activo. Se conservaron las distancias previstas de J3 y J4 y el registro incluyó mg445 al volver al tablero. |
+| mg446 · Retaguardia | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. En tres ejecuciones nativas se enlazó y se volvió al tablero. Ver [MAPA §6.1](MAPA.md#61-identificar-el-rel-activo-y-la-postura-de-cada-asiento). |
 
 ## Duelo (11)
 
 | Escena o minijuego | Carga y termina en wasm | Imagen = nativo/Dolphin | Sonido | Controles (pose y botones) | En línea | Notas |
 |---|---|---|---|---|---|---|
-| mg100 · Cuenta de pasajeros | — | — | — | — | — | — |
-| mg101 · Tala con maña | — | — | — | — | — | — |
-| mg102 · A toda pizza | — | — | — | — | — | — |
-| mg104 · Atajo para abajo | — | — | — | — | — | — |
-| mg106 · Sintonía sincronizada | — | — | — | — | — | — |
-| mg107 · Plaza de rebotes | — | — | — | — | — | — |
-| mg108 · Como borregos | — | — | — | — | — | — |
-| mg109 · Duelo en vuelo | — | — | — | — | — | — |
-| mg110 · Carrera a la bandera | — | — | — | — | — | — |
-| mg111 · Pistoleros | — | — | — | — | — | — |
-| mg112 · Memoria tutifruti | — | — | — | — | — | — |
+| mg100 · Cuenta de pasajeros | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 30690; Chromium = WebKit en 36/36 huellas. |
+| mg101 · Tala con maña | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 38610; Chromium = WebKit en 102/102 huellas. |
+| mg102 · A toda pizza | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 31530; Chromium = WebKit en 43/43 huellas. |
+| mg104 · Atajo para abajo | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 48330. Con 26 000 cuadros de cola termina (partida larga con el humano quieto). Solo Chromium; sin WebKit en el guion largo. |
+| mg106 · Sintonía sincronizada | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 35580. Con el guion que apunta al Mii (3 600 cuadros barriendo 5 sitios) y Chrome GPU con todos los cuadros dibujados, termina. Solo Chromium; sin WebKit en el guion largo. |
+| mg107 · Plaza de rebotes | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 47520. Con 26 000 cuadros de cola termina (partida larga con el humano quieto). Solo Chromium; sin WebKit en el guion largo. |
+| mg108 · Como borregos | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33510; Chromium = WebKit en 59/59 huellas. |
+| mg109 · Duelo en vuelo | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33900; Chromium = WebKit en 63/63 huellas. |
+| mg110 · Carrera a la bandera | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 31770; Chromium = WebKit en 45/45 huellas. |
+| mg111 · Pistoleros | OK | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530, resultados ≈ 33480; Chromium = WebKit en 59/59 huellas. |
+| mg112 · Memoria tutifruti | — | — | — | — | — | isla-verif-a 23-12: Juego libre (1 humano + 3 CPU), wasm u-web 22-12 23:17. Carga ≈ cuadro 28530; no llegó a resultados en 42460 cuadros (en estudio). Con el humano quieto no llega a resultados en 52 000 cuadros (pide jugador); en estudio con entrada activa. |
 
 ## Uno contra tres (5)
 
 | Escena o minijuego | Carga y termina en wasm | Imagen = nativo/Dolphin | Sonido | Controles (pose y botones) | En línea | Notas |
 |---|---|---|---|---|---|---|
-| mg300 · Frutas voladoras | — | — | — | — | — | — |
-| mg301 · Troncazos | — | — | — | — | — | — |
-| mg302 · Hombre al agua | — | — | — | — | — | — |
-| mg303 · Aeróbics idénticos | — | — | — | — | — | — |
-| mg304 · Las escondidas | — | — | — | — | — | Se enlazó en tres ejecuciones nativas. Los registros terminan sin mostrar la salida. Ver [MAPA §6.1](MAPA.md#61-identificar-el-rel-activo-y-la-postura-de-cada-asiento). |
+| mg300 · Frutas voladoras | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg301 · Troncazos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg302 · Hombre al agua | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre en español, 1 humano + 3 CPU «Estándar», entrada genérica según la tabla: carga, se juega y termina (resultados y REL final `inst`; ventana 7000 cuadros desde «Comenzar»). Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg303 · Aeróbics idénticos | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre: no terminó en 7000 (7 rondas); se repite con 20 000. Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. |
+| mg304 · Las escondidas | — | — | — | OK | — | Nativo con imagen (pila anterior a v3), Juego libre: corrida en curso. Wasm e imagen contra Dolphin pendientes (el wasm v3 no es comparable con ese nativo: se espera el nativo completo del mismo árbol). Controles: entrada.js del sitio = tabla del disco (`scripts/verif-isla-controles.mjs`); el giro de la cruceta de lado sigue inferido. Se enlazó en tres ejecuciones nativas. Los registros terminan sin mostrar la salida. Ver [MAPA §6.1](MAPA.md#61-identificar-el-rel-activo-y-la-postura-de-cada-asiento). |
