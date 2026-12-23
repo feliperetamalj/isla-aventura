@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crearEntradaIsla, BIT, CRUZ_LADO } from './entrada.js';
+import { crearEntradaIsla, BIT, CRUZ_LADO, SACUDIDA_BIT, CUADROS_SACUDIDA, agitaCon } from './entrada.js';
 import { irDePuntero } from './ir.js';
 import { registroWpad, BOTON, IR_NINGUNO } from '../../golf/sim/wsr/wpad.js';
 import { dsuDeMuestra } from '../../golf/input/celular.js';
@@ -105,7 +105,7 @@ test('agitar sostenido pasa de 2 g de pico y al soltar vuelve a reposo; sacudir(
   a.agitar(false);
   assert.deepEqual(z(12), [0x268, 0x268, 0x268]);
   a.sacudir();
-  const ciclo = Array.from({ length: 9 }, (_, c) => z(20 + c)).flat();
+  const ciclo = Array.from({ length: CUADROS_SACUDIDA }, (_, c) => z(20 + c)).flat();
   assert.ok(Math.max(...ciclo) - Math.min(...ciclo) > 4 * 104, 'un ciclo de ida y vuelta');
   assert.deepEqual(z(40), [0x268, 0x268, 0x268], 'y vuelve a reposo');
 });
@@ -223,6 +223,7 @@ const TABLA = crearTabla({
   9001: { tipo: '4', nombre: 'de prueba, de lado con cruceta', roles: [{ rol: 0, cont: 1, pose: 'lado', botones: ['cruz'], mov: [] }] },
   9002: { tipo: '4', nombre: 'de prueba, apunta', roles: [{ rol: 0, cont: 2, pose: 'apuntar', botones: ['A'], mov: [] }] },
   9003: { tipo: '1c3', nombre: 'de prueba, dos roles', roles: [{ rol: 0, cont: 3, pose: 'vertical', botones: ['A', 'B'], mov: [] }, { rol: 2, cont: 4, pose: 'lado', botones: ['2'], mov: ['inclinar'] }] },
+  9004: { tipo: '4', nombre: 'de prueba, agita con A', roles: [{ rol: 0, cont: 5, pose: 'vertical', botones: ['A'], mov: ['agitar'] }] },
 });
 
 test('fijarMinijuego: la pose y los botones salen de la tabla; ui() es lo que recibe el celular; sin tabla o con uno que no está, como el tablero', () => {
@@ -267,7 +268,7 @@ test('muestra (ruta C): botones WPAD, puntero −1…1 y acelerómetro en g del 
   assert.deepEqual(desempaquetar(p), { buttons: 0x0900, pointer_valid: true, pointer_x: 0.25, pointer_y: -0.5, motion_valid: true, accel: [0, 0, 1], presente: true });
 });
 
-test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el eje y; agitar pasa de 2 g', () => {
+test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el eje y; agitar es el bit de gesto del motor (la sacudida la hace él)', () => {
   const e = crearEntradaIsla(), a = e.asiento(1);
   e.fijarPose('lado');
   a.cruz('arriba', true); a.inclinar(1, 0);
@@ -275,8 +276,48 @@ test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el
   assert.equal(m.buttons, BOTON.derecha);
   assert.ok(Math.abs(m.accel[1] - Math.sin(Math.PI / 4)) < 1e-9 && Math.abs(m.accel[2] - Math.cos(Math.PI / 4)) < 1e-9);
   a.soltar(); a.agitar(true);
-  const z = Array.from({ length: 10 }, (_, c) => e.muestra(1, 10 + c, T0).accel[2]);
-  assert.ok(Math.max(...z) - Math.min(...z) > 4, 'ida y vuelta de más de 2 g');
+  const ms = Array.from({ length: 10 }, (_, c) => e.muestra(1, 10 + c, T0));
+  assert.ok(ms.every((m) => m.buttons === SACUDIDA_BIT), 'agitar sostenido = kMotionShake en cada cuadro');
+  assert.ok(ms.every((m) => Math.abs(Math.hypot(...m.accel) - 1) < 1e-9), 'el acelerómetro queda en la pose, 1 g (sin la sacudida web encima)');
+  a.agitar(false);
+  assert.equal(e.muestra(1, 20, T0).buttons, 0);
+  a.sacudir();
+  const toque = Array.from({ length: CUADROS_SACUDIDA + 2 }, (_, c) => e.muestra(1, 30 + c, T0).buttons);
+  assert.deepEqual(toque, [...Array(CUADROS_SACUDIDA).fill(SACUDIDA_BIT), 0, 0], 'un toque = un ciclo de 6 Hz (10 cuadros)');
+  a.sacudir();
+  assert.equal(e.paquete(1, 50, T0)[2], 1, 'el bit viaja en el paquete de 15 bytes (byte 2 = 0x01)');
+});
+
+test('minijuego de agitar: los botones que no usa también agitan (y conservan su bit); los que usa, no; el Wii Remote real nunca', () => {
+  const e = crearEntradaIsla({ tabla: TABLA }), a = e.asiento(1);
+  e.fijarMinijuego(9004);
+  assert.equal(agitaCon(e.minijuego, 'A'), false, 'A es del minijuego');
+  assert.equal(agitaCon(e.minijuego, 'TWO'), true);
+  a.boton('A', true);
+  assert.equal(e.muestra(1, 0, T0).buttons, BIT.A);
+  a.boton('A', false); a.boton('TWO', true);
+  assert.equal(e.muestra(1, 1, T0).buttons, BIT.TWO | SACUDIDA_BIT);
+  e.fijarMinijuego(null);   // cambia el esquema con el botón apretado: al soltar deja de agitar igual
+  a.boton('TWO', false);
+  assert.equal(e.muestra(1, 2, T0).buttons, 0);
+  e.fijarMinijuego(9004);
+  a.rm({ k: 'btn', b: 'B', down: true });   // celular
+  assert.equal(e.muestra(1, 3, T0).buttons & SACUDIDA_BIT, SACUDIDA_BIT);
+  a.rm({ k: 'btn', b: 'B', down: false });
+  a.rm({ k: 'btn', b: 'B', down: true, disp: 'wiimote' });
+  assert.equal(e.muestra(1, 4, T0).buttons & SACUDIDA_BIT, 0, 'el Wii Remote agita de verdad');
+});
+
+test('1 contra 3: cada asiento recibe su rol (el solitario de pie, el trío de lado); quien mira un duelo queda como en el tablero', () => {
+  const e = crearEntradaIsla({ tabla: TABLA });
+  e.fijarMinijuego(9003, [2, 0, 2, 2]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => e.asiento(n).pose), ['lado', 'vertical', 'lado', 'lado']);
+  assert.deepEqual([e.ui(1).hold, e.ui(2).hold], ['lado', 'vertical']);
+  e.asiento(1).cruz('arriba', true); e.asiento(2).cruz('arriba', true);
+  assert.equal(e.muestra(1, 0, T0).buttons, BIT.RIGHT, 'de lado se gira');
+  assert.equal(e.muestra(2, 0, T0).buttons, BIT.UP);
+  e.fijarMinijuego(9001, [0, null, null, 0]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => e.asiento(n).minijuego?.mg ?? null), [9001, null, null, 9001]);
 });
 
 test('muestra con el celular: la muestra del cuadro con más sacudida (no se pierde un pico a 60 Hz), en el marco del Wii Remote (−x, −y, z del celular)', () => {

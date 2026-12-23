@@ -2,19 +2,23 @@
 // con el dedo libre se apunta (IR sintetizado). Todo entra por el asiento de isla/input/entrada.js, así que llega al juego como un Wii Remote.
 //   const t = montarTactil({ host: contenedor, entrada, asiento: entrada.asiento(1) })   // t.destroy()
 // La palanca es lo que el minijuego pide con el cuerpo: cruceta (direcciones de pantalla; de lado se giran solas), inclinar el mando (analógica)
-// o girar la muñeca. Botones: A, B, 1, 2 y «Agitar» (sostenido = sacudida seguida). Sin minijuego (tablero y menús): cruceta, A y B y el dedo apunta.
+// o girar la muñeca. Botones: A, B, 1, 2 y «¡Agita!» (cada toque = una sacudida completa, sostenido = sacudida seguida). En los minijuegos de agitar
+// sin otros botones, «¡Agita!» es grande y tocar o deslizar el dedo en cualquier parte también agita. Sin minijuego (tablero, instrucciones y
+// menús): cruceta, A y B y el dedo apunta. El esquema cambia solo con cada minijuego (entrada.alCambiar), con una transición corta.
 import { crearBotonTactil } from '../../touch/botones.js';
 import { vibrar } from '../../touch/haptica.js';
 import { punteroDe } from './entrada.js';
 
 export const UMBRAL = 0.45;   // la palanca como cruceta: más que esto en un eje = esa flecha
+export const DESLIZAR_PX = 48;   // en los de agitar, cada tanto de dedo deslizado = una sacudida
 const NOMBRE_BOTON = Object.freeze({ A: 'A', B: 'B', 1: 'ONE', 2: 'TWO' });
 
 // Qué se muestra para un minijuego ({ pose, botones, mov } de tabla.js o null)
 export function controlesDe(min) {
-  if (!min) return { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true };
+  if (!min) return { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true, soloAgitar: false };
   const palanca = min.botones.includes('cruz') ? 'cruz' : min.mov.includes('inclinar') ? 'inclinar' : min.mov.includes('girar') ? 'girar' : null;
-  return { palanca, botones: min.botones.filter((b) => b !== 'cruz'), agitar: min.mov.includes('agitar'), apuntar: min.pose === 'apuntar' };
+  const botones = min.botones.filter((b) => b !== 'cruz'), agitar = min.mov.includes('agitar');
+  return { palanca, botones, agitar, apuntar: min.pose === 'apuntar', soloAgitar: agitar && !palanca && !botones.length };
 }
 // Desplazamiento del dedo desde el centro (px) → −1…1, recortado al radio
 export function vectorDe(dx, dy, radio) {
@@ -39,6 +43,12 @@ const CSS = `
 .isla-tactil .it-boton{width:84px;height:84px;border-radius:50%;transition:transform 140ms cubic-bezier(.2,.9,.3,1.2),background 80ms}
 .isla-tactil .it-boton.is-down{transform:scale(.93);background:rgba(255,255,255,.5);transition-duration:40ms}
 .isla-tactil .it-agitar{width:auto;min-width:112px;padding:0 18px;border-radius:42px;font-size:1.05rem}
+.isla-tactil .it-agitar.grande{width:168px;height:168px;min-width:0;padding:0;border-radius:50%;font-size:1.45rem;background:rgba(255,255,255,.34)}
+.isla-tactil .it-agitar.grande::after{content:'';position:absolute;inset:-6px;border-radius:50%;box-shadow:0 0 0 3px rgba(255,255,255,.55);opacity:0;pointer-events:none}
+.isla-tactil .it-agitar.grande.is-down::after{animation:it-onda 260ms ease-out}
+.isla-tactil .it-entra{animation:it-aparece 220ms cubic-bezier(.2,.9,.3,1.2)}
+@keyframes it-aparece{from{opacity:0;scale:.8}}
+@keyframes it-onda{from{opacity:1;scale:1}to{opacity:0;scale:1.25}}
 .isla-tactil .it-cursor{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.35);pointer-events:none}
 @media (prefers-reduced-motion:reduce){.isla-tactil *{transition-duration:1ms!important}}`;
 
@@ -57,8 +67,8 @@ export function montarTactil({ host, entrada, asiento, doc = globalThis.document
     const c = crearBotonTactil(b, { alCambiar: (abajo) => asiento.boton(bit, abajo), clase: 'is-down', alApretar: () => vibrar(10) });
     botones[txt] = b; raiz.append(b); offs.push(() => c.soltar());
   }
-  const ag = el('button', 'it-boton it-agitar', 'Agitar'); ag.type = 'button';
-  const cAg = crearBotonTactil(ag, { alCambiar: (abajo) => asiento.agitar(abajo), cuadros: 0, clase: 'is-down', alApretar: () => vibrar(10) });
+  const ag = el('button', 'it-boton it-agitar', '¡Agita!'); ag.type = 'button'; ag.setAttribute('aria-label', 'Agitar el Wii Remote');
+  const cAg = crearBotonTactil(ag, { alCambiar: (abajo) => asiento.agitar(abajo), cuadros: 0, clase: 'is-down', alApretar: () => { asiento.sacudir(); vibrar(10); } });
   raiz.append(ag); offs.push(() => cAg.soltar());
 
   let modo = null, flechas = new Set();
@@ -81,15 +91,30 @@ export function montarTactil({ host, entrada, asiento, doc = globalThis.document
 
   // el dedo libre apunta (solo si el minijuego apunta, o en el tablero y los menús)
   let apunta = false, dedoMira = null;
+  // en los minijuegos de solo agitar, tocar o deslizar en cualquier parte de la pantalla también agita (una sacudida por toque o por tramo)
+  let soloAgitar = false, dedoAg = null, desdeAg = null;
+  const agitaToque = (e) => { asiento.sacudir(); vibrar(8); desdeAg = [e.clientX, e.clientY]; };
   const mira = (e) => { const [x, y] = punteroDe(e.clientX, e.clientY, host.getBoundingClientRect()); asiento.puntero(x, y); const r = host.getBoundingClientRect(); cursor.hidden = false; cursor.style.left = `${e.clientX - r.left}px`; cursor.style.top = `${e.clientY - r.top}px`; };
-  const abajoMira = (e) => { if (!apunta || e.target.closest?.('.it-palanca,.it-boton')) return; dedoMira = e.pointerId; mira(e); };
-  const moverMira = (e) => { if (e.pointerId === dedoMira) mira(e); };
-  const soltarMira = (e) => { if (e.pointerId === dedoMira) dedoMira = null; };
+  const abajoMira = (e) => {
+    if (e.target.closest?.('.it-palanca,.it-boton')) return;
+    if (soloAgitar) { if (e.target === host || e.target.tagName === 'CANVAS' || raiz.contains(e.target)) { dedoAg = e.pointerId; agitaToque(e); } return; }   // no los menús encima
+    if (!apunta) return;
+    dedoMira = e.pointerId; mira(e);
+  };
+  const moverMira = (e) => {
+    if (e.pointerId === dedoMira) mira(e);
+    else if (e.pointerId === dedoAg && desdeAg && Math.hypot(e.clientX - desdeAg[0], e.clientY - desdeAg[1]) > DESLIZAR_PX) agitaToque(e);
+  };
+  const soltarMira = (e) => { if (e.pointerId === dedoMira) dedoMira = null; if (e.pointerId === dedoAg) { dedoAg = null; desdeAg = null; } };
   host.addEventListener('pointerdown', abajoMira); host.addEventListener('pointermove', moverMira); host.addEventListener('pointerup', soltarMira); host.addEventListener('pointercancel', soltarMira);
 
-  function pintar(min) {
-    const c = controlesDe(min);
-    soltarPalanca();
+  let antes = '';
+  function pintar() {
+    const min = asiento.minijuego, c = controlesDe(min), clave = JSON.stringify(c);
+    if (clave === antes) return;
+    antes = clave;
+    soltarPalanca(); for (const f of offs) f();
+    soloAgitar = c.soloAgitar; dedoAg = null;
     modo = c.palanca; pal.hidden = !modo;
     apunta = c.apuntar; if (!apunta) { cursor.hidden = true; asiento.puntero(null); }
     ag.hidden = !c.agitar;
@@ -98,10 +123,13 @@ export function montarTactil({ host, entrada, asiento, doc = globalThis.document
       b.hidden = !on;
       if (on) { const s = SITIO[SLOT[txt]]; b.style.right = `calc(${s.right}px + env(safe-area-inset-right))`; b.style.bottom = `calc(${s.bottom}px + env(safe-area-inset-bottom))`; }
     }
-    ag.style.right = 'calc(34px + env(safe-area-inset-right))'; ag.style.bottom = 'calc(28px + env(safe-area-inset-bottom))';
+    ag.classList.toggle('grande', c.soloAgitar);
+    ag.style.right = `calc(${c.soloAgitar ? 48 : 34}px + env(safe-area-inset-right))`; ag.style.bottom = `calc(${c.soloAgitar ? 40 : 28}px + env(safe-area-inset-bottom))`;
     if (c.agitar && c.botones.length) ag.style.bottom = `calc(${SITIO[2].bottom}px + env(safe-area-inset-bottom))`;   // Agitar + botón (301): arriba de ellos
+    // transición corta entre esquemas: lo que queda a la vista entra con un pequeño rebote
+    for (const n of [pal, ag, ...Object.values(botones)]) { n.classList.remove('it-entra'); if (!n.hidden) { void n.offsetWidth; n.classList.add('it-entra'); } }
   }
-  pintar(entrada.minijuego);
+  pintar();
   const off = entrada.alCambiar(pintar);
   host.append(raiz);
   return {

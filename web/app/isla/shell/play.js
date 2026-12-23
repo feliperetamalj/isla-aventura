@@ -12,6 +12,7 @@ import { getPairing } from '../../shell/pairing.js';
 import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
 import { montarTactil } from '../input/tactil.js';
+import { montarIndicacion } from '../input/indicacion.js';
 import { baseMiis } from './miis.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
 import { enlaceCodigo } from './menu.js';
@@ -79,18 +80,21 @@ export function renderIslaPlay(app, params = {}) {
 
   // ---- celular: le decimos cómo se sostiene el mando en el minijuego (remote.ui) y se lo repetimos si se reconecta
   const celulares = asientos.filter((a) => a.humano && a.control === 'celular');
-  const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui() }); };
+  const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui(asientos.indexOf(a) + 1) }); };
   offs.push(entrada.alCambiar(enviarUi), app.ws.on('pair.joined', (m) => celulares.some((a) => a.slot === m.slot) && enviarUi()));
 
   // ---- los controles de cada persona entran por su asiento (1–4); los puestos del shell llegan en `slot`. Se conectan cuando el motor está listo
   // (con «En construcción» no hay nada que controlar: ni la palanca táctil ni el teclado)
   function conectarControles() {
     const teclas = [];
+    // al empezar cada minijuego, una indicación corta de qué tecla o botón hace lo que pide (la pantalla táctil ya muestra los suyos)
+    const conIndicacion = asientos.flatMap((a, i) => (a.humano && (a.control === 'teclado' || (a.control === 'gamepad' && app.mandos)) ? [{ n: i + 1, control: a.control, boton: (b) => app.mandos?.botonDe?.(a.slot, b) ?? `Botón ${b}` }] : []));
+    if (conIndicacion.length) { const ind = montarIndicacion({ host: el, entrada, jugadores: conIndicacion }); offs.push(() => ind.destroy()); }
     asientos.forEach((a, i) => {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
       if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa) as.rm(m); }));
-      else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, pose: () => entrada.pose, activo: () => !pausa })); });
+      else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
       else if (a.control === 'teclado') teclas.push(as);
       else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
     });
@@ -159,7 +163,12 @@ export function renderIslaPlay(app, params = {}) {
   // ---- el bucle: 60 cuadros por segundo con paso fijo; si el juego espera un archivo no avanza el reloj
   const alEvento = (ev) => {
     if (ev.tipo === 'nueva') partidaNueva();
-    else if (ev.tipo === 'escena') { if (!/mr001/.test(ev.rel ?? ev.nombre ?? '')) partidaNueva(); const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
+    // cambió la escena (recomp/eventos.js): los controles de cada asiento pasan solos al esquema del minijuego (rol por asiento) o al del tablero
+    else if (ev.tipo === 'escena') {
+      const escena = ev.escena ?? String(ev.rel ?? '').replace(/\.rel$/, '');   // el simulador manda { rel: 'mg4NN.rel' }
+      if (escena !== 'mr001') partidaNueva();
+      entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0);
+    }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'red') avisoRed(ev);

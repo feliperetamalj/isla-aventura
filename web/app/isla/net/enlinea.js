@@ -22,7 +22,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
     // la página manda lo de la red al trabajador en orden; cada respuesta trae lo que hay que mandar al servidor y los avisos
     const atender = (r) => {
       for (const m of r.salida ?? []) ws.send(m);
-      for (const e of r.eventos ?? []) alEvento(e.tipo === 'fin' ? { tipo: 'fin', enLinea: e.m } : { tipo: 'red', ...e });
+      for (const e of r.eventos ?? []) alEvento(e.tipo === 'fin' ? { tipo: 'fin', enLinea: e.m } : e.tipo === 'escena' ? e : { tipo: 'red', ...e });
       return r;
     };
     const llamar = (tipo, datos) => isla.red(tipo, datos).then(atender);

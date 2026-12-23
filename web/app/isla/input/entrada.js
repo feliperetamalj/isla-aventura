@@ -22,6 +22,11 @@ export const VIGENCIA_MS = 500;           // el celular manda mientras haya envi
 export const COLA = 6, COLA_MAX = 60;      // colchón (muestras de 5 ms) antes de sacar, y tope para botar aunque se mueva (basquet/input/entrada.js)
 const COLA_TOPE = 400, QUIETO = 1.5;
 const CUADROS_PULSO_BOTON = 4;             // un toque de tecla suelto dura al menos 4 cuadros (el juego lee el flanco)
+// Agitar sin sensores (teclado, mando, pantalla táctil, botón libre): en la ruta C va como el bit de gesto del propio motor (wiiparty-recomp
+// engine/include/wp/input.h kMotionShake; wiimote.cpp update_motion lo vuelve una sacudida de 6 Hz a 200 Hz sobre el acelerómetro, la misma que
+// usa su teclado, con la que se jugaron los minijuegos). Viaja en la muestra: en línea es entrada como cualquier botón. Un toque = un ciclo (10 cuadros).
+export const SACUDIDA_BIT = 0x10000;
+export const CUADROS_SACUDIDA = 10;
 // nombre del celular (data-b de web/remote) → bit del Wii Remote (BOTON de wpad.js)
 export const BIT = Object.freeze({ A: BOTON.A, B: BOTON.B, ONE: BOTON.uno, TWO: BOTON.dos, PLUS: BOTON.mas, MINUS: BOTON.menos, HOME: BOTON.home,
   UP: BOTON.arriba, DOWN: BOTON.abajo, LEFT: BOTON.izquierda, RIGHT: BOTON.derecha });
@@ -46,9 +51,20 @@ export const punteroDe = (x, y, r) => [Math.max(-2, Math.min(2, ((x - r.left) / 
 const SIN_REPOSO = Object.freeze({ acc: REPOSO_DSU.slice(0, 3), giro: REPOSO_DSU.slice(3, 6) });
 const REPOSO_G = Object.freeze([0, 0, 1]);   // el Wii Remote quieto, la cara arriba
 
-// Un asiento: las fuentes del jugador y su cola de reportes
+// Botones que en este minijuego no hacen nada y por eso también agitan (minijuegos de agitar: un solo botón basta). Conservan su bit.
+const AGITA_LIBRE = Object.freeze({ A: 'A', B: 'B', ONE: '1', TWO: '2' });
+export const agitaCon = (min, nombre) => !!min?.mov.includes('agitar') && !!AGITA_LIBRE[nombre] && !min.botones.includes(AGITA_LIBRE[nombre]);
+
+// Un asiento: las fuentes del jugador y su cola de reportes. sala = { pose, min } de ESTE asiento (en 1 contra 3 cada uno juega otra cosa)
 export function crearAsiento(sala) {
   const cel = crearCelular({ ir: false }), gesto = crearGesto();
+  const libres = new Map();   // botón → cuántas fuentes lo sostienen agitando (se suelta igual aunque cambie el minijuego)
+  let pulsoAg = 0;
+  const agitaLibre = (nombre, abajo) => {
+    const n = libres.get(nombre) ?? 0;
+    if (abajo && agitaCon(sala.min, nombre)) { libres.set(nombre, n + 1); asiento.agitar(true); }
+    else if (!abajo && n > 0) { libres.set(nombre, n - 1); asiento.agitar(false); }
+  };
   const cola = [];   // muestras { w, a } y cambios de botón { boton, down } del celular, en orden de llegada
   const teclas = new Set(), cuentas = new Map(), pulsos = new Map(), cruces = new Map();   // botones de otras fuentes: nombre → cuántas fuentes lo sostienen
   let nCola = 0, llenando = true, ultima = null, ultimaMuestra = -Infinity, previa = null;
@@ -70,6 +86,7 @@ export function crearAsiento(sala) {
         // el stick del Joy-Con hace de cruceta con el mando de pie; en un minijuego de lado es una dirección de pantalla (el Wii Remote real manda sus bits tal cual)
         const b = msg.disp === 'joycon' && sala.pose === 'lado' && DE_PANTALLA[msg.b] ? CRUZ_LADO[DE_PANTALLA[msg.b]] : msg.b;
         cola.push({ boton: b, down: !!msg.down });
+        if (!msg.disp) agitaLibre(b, !!msg.down);   // el celular también agita con un botón libre; el Wii Remote real, no (1:1)
       }
       else if (msg?.k === 'pose' && Array.isArray(msg.p)) punt = [msg.p[0], msg.p[1]];
     },
@@ -78,6 +95,7 @@ export function crearAsiento(sala) {
       if (!BIT[nombre]) return;
       if (abajo && !cuentas.get(nombre) && pulsos.has(nombre)) pulsos.delete(nombre);
       sostener(nombre, abajo);
+      agitaLibre(nombre, abajo);
     },
     toque(nombre) { if (BIT[nombre]) pulsos.set(nombre, CUADROS_PULSO_BOTON); },   // flanco: un toque corto
     // Flecha de PANTALLA ('arriba'|'abajo'|'izq'|'der'); en un minijuego de lado se vuelve el bit del mando girado. Soltar suelta el mismo bit.
@@ -110,13 +128,19 @@ export function crearAsiento(sala) {
     inclinar(x, y) { inclinar = [x, y]; },   // −1…1
     girar(v) { girar = v; },
     agitar(on) { agitar = Math.max(0, agitar + (on ? 1 : -1)); },
-    sacudir() { gesto.pulso(); },   // un golpe suelto
-    soltar() { teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; gesto.soltar(); },
+    sacudir() { pulsoAg = CUADROS_SACUDIDA; },   // un golpe suelto (un toque del botón «¡Agita!»)
+    get agitando() { return agitar > 0 || pulsoAg > 0; },
+    soltar() { teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; gesto.soltar(); },
     get puntoActual() { return punt; },
+    get pose() { return sala.pose; },
+    get minijuego() { return sala.min; },
     get celularVivo() { return performance.now() - ultimaMuestra < VIGENCIA_MS; },
     // ---- el cuadro: qué muestras del movimiento y qué botones ----
     // El movimiento sale del celular (cola FIFO, k muestras de 5 ms por cuadro) mientras mande; si no, del gesto sintético. Los botones, de todas las fuentes.
-    tomar(k, t) {
+    // conGesto: la sacudida va en el acelerómetro sintético (ruta B); en la ruta C la hace el motor con SACUDIDA_BIT
+    tomar(k, t, conGesto = true) {
+      const sacude = asiento.agitando;
+      if (pulsoAg > 0) pulsoAg--;
       if (t - ultimaMuestra < VIGENCIA_MS) {
         while (nCola > k + COLA_MAX || (nCola > k + COLA + 2 && !cel.mascara && quieto())) sacar();
         if (llenando && nCola >= k + COLA) llenando = false;
@@ -125,11 +149,11 @@ export function crearAsiento(sala) {
         if (!llenando && !nCola && usar.length < k) llenando = true;
         if (usar.length) ultima = usar.at(-1);
         while (usar.length < k && ultima) usar.push({ ...ultima, w: [0, 0, 0] });
-        return { usar, fila: null };
+        return { usar, fila: null, sacude };
       }
       while (cola.length) sacar();   // el celular dejó de mandar: se descarta lo viejo (los botones se aplican)
       nCola = 0; llenando = true; ultima = null;
-      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar, girar, agitar: agitar > 0 }) };
+      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar, girar, agitar: conGesto && sacude }), sacude };
     },
     mascara() {
       let m = cel.mascara;
@@ -151,42 +175,50 @@ export function crearAsiento(sala) {
     // Ruta C (wiiparty-recomp): UNA muestra por retrace, la que el motor fija por canal (frame_input.h Sample): botones WPAD, puntero −1…1 (el motor arma el IR), y
     // el acelerómetro del Wii Remote en g. Con el celular se toma, de las muestras del cuadro, la de más sacudida (no se pierde un pico a 60 Hz).
     muestra(cuadro, t = performance.now()) {
-      const { usar, fila } = asiento.tomar(MUESTRAS_POR_CUADRO[cuadro % 3], t);
+      const { usar, fila, sacude } = asiento.tomar(MUESTRAS_POR_CUADRO[cuadro % 3], t, false);
       let accel = REPOSO_G;
       if (usar?.length) {
         let mejor = -1;
         for (const m of usar) { const a = [-m.a[0], -m.a[1], m.a[2]], d = Math.abs(Math.hypot(...a) - 1); if (d > mejor) { mejor = d; accel = a; } }   // marco del celular → del Wii Remote (golf/input/celular.js dsuDeMuestra)
       } else if (fila) accel = fila.raw;
-      return { buttons: asiento.mascara(), pointer_valid: !!punt, pointer_x: punt?.[0] ?? 0, pointer_y: punt?.[1] ?? 0, motion_valid: true, accel };
+      return { buttons: asiento.mascara() | (sacude ? SACUDIDA_BIT : 0), pointer_valid: !!punt, pointer_x: punt?.[0] ?? 0, pointer_y: punt?.[1] ?? 0, motion_valid: true, accel };
     },
   };
   return asiento;
 }
 
 export function crearEntradaIsla({ asientos = 4, tabla = null } = {}) {
-  const sala = { pose: 'vertical', min: null, tabla };   // min = { mg, rol, cont, pose, botones, mov } del minijuego en curso (tabla.js), null en el tablero y los menús
+  const sala = { tabla };
+  // por asiento: min = { mg, rol, cont, pose, botones, mov } del minijuego que juega (tabla.js), null en el tablero, los menús y si mira un duelo
+  const salas = Array.from({ length: asientos }, () => ({ pose: 'vertical', min: null }));
   const oyentes = new Set();
-  const avisar = () => { for (const f of oyentes) f(sala.min); };
-  const lista = Array.from({ length: asientos }, () => crearAsiento(sala));
+  const avisar = () => { for (const f of oyentes) f(salas[0].min); };
+  const lista = salas.map((s) => crearAsiento(s));
   const vistos = new Map();   // asiento → { cuadro, regs }: la VM puede pedir el mismo cuadro dos veces (rollback) y recibe lo mismo
   const cache = (n, cuadro, tipo, hacer) => { const k = `${n}:${tipo}`, v = vistos.get(k); if (v?.cuadro === cuadro) return v.valor; const valor = hacer(); vistos.set(k, { cuadro, valor }); return valor; };
   return {
     asiento: (n) => lista[n - 1],
-    get pose() { return sala.pose; },
-    fijarPose(p) { if (POSES.includes(p)) { sala.pose = p; avisar(); } },
-    // Minijuego en curso (n.º del disco y rol de inst.rel): fija la pose y lo que muestran el celular y la pantalla táctil; fijarMinijuego(null) = tablero / menús
+    get pose() { return salas[0].pose; },   // del asiento 1 (cada asiento tiene la suya: asiento(n).pose)
+    fijarPose(p) { if (POSES.includes(p)) { for (const s of salas) s.pose = p; avisar(); } },
+    // Minijuego en curso (n.º del disco) y rol de cada asiento (recomp/escena.js: un número para todos o [por asiento], null = mira): fija la pose y
+    // lo que muestran el celular, la pantalla táctil, el mando y el teclado; fijarMinijuego(null) = tablero / instrucciones / menús
     fijarMinijuego(mg, rol = 0) {
-      const m = mg == null ? null : sala.tabla?.minijuego(mg, rol);   // sin tabla o con un minijuego que no está: como el tablero (de pie, botones)
-      sala.min = m ? { mg, ...m } : null;
-      sala.pose = m ? m.pose : 'vertical';
+      let alguno = false;
+      salas.forEach((s, i) => {
+        const r = Array.isArray(rol) ? rol[i] : rol;
+        const m = mg == null || r == null ? null : sala.tabla?.minijuego(mg, r);   // sin tabla o con un minijuego que no está: como el tablero (de pie, botones)
+        s.min = m ? { mg, ...m } : null;
+        s.pose = m ? m.pose : 'vertical';
+        alguno ||= !!m;
+      });
       avisar();
-      return !!m || mg == null;
+      return alguno || mg == null;
     },
     usarTabla(t) { sala.tabla = t; },
-    get minijuego() { return sala.min; },
+    get minijuego() { return salas[0].min; },
     alCambiar(f) { oyentes.add(f); return () => oyentes.delete(f); },
-    // Lo que la pantalla le dice al celular en remote.ui (web/remote: hold = cómo se sostiene)
-    ui() { return { juego: 'isla', hold: sala.pose }; },
+    // Lo que la pantalla le dice al celular del asiento n en remote.ui (web/remote: hold = cómo se sostiene)
+    ui(n = 1) { return { juego: 'isla', hold: salas[n - 1].pose }; },
     reportes(n, cuadro, t) {
       return cache(n, cuadro, 'regs', () => lista[n - 1].registros(cuadro, t));
     },

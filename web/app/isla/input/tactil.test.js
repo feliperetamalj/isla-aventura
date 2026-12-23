@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { controlesDe, vectorDe, flechasDe, UMBRAL } from './tactil.js';
+import { controlesDe as controlesCompletos, vectorDe, flechasDe, UMBRAL } from './tactil.js';
+const controlesDe = (m) => { const { soloAgitar, ...c } = controlesCompletos(m); return c; };
 import { validarRol } from './tabla.js';
 
 const rol = (pose, botones = [], mov = []) => validarRol({ rol: 0, cont: 0, pose, botones, mov });
@@ -35,4 +36,11 @@ test('palanca: vectorDe recorta al radio; flechasDe usa el umbral y deja pasar l
   assert.deepEqual([...flechasDe(UMBRAL - 0.01, 0)], []);
   assert.deepEqual([...flechasDe(0.7, 0.7)].sort(), ['abajo', 'der']);
   assert.deepEqual([...flechasDe(-1, 0)], ['izq']);
+});
+
+test('soloAgitar: el botón grande «¡Agita!» (y tocar en cualquier parte) solo cuando el minijuego no pide nada más', () => {
+  assert.equal(controlesCompletos(rol('vertical', [], ['agitar'])).soloAgitar, true);
+  assert.equal(controlesCompletos(rol('vertical', ['A'], ['agitar'])).soloAgitar, false, 'agitar + A (de pie): botón Agitar mediano');
+  assert.equal(controlesCompletos(rol('lado', [], ['inclinar'])).soloAgitar, false);
+  assert.equal(controlesCompletos(null).soloAgitar, false);
 });
