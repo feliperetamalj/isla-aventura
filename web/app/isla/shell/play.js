@@ -30,12 +30,17 @@ export function renderIslaPlay(app, params = {}) {
   const canvas = h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
   const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: 'Tira los dados y llega a la cima de la isla.' });
   const chip = h('span.badge', { 'data-isla-simulado': '', hidden: true, style: { position: 'absolute', left: '10px', top: '10px', zIndex: 6 } }, 'En construcción · simulador de pruebas');
+  // Aviso honesto mientras el juego esté en pruebas (encargo de isla-opus 20:48): qué falta
+  const aviso = h('div', { 'data-isla-aviso': '', hidden: true, role: 'note', style: { position: 'absolute', left: '50%', top: '10px', transform: 'translateX(-50%)', zIndex: 7, maxWidth: 'min(560px, 90%)',
+    background: 'rgba(255,255,255,.94)', color: '#12384f', borderRadius: '14px', padding: '8px 14px', fontWeight: 700, fontSize: '.85rem', textAlign: 'center', boxShadow: '0 4px 14px rgba(0,0,0,.25)' } },
+    'En pruebas: puede fallar. Todavía falta: partidas en línea, revisar todos los minijuegos y afinar el rendimiento en celulares.');
+  const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 12px monospace', color: '#fff', background: 'rgba(0,0,0,.55)', padding: '2px 6px', borderRadius: '6px' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   const girar = h('div.placeholder', { 'data-isla-girar': '', hidden: true, style: { position: 'absolute', inset: '0', zIndex: 8, background: 'rgba(0,0,0,.8)', color: '#fff', textAlign: 'center', fontWeight: 800 } },
     h('p', 'Gira el celular para jugar'));
   const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
     style: { position: 'absolute', top: '10px', right: '10px', zIndex: 6, minWidth: '40px', opacity: '0.85' }, onpointerdown: (e) => e.stopPropagation(), onclick: () => alternarPausa() }, 'II');
-  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, cargando, btnPausa, girar, loading);
+  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, aviso, cargando, btnPausa, girar, fps, loading);
   sound.stopBgm(0.6);
 
   // el juego dibuja en 16:9: el lienzo va centrado en la mayor caja de esa forma
@@ -91,7 +96,7 @@ export function renderIslaPlay(app, params = {}) {
   function abrirMenu() {
     if (pausa) return;
     entrada.soltarTodo();
-    pausa = menuPausa({ titulo: 'Pausa', app, items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
+    pausa = menuPausa({ titulo: 'Pausa', app, nota: simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.', items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
       { texto: textoSalir(app), onclick: () => app.go('isla'), data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
@@ -102,7 +107,8 @@ export function renderIslaPlay(app, params = {}) {
     if (ev.tipo === 'escena') { const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
   };
-  let acum = 0, antes = performance.now();
+  let acum = 0, antes = performance.now(), ultimoFps = performance.now();
+  const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
   const tick = (t) => {
     raf = requestAnimationFrame(tick);
     acum = Math.min(acum + (t - antes), 250); antes = t;
@@ -110,9 +116,11 @@ export function renderIslaPlay(app, params = {}) {
     while (acum >= CUADRO_MS) {
       acum -= CUADRO_MS;
       for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
+      const t0 = performance.now();
       if (isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
       cargando.hidden = true;
       cuadro++;
+      if (fps) { ms.push(performance.now() - t0); if (t - ultimoFps > 500) { const o = ms.sort((a, b) => a - b); fps.textContent = `${Math.round(o.length * 1000 / (t - ultimoFps))} FPS · ${o[o.length >> 1].toFixed(1)} ms (p95 ${o[Math.floor(o.length * 0.95)].toFixed(1)})`; ms.length = 0; ultimoFps = t; } }
     }
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
   };
@@ -125,6 +133,8 @@ export function renderIslaPlay(app, params = {}) {
       if (destroyed) { motor.isla.cerrar(); return; }
       ({ isla, simulado } = motor);
       chip.hidden = !simulado;
+      aviso.hidden = simulado;   // el simulador ya dice «En construcción»; el juego de verdad dice qué le falta
+      if (!simulado) setTimeout(() => { aviso.hidden = true; }, 12000);
       btnPausa.hidden = false; listo = true;
       caja(); enviarUi();
       loading.remove();

@@ -1,5 +1,5 @@
 // Isla Aventura · de dónde sale el motor de la pantalla del juego: el wasm de wiiparty-recomp (web/app/isla/recomp/isla.js, `crearIsla` de
-// docs/isla/RECOMP.md) con ?isla=juego y cuando está en el sitio, y si no el simulador de pruebas (simulada.js). Los dos hablan la misma interfaz, así que
+// docs/isla/RECOMP.md) cuando está en el sitio (salvo ?isla=simulador), y si no el simulador de pruebas (simulada.js). Los dos hablan la misma interfaz, así que
 // la pantalla (play.js) no cambia cuando llega el juego de verdad.
 import { crearIslaSimulada } from './simulada.js';
 
@@ -13,8 +13,8 @@ export async function disco(ruta) {
   return r.arrayBuffer();
 }
 
-// El juego de verdad va detrás de ?isla=juego hasta que isla-opus decida abrirlo (el simulador queda de respaldo de pruebas)
-const quiereJuego = () => new URLSearchParams(globalThis.location?.search).get('isla') === 'juego';
+// El juego de verdad es lo normal cuando está en el sitio; ?isla=simulador fuerza el simulador (pruebas y respaldo)
+const quiereJuego = () => new URLSearchParams(globalThis.location?.search).get('isla') !== 'simulador';
 const hayWasm = () => fetch(`${BASE}/wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 
 /**
