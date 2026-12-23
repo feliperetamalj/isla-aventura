@@ -53,4 +53,5 @@ corre 9000 cuadros por omisión; y compara con otras firmas (`E2E_REF`, por omis
 ## Entorno
 `ISLA_ASSETS` (assets instalados en el Pro: `recomp/`, `disco/`, `input/`, …), `ISLA_GUION` (`.wpin` de referencia), `E2E_CUADROS` (31500),
 `E2E_CADA`, `E2E_EXTRA` (lista), `E2E_VEL` (2; 1 = tiempo real), `E2E_REF`, `E2E_REF_ESCRIBIR`, `E2E_OUT`, `E2E_PUERTO`, `PW_CORE`.
+`E2E_GUIA=<cuadros>` (p. ej. 300): en la pantalla de instrucciones de un minijuego (escena `inst`) el guion deja de apretar A ese número de cuadros, para que se vea la guía de controles (`.isla-guia`); entonces la guía es comprobación dura y las capturas ya no se comparan con la referencia (otro ritmo). El script siempre imprime «escenas (cuadro:escena)» para saber en qué cuadro entra cada minijuego.
 Nada del juego (guion, firmas, capturas) queda en git.
