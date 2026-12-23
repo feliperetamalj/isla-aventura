@@ -17,7 +17,7 @@ import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
 import { arranqueDe, nivelMaximo } from './arranque.js';
 import { crearGuardado } from './guardado.js';
-import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
+import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 
@@ -200,7 +200,7 @@ export function renderIslaPlay(app, params = {}) {
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
     if (fps) { R.ticks++; R.perdido += Math.max(0, acum + (t - antes) - 250); if (ocupado) R.ocupados++; }
-    acum = Math.min(acum + (t - antes), 250); antes = t;
+    acum = Math.min(acum + (enLinea ? t - antes : imanDeRitmo(t - antes)), 250); antes = t;
     const congelado = pausa && !enLinea;   // en línea el tiempo es el del servidor: el menú no detiene la partida
     if (congelado || !isla || ocupado) { if (congelado || !isla) acum = 0; return; }
     ocupado = true;

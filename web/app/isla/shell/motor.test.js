@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, factorDeDibujo, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -46,4 +46,15 @@ test('resolución de dibujo: iPhone Pro Max apaisado ≈ 1280 de ancho; escritor
   assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 1 }), 1, '?res=1: un píxel de dibujo por píxel CSS');
   assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 2 }), 2, '?res=2 sobre el tope táctil');
   assert.equal(factorDeDibujo({ dpr: 1, ancho: 1500, res: 5 }), 1920 / 1500, 'nunca más de 1920 de ancho');
+});
+
+test('ritmo: los intervalos del rAF se ajustan al múltiplo de 1/120 s si están a menos de 1,2 ms', () => {
+  const V = 1000 / 120;
+  assert.equal(imanDeRitmo(17), 2 * V, '17 ms (marca redondeada a 1 ms) = 2/120 s');
+  assert.equal(imanDeRitmo(16), 2 * V);
+  assert.equal(imanDeRitmo(8), V, 'un rAF a 120 Hz');
+  assert.equal(imanDeRitmo(33), 4 * V);
+  assert.equal(imanDeRitmo(50), 50, 'una pausa larga (a más de 1,2 ms de un múltiplo) no se toca');
+  assert.equal(imanDeRitmo(0), 0);
+  assert.ok(imanDeRitmo(16.7) === 2 * V && imanDeRitmo(8.3) === V);
 });

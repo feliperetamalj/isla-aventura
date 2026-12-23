@@ -24,6 +24,12 @@ export const factorDeDibujo = ({ dpr = 1, ancho, tactil = false, res = null }) =
   Math.min(res > 0 ? Math.min(res, 3) : Math.min(dpr || 1, 2), (tactil && !(res > 0) ? 1280 : 1920) / ancho);
 export const resDeLaUrl = () => +new URLSearchParams(globalThis.location?.search).get('res') || null;
 
+// Ritmo (isla-opus56 12:30): Safari redondea a 1 ms las marcas del rAF y el acumulador del bucle cruzaba el umbral de 1/60 s a destiempo (dos cuadros
+// en un rAF o uno atrasado). Cada intervalo se ajusta al múltiplo de 1/120 s más cercano si está a menos de 1,2 ms. Solo en local: en línea no, porque a
+// 59,94 Hz el juego correría a 59,94 y la red lo tiene que ver (isla-red).
+const V_RITMO = 1000 / 120;
+export const imanDeRitmo = (d) => { const r = Math.round(d / V_RITMO) * V_RITMO; return r > 0 && Math.abs(d - r) < 1.2 ? r : d; };
+
 // El juego avisa guardados vacíos (archivo recién creado o a medias): al servidor no se mandan (respondería 400)
 export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
 
