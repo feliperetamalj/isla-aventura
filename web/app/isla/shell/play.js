@@ -15,6 +15,7 @@ import { montarTactil } from '../input/tactil.js';
 import { montarIndicacion } from '../input/indicacion.js';
 import { fisico } from '../input/mando.js';
 import { montarGuia } from './guia.js';
+import { montarCalibracion } from './calibrar.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
@@ -91,6 +92,8 @@ export function renderIslaPlay(app, params = {}) {
     const guia = montarGuia({ host: el, entrada, jugadores: asientos.flatMap((a, i) => (a.humano ? [{ n: i + 1, control: a.control,
       mandoId: () => app.mandos?.gamepadDe?.(a.slot)?.id, familia: () => app.mandos?.familiaDe?.(a.slot) }] : [])) });
     offs.push(() => guia.destroy());
+    const calibrar = montarCalibracion({ host: el });
+    offs.push(() => calibrar.destroy());
     asientos.forEach((a, i) => {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
@@ -223,7 +226,9 @@ export function renderIslaPlay(app, params = {}) {
         const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
         for (let c = 0; c < 4; c++) {   // canal c del juego ← asiento orden[c]
           const n = asientos[orden[c]]?.humano ? orden[c] + 1 : 0;
-          isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null, n ? entrada.acel(n, cuadro, ahora) : null);
+          // shortcut: sin la cola de 200 Hz (entrada.acel): el motor manda ~1 reporte por retrazado, solo usa la primera muestra y detecta
+          // menos agitado que con el pico del cuadro. Volver a pasarla cuando mande 3 o más (docs/isla/isla-verif56-BITACORA.md).
+          isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null);
         }
         const t0 = ahora;
         const dibujar = enLinea || !SALTAR || !reloj.otro();

@@ -14,6 +14,7 @@ import { mandoPuesto, identificarAlApretar, vibrarPuesto } from '../../fifa/shel
 import { controlEn, fuentesDe, normalizarAsientos, intercambiar } from '../../fifa/shell/puestos.js';
 import { ASIENTOS, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
 import { NIVELES, NIVEL_POR_OMISION, NIVEL_BASE, nivelMaximo } from './arranque.js';
+import { montarCalibracion } from './calibrar.js';
 
 const CLAVE = 'wsr.isla.prep';
 const leer = () => { try { return JSON.parse(sessionStorage.getItem(CLAVE)) ?? {}; } catch { return {}; } };
@@ -164,6 +165,7 @@ export function renderIslaPreparar(app) {
       h('aside.ip-lado', { 'aria-label': 'La partida y Jugar' }, nivelEl, h('div.panel.ip-accion', resumen, boton))));
   construir();
   pintar();
+  const calibrar = montarCalibracion({ host: el });   // mando sin mapeo estándar: aquí se le pide abajo (A) y derecha (B)
   // los niveles Experto y Maestro se abren jugando (guardado de la cuenta)
   app.api?.islaGuardado?.().then((j) => { if (j?.datos) { maximo = nivelMaximo(Uint8Array.from(atob(j.datos), (c) => c.charCodeAt(0))); pintar(); } }).catch(() => {});
   // un control que se une o un Wii Remote no siempre avisa por pairing: se mira cada 250 ms; al apretar un botón, su tarjeta brilla
@@ -173,6 +175,6 @@ export function renderIslaPreparar(app) {
     el,
     focus: () => (boton.focus({ preventScroll: true })),
     onRemote: navegarHoja,
-    destroy() { clearInterval(reloj); offP(); offIdent(); filas.forEach((f) => f.destroy()); mandos.forEach((m) => m.destroy()); },
+    destroy() { clearInterval(reloj); offP(); offIdent(); calibrar.destroy(); filas.forEach((f) => f.destroy()); mandos.forEach((m) => m.destroy()); },
   };
 }
