@@ -154,6 +154,13 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
   pide la copia el mismo cuadro: ver si Wii Party lee esas copias con la CPU o si basta con la textura en GPU; (3) la
   decodificación de texturas del primer cuadro de cada escena (~0,7 s en Chrome): llevarla a la carga o a un trabajador.
 
+**Estado al 23-12 01:15 (isla-gx):** ruta C entregada. Renderizador de recomp en WebGL2 (0003 + 0003b), dibujo indexado,
+T&L en la GPU, copias del EFB solo en GPU, `wp_dibujar` para el rollback, plan B (`gl-remoto.js`) integrado en `crearIsla`
+(main 0ef54b9a). Imagen = nativo/Dolphin en Chrome y WebKit (2,2–4,3/255 según escena; H2 cuadro 1800: 2,81–2,89). CPU del GX
+en el A18: 406 ≈ 4 ms, tablero 2,9, menú 0,9. Pendiente y de otros: `sonda.html` en el iPhone real tras publicar. Si el iPhone
+necesitara el plan B, lo primero es abaratar la grabación (~8,9 MB y ~17 mil comandos por cuadro en el tablero: no volver a
+subir búferes/texturas sin cambios y achicar el vértice crudo).
+
 ## 1. Piezas
 
 | Archivo | Qué hace |
