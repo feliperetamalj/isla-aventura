@@ -118,7 +118,13 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
 - Nativo de referencia: `~/isla-recomp-build/w-nativo-todo/wiiparty` (árbol web actual, pila única, los 115 REL, headless). Correr:
   `BIN=w-nativo-todo WP_FRAME_STEP=1 WP_SAVE_BACKUPS=0 pipeline/isla/recomp/correr.sh nativo <nombre> <sesion.wpin>` → huellas en
   `~/isla-recomp-build/corridas/<nombre>/huellas.txt` («cuadro huella» cada 120). Guion de Isla en español: `referencias/isla.wpin`,
-  referencia `referencias/isla-es-pila-unica.txt`. Wasm en el navegador: `scripts/e2e-isla-recomp.mjs` con `ISLA_REF=<huellas.txt>`.
+  referencia `referencias/isla-es-pila-unica-v52.txt` desde la v5.2 (el audio a tiempo real cambia las huellas; la de v4–v5.1 queda en
+  `isla-es-pila-unica.txt`). Wasm en el navegador: `scripts/e2e-isla-recomp.mjs` con `ISLA_REF=<huellas.txt>`.
+- v5.2 (audio/0002, 23-12): la misma huella en 2 corridas nativas (375/375), Node (15/15), Chrome (15/15 y 250/250) y WebKit (15/15).
+  Audio: «DMA 0.00 ms behind» (antes crecía ~0,75 s por segundo); 32 000 cuadros → 529,5 s de audio volcado (533,3 s de juego, el
+  audio arranca a los ~4 s). Ritmo y altura contra la música original (`audio/ritmo.py`, correlación del volcado `WP_DUMP_AUDIO` con la
+  pista convertida, estirando ±5 %): menú WP_26, tablero WP_32 e instrucciones del minijuego WP_64 dan el mejor factor en 1,000
+  (correlación 0,48–0,73; ±0,5 % ya cae a ≤ 0,18) y las distancias entre tramos coinciden al centésimo.
 - Para imágenes sirve el nativo con imagen (`nativo-gl`, fibras): la imagen del mismo cuadro no depende del orden de interrupciones
   mientras las huellas coincidan hasta ahí; si no, comparar por escena.
 

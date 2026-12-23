@@ -18,6 +18,7 @@ PARCHES=(
   parches/0008-nand-semilla.patch                                                                # isla-recomp
   parches/0009-bt-cola-reportes.patch                                                             # isla-recomp (3–4 mandos en pila única)
   parches/0010-acel-200hz.patch                                                                  # isla-recomp (acelerómetro a 200 Hz)
+  audio/0002-dma-determinista.patch                                                              # isla-iphone (audio a tiempo real)
 )
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
