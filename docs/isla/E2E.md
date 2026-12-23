@@ -7,13 +7,14 @@ La prueba de punta a punta de la versión jugable: la puerta para publicar. Corr
 ```
 # Chrome con GPU de Windows (el motor es V8 + WebGL2 en el trabajador)
 CHROME=~/wsr/chrome-win.mjs node scripts/e2e-isla-jugable.mjs chrome todo
-# WebKit con perfil de iPhone apaisado (plan B del dibujo si hace falta)
-node scripts/e2e-isla-jugable.mjs webkit todo
+# WebKit con perfil de iPhone apaisado (plan B del dibujo en la página); en el Asus, con la GPU por D3D12 de WSLg (sin eso dibuja por software: ~5 FPS)
+GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA node scripts/e2e-isla-jugable.mjs webkit todo
 # contra el sitio público con una cuenta de prueba
 ~/wsr/e2e-sitio.sh env CHROME=~/wsr/chrome-win.mjs node scripts/e2e-isla-jugable.mjs chrome jugable
+# OJO: `env CHROME=…` va DESPUÉS de e2e-sitio.sh (un `~/.zshenv` que exporte CHROME lo pisa al arrancar el zsh interior y corre el Chrome de Linux, sin GPU)
 ```
 Fases: `jugable` (teclado o dedo + 3 CPU, guion hasta el tablero, un minijuego y su resultado), `celular` (QR de lado), `todo`.
-Dura ~10 min en Chrome (el reloj del bucle corre 2× por omisión). Candado `asus-pesado`, de a una.
+Dura ~11 min en Chrome y ~17–25 min en WebKit (el reloj del bucle corre 2× por omisión). Candado `asus-pesado`, de a una.
 
 ## Qué hace
 1. Levanta `server/main.js` de la copia (cuenta nueva, Mii por omisión) con `ISLA_ASSETS` servido como `/assets/isla/…`, o usa `E2E_BASE` (sitio público).
@@ -32,8 +33,8 @@ Dura ~10 min en Chrome (el reloj del bucle corre 2× por omisión). Candado `asu
 - Es una prueba de funcionamiento, no de rendimiento: el ritmo real se mide con el candado `neo-iphone` en el Neo o con `?fps=1` en el teléfono de Felipe.
 - Sin eventos de escena del runtime, las escenas se reconocen por la imagen del cuadro (firma). Las firmas de referencia salen de una corrida mirada a
   ojo (`E2E_REF_ESCRIBIR=1`) y viven fuera de git en `E2E_REF`; si el build o el guion cambian, se regeneran.
-- Mii: se comprueba que la base RFL se arma con el Mii de la cuenta y que **viaja al trabajador** (mensaje `iniciar`). Hoy `crearIsla` no entrega
-  `archivos` al trabajador, así que el juego usa «Invitado A» en vez del Mii de la cuenta (falla a propósito).
+- Mii: se comprueba que la base RFL se arma con el Mii de la cuenta y que **viaja al trabajador** (mensaje `iniciar`, `archivos`: base RFL y guardado `wiiparty.bin`).
+  Con el Mii de la cuenta las firmas del «Invitado A» ya no valen: se regeneran con `E2E_REF_ESCRIBIR=1` tras mirar las capturas.
 - «PENDIENTE» = algo que todavía no existe pero está encargado (no corta el código de salida): memoria en `?fps=1`, ritmo ≥ 45 FPS.
 
 ## Entorno
