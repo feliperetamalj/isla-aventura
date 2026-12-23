@@ -59,7 +59,11 @@ Con eso, todos los hilos de la Wii corren en **una sola pila del anfitrión** (b
 - **wasm con pila única (parches 1–5, 10 REL, -O1, sin Asyncify): 84,4 MB.** En Node/V8 (Asus), con la sesión grabada: `wp_cuadro`
   vuelve a JS en cada retrazado, p50 12,6 ms/cuadro y p95 28 ms; **50/50 huellas iguales al nativo x86** en 3000 cuadros (GCC y
   clang/V8 dan la misma memoria); **rollback 120/120**, marcar 0,58 ms/cuadro, volver 120 cuadros 21,9 ms.
-- Pendiente: medirlo en el A18 (`jsc` del Neo; lo trae isla-recomp con su arnés) y Node = Chrome = WebKit con un build web.
+- **Node = Chromium = WebKit:** el mismo wasm enlazado para la web (`-sENVIRONMENT=web,worker -sFORCE_FILESYSTEM=1`, `FS`
+  exportado, `estado/pre-web.js`; disco con `FS.createLazyFile` por rangos en un trabajador) corre la sesión grabada en Chromium y
+  WebKit (Playwright, `estado/probar-navegador.mjs`): 1800 cuadros, **30/30 huellas iguales a Node en cada uno**; p50 10,3 ms
+  (Chromium) y 10,0 ms (WebKit), p95 28 y 24 ms (Asus).
+- Pendiente: el A18 (`jsc` del Neo; lo trae isla-recomp con su arnés).
 
 ### Cómo se compila y se prueba
 Árbol: el de isla-recomp + `git apply pipeline/isla/recomp/fibras/1-emisor-sondeos.patch pipeline/isla/recomp/estado/2-runtime-una-pila-y-estado.patch`,
@@ -95,7 +99,8 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
   huellas deben coincidir), con tiempos de `mark`/`rewind` y páginas por cuadro.
 
 ## 3. Determinismo Node = Chrome = WebKit
-Plan: el modo determinista del runtime (`WP_DETERMINISTIC=1`, reloj virtual, hash de memoria por página) en los tres motores con
+Medido (ver § 1 «Medido»): nativo x86 = Node = Chromium = WebKit con la sesión grabada. La entrada debe entrar siempre por el camino de
+reproducción/inyección por cuadro (sin grabación, ni el runtime de fibras es determinista entre corridas). Plan original: el modo determinista del runtime (`WP_DETERMINISTIC=1`, reloj virtual, hash de memoria por página) en los tres motores con
 las mismas entradas; la coma flotante del wasm es IEEE estricta (sin FMA implícito), así que debería dar lo mismo que el nativo
 salvo `std::` de matemática (sin, cos, pow: de musl en wasm, de glibc en nativo): el hash nativo y el wasm pueden diferir entre sí,
 pero los tres motores de wasm deben coincidir.
