@@ -1,31 +1,33 @@
-// Isla Aventura · de dónde sale el motor de la pantalla del juego: el wasm de wiiparty-recomp (web/app/isla/recomp/isla.js, `crearIsla` de
-// docs/isla/RECOMP.md) cuando está en el sitio; el simulador solo con ?isla=simulador; sin ninguno de los dos, SIN_JUEGO (la pantalla muestra «En construcción») de pruebas (simulada.js). Los dos hablan la misma interfaz, así que
-// la pantalla (play.js) no cambia cuando llega el juego de verdad.
+// Isla Aventura · de dónde sale el motor de la pantalla del juego:
+//   · el wasm de wiiparty-recomp (web/app/isla/recomp/isla.js → `crearIsla`, docs/isla/RECOMP.md § Interfaz) cuando está en el sitio;
+//   · el simulador de pruebas (simulada.js), solo a propósito: ?isla=simulador o el botón «Probar el simulador» tras un fallo;
+//   · sin ninguno de los dos, error `sinJuego`: la pantalla muestra «En construcción».
+// Los dos motores hablan la misma interfaz (entrada, cuadro —sincrónico o con promesa—, huella, guardar/restaurar, cerrar).
 import { crearIslaSimulada } from './simulada.js';
 
-export const BASE = '/assets/isla/recomp';     // <BASE>/wiiparty.wasm y <BASE>/rel/<nombre>.wasm (cuelgan de assets/isla/, solo con sesión)
-export const DISCO = '/assets/isla/disco';     // archivos de la partición del juego, por ruta de la FST
+export const BASE = '/assets/isla/recomp/';   // wiiparty.js, wiiparty.wasm, rel/… (cuelgan de assets/isla/, solo con sesión)
+export const DISCO = '/assets/isla/disco/';   // archivos de la partición del juego + manifiesto.json
 
-// Los archivos del disco se piden por fetch: shell/carga.js cuenta sus bytes y alimenta la barra de progreso de verdad
-export async function disco(ruta) {
-  const r = await fetch(`${DISCO}/${ruta}`, { credentials: 'same-origin' });
-  if (!r.ok) throw new Error(`falta ${ruta} (${r.status})`);
-  return r.arrayBuffer();
-}
+// Rutas de la NAND del juego (relativas a su raíz) donde deja el guardado y la base de Mii (docs/isla/MAPA.md anexo B § 3, wiiparty-recomp
+// engine/src/platform/mii.cpp): crearIsla las escribe en la NAND antes de arrancar (`archivos`) y avisa cada guardado del juego (`alGuardar`)
+export const NAND_GUARDADO = 'title/00010000/53555045/data/wiiparty.bin';
+export const NAND_MII = 'shared2/menu/FaceLib/RFL_DB.dat';
 
-// El simulador de pruebas solo se abre a propósito (?isla=simulador); si no, el juego de verdad o «En construcción»
 const quiereSimulador = () => new URLSearchParams(globalThis.location?.search).get('isla') === 'simulador';
-const hayWasm = () => fetch(`${BASE}/wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+// El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
+const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.(); return c; } catch { return null; } };
 
 /**
- * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar, alEvento, asientos: [{ humano }] }
- * → { isla, simulado }   isla: entrada(asiento, muestra) · cuadro() · huella() · guardar()/restaurar(id) · estado()/cargarEstado() · cerrar()
+ * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador }
+ * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
 export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false }) {
   if (!simulador && !quiereSimulador() && await hayWasm()) {
     try {
       const { crearIsla } = await import('../recomp/isla.js');
-      const isla = await crearIsla({ base: BASE, disco, idioma: 'es', guardado, mii, canvas, sonido: null, alGuardar, alEvento });
+      const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
+      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido: contextoAudio(), archivos, alGuardar, alEvento });
       return { isla, simulado: false };
     } catch (e) { console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }

@@ -28,7 +28,8 @@ export function renderIslaPlay(app, params = {}) {
   const offs = [];
   let isla = null, simulado = true, pausa = null, destroyed = false, raf = 0, cuadro = 0, listo = false;
 
-  const canvas = h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
+  const nuevoLienzo = () => h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
+  let canvas = nuevoLienzo();
   const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: 'Tira los dados y llega a la cima de la isla.' });
   const chip = h('span.badge', { 'data-isla-simulado': '', hidden: true, style: { position: 'absolute', left: '10px', top: '10px', zIndex: 6 } }, 'En construcción · simulador de pruebas');
   // Aviso honesto mientras el juego esté en pruebas (encargo de isla-opus 20:48): qué falta
@@ -111,27 +112,46 @@ export function renderIslaPlay(app, params = {}) {
   const alEvento = (ev) => {
     if (ev.tipo === 'escena') { const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
+    else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
   };
-  let acum = 0, antes = performance.now(), ultimoFps = performance.now();
+  let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
-  const tick = (t) => {
+  // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
+  const tick = async (t) => {
     raf = requestAnimationFrame(tick);
     acum = Math.min(acum + (t - antes), 250); antes = t;
-    if (pausa || !isla) { acum = 0; return; }
-    while (acum >= CUADRO_MS) {
-      acum -= CUADRO_MS;
-      for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
-      const t0 = performance.now();
-      if (isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
-      cargando.hidden = true;
-      cuadro++;
-      if (fps) { ms.push(performance.now() - t0); if (t - ultimoFps > 500) { const o = ms.sort((a, b) => a - b); fps.textContent = `${Math.round(o.length * 1000 / (t - ultimoFps))} FPS · ${o[o.length >> 1].toFixed(1)} ms (p95 ${o[Math.floor(o.length * 0.95)].toFixed(1)})`; ms.length = 0; ultimoFps = t; } }
-    }
+    if (pausa || !isla || ocupado) { if (pausa || !isla) acum = 0; return; }
+    ocupado = true;
+    try {
+      while (acum >= CUADRO_MS && !pausa && !destroyed) {
+        acum -= CUADRO_MS;
+        for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
+        const t0 = performance.now();
+        if (await isla.cuadro() === false) { cargando.hidden = false; acum = 0; break; }
+        cargando.hidden = true;
+        cuadro++;
+        if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 500) { const o = ms.sort((a, b) => a - b); fps.textContent = `${Math.round(o.length * 1000 / (ahora - ultimoFps))} FPS · ${o[o.length >> 1].toFixed(1)} ms (p95 ${o[Math.floor(o.length * 0.95)].toFixed(1)})`; ms.length = 0; ultimoFps = ahora; } }
+      }
+    } catch (e) { fallo(e); } finally { ocupado = false; }
     canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
   };
 
+  // el motor falló (al arrancar o en pleno juego): se detiene todo y la pantalla dice por qué; nunca pantalla negra
+  let arrancado = 0;
+  function fallo(err) {
+    if (destroyed) return;
+    cancelAnimationFrame(raf); raf = 0; listo = false; btnPausa.hidden = true;
+    pausa?.destroy(); pausa = null; entrada.soltarTodo();
+    try { isla?.cerrar(); } catch { /* ya cerrado */ }
+    isla = null;
+    if (!loading.isConnected) el.append(loading);
+    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', err?.message ?? String(err ?? 'Error desconocido')),
+      h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
+      h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
+  }
   const arrancar = async (simulador = false) => {
     try {
+      if (arrancado++) { const n = nuevoLienzo(); canvas.replaceWith(n); canvas = n; }   // un lienzo ya transferido al trabajador no sirve para otro motor
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
       const [guardado] = await Promise.all([leerGuardado()]);
       const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar, alEvento, asientos, simulador });
@@ -147,9 +167,7 @@ export function renderIslaPlay(app, params = {}) {
       antes = performance.now(); raf = requestAnimationFrame(tick);
     } catch (err) {
       if (!destroyed && err?.sinJuego) { loading.replaceChildren(h('div', { style: { position: 'absolute', inset: '0', overflow: 'auto', background: 'var(--sky-50, #f3fbff)' } }, panelConstruccion(app, asientos))); return; }
-      if (!destroyed) loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', err?.message ?? 'Error desconocido'),
-        h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
-        h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
+      fallo(err);
     }
   };
   arrancar();
