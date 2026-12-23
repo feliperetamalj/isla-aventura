@@ -26,7 +26,7 @@ let audioPtr = 0;
 let grabador = null;
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
 let diag = null;
-const nuevoDiag = () => ({ precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+const nuevoDiag = () => ({ audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
 if (globalThis.XMLHttpRequest) {
   const ConReintentos = conReintentos(XMLHttpRequest);
@@ -168,6 +168,7 @@ function audio() {
     const n = M._wp_audio_leer(audioPtr, AUDIO_MAX);
     if (!n) break;
     trozos.push(new Int16Array(M.HEAPU8.buffer, audioPtr, n * 2).slice());
+    if (diag) diag.audioFr += n;   // ?fps=1: cuadros de audio que entregó el DSP (a 32 kHz deberían ser ~533 por cuadro del juego)
     if (n < AUDIO_MAX) break;
   }
   return trozos;

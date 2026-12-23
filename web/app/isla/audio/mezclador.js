@@ -4,7 +4,10 @@
 // cola, y fundido de 4 ms al quedarse sin datos o recuperarse. Se usa dentro de un AudioWorklet (al final se registra el procesador) y en
 // Node para las pruebas (`Mezclador` exportado). Sin dependencias: el worklet carga este archivo solo.
 //   const m = new Mezclador(sampleRate); m.push(int16Entrelazado, cuadros, tasaFuente); m.fill(izq, der, n);
-// Diferencia con el nativo: el altavoz del Wii Remote (push_speaker) no se mezcla; la web no lo usa.
+// Diferencias con el nativo: el altavoz del Wii Remote (push_speaker) no se mezcla; la web no lo usa. Y la cola objetivo empieza en 60 ms
+// como el nativo, pero sube 20 ms cada vez que se queda sin datos (tope 160 ms): en un celular el sonido llega en ráfagas de 2–4 cuadros
+// cuando el juego salta el dibujo (shell/play.js) y una cola de 60 ms se cortaba entre ráfaga y ráfaga (isla-iphone 23-12).
+const OBJETIVO_MAX = 0.16, OBJETIVO_PASO = 0.02;
 const TAPS = 16, PHASES = 512, CUTOFF = 0.95, PI = Math.PI;
 const TARGET = 0.06, MAX_LATENCY = 0.2, MAX_CORRECTION = 0.005, FADE_SECONDS = 0.004;
 const f = Math.fround;
@@ -40,7 +43,8 @@ export class Mezclador {
     this.head = 0; this.size = 0;
     this.position = 0; this.gain = 0; this.primed = false;
     this.histL = new Float32Array(TAPS); this.histR = new Float32Array(TAPS);
-    this.stats = { faltan: 0, recortes: 0, min: Infinity, max: 0 };
+    this.objetivo = TARGET;                      // s; sube con cada corte (arriba)
+    this.stats = { faltan: 0, recortes: 0, min: Infinity, max: 0, objetivo: TARGET * 1000 };
     this.k = nucleo();
   }
 
@@ -57,7 +61,7 @@ export class Mezclador {
 
   fill(outL, outR, n) {
     const src = this.sourceRate, st = this.stats;
-    const limit = Math.trunc(MAX_LATENCY * src), target = Math.trunc(TARGET * src);
+    const limit = Math.trunc(Math.max(MAX_LATENCY, this.objetivo + 0.1) * src), target = Math.trunc(this.objetivo * src);
     st.min = Math.min(st.min, this.size); st.max = Math.max(st.max, this.size);
     if (this.size > limit) {
       const drop = this.size - target;
@@ -79,7 +83,11 @@ export class Mezclador {
           if (this.size > 0) {
             hL[TAPS - 1] = this.qL[this.head]; hR[TAPS - 1] = this.qR[this.head];
             this.head = (this.head + 1) % this.cap; this.size--;
-          } else { st.faltan++; this.primed = false; }
+          } else {
+            st.faltan++; this.primed = false;
+            this.objetivo = Math.min(OBJETIVO_MAX, this.objetivo + OBJETIVO_PASO);
+            st.objetivo = Math.round(this.objetivo * 1000);
+          }
         }
       }
       this.gain = this.primed ? Math.min(1, f(this.gain + fade)) : Math.max(0, f(this.gain - fade));

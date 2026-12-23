@@ -36,7 +36,7 @@ export async function crearIsla({
   let gl = null, reproductor = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
   const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
-  const D0 = () => ({ precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+  const D0 = () => ({ audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
     const t = diagnostico ? performance.now() : 0;
@@ -101,10 +101,11 @@ export async function crearIsla({
     // acel (opcional): Int16Array(3 · n), n ≤ 4 muestras x, y, z (× 4096 = g) a 200 Hz para ese cuadro, de la más vieja a la más nueva
     entrada(asiento, muestra, acel = null) { entradas[asiento] = muestra ? muestra.slice(0, 15) : null; aceles[asiento] = acel ? Int16Array.from(acel.slice(0, 12)) : null; },
     // corre hasta el próximo retrace; dibujar=false para los cuadros que el rollback vuelve a simular
-    async cuadro({ dibujar, captura } = {}) {
+    // sonar: los cuadros sin dibujar del bucle local (saltar dibujo) sí suenan; los que el rollback rehace, no
+    async cuadro({ dibujar, captura, sonar = dibujar !== false } = {}) {
       const r = await llamar('cuadro', { entradas, aceles, dibujar, captura });
       const t = diagnostico ? performance.now() : 0;
-      if (salida && dibujar !== false) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
+      if (salida && sonar) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
       if (diagnostico) D.audio += performance.now() - t;
       if (r.guardado && alGuardar) alGuardar(new Uint8Array(r.guardado));
       for (const ev of r.eventos) alEvento(ev);   // {tipo:'nueva'} y {tipo:'fin', puesto} de la partida local (eventos.js)
@@ -127,7 +128,9 @@ export async function crearIsla({
     // ?fps=1: sumas desde la llamada anterior + lo fijo (camino de dibujo y su motivo, búfer, GPU); null sin ?fps=1
     diag() {
       if (!diagnostico) return null;
-      const r = { ...D, ...fijo, dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null };
+      // cortes: veces que el mezclador se quedó sin sonido en el último segundo; cola: lo mínimo que tuvo en cola (ms)
+      const e = salida?.estado, cola = e ? { cortes: e.faltan, cola: Math.round(e.min / 32), objetivo: e.objetivo ?? 60 } : {};
+      const r = { ...D, ...fijo, ...cola, dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null };
       D = D0();
       return r;
     },

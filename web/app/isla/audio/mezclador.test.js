@@ -47,3 +47,16 @@ test('desborde del anillo: descarta lo más viejo sin romperse', () => {
   m.push(seno(70000, 32000, 440), 70000, 32000);
   assert.equal(m.size, 1 << 16);
 });
+
+test('cola adaptativa: cada corte sube la cola objetivo 20 ms hasta 160 ms; sin cortes queda en 60 ms', () => {
+  const m = new Mezclador(48000);
+  assert.equal(m.objetivo, 0.06);
+  const L = new Float32Array(480), R = new Float32Array(480), tono = new Int16Array(2 * 3200).fill(1000);
+  for (let i = 0; i < 12; i++) {   // ráfaga de 100 ms y luego hambre: un corte por vuelta
+    m.push(tono, 3200, 32000);
+    for (let j = 0; j < 20; j++) m.fill(L, R, 480);
+  }
+  assert.ok(m.stats.faltan >= 5, `cortes ${m.stats.faltan}`);
+  assert.equal(m.objetivo, 0.16);
+  assert.equal(m.stats.objetivo, 160);
+});

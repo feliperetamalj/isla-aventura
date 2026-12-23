@@ -182,18 +182,22 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
     else if (ev.tipo === 'fin') resultadoLocal(ev);
   };
-  const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo });
+  // Saltar dibujo (isla-iphone 23-12, audio cortado en el iPhone): si el juego va atrasado, los cuadros de recuperación de un rAF corren SIN dibujar y
+  // solo se dibuja el último; el juego y su sonido siguen a 60 cuadros/s aunque la pantalla muestre menos (sin dibujar un cuadro cuesta ~2–3 ms en el
+  // A18). Huellas iguales: wp_dibujar no toca la memoria del juego. En línea no: la red decide los cuadros (un paso por refresco).
+  const SALTAR = new URLSearchParams(location.search).get('saltar') !== '0';   // ?saltar=0 lo apaga (para comparar)
+  const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo, max: enLinea || !SALTAR ? 2 : 4 });
   let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
-  const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
+  const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0, saltados: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
   // ?fps=1: el letrero (docs/isla/RENDIMIENTO.md § iPhone). Promedios por cuadro del juego; «msj» = ida y vuelta al trabajador menos su trabajo
   const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '—');
   function letrero(ahora) {
     const o = ms.sort((a, b) => a - b), n = o.length, seg = (ahora - ultimoFps) / 1000, d = isla?.diag?.() ?? null;
-    const lineas = [`${Math.round(n / seg)} FPS · cuadro ${f1(o[n >> 1])} ms (p95 ${f1(o[Math.floor(n * 0.95)])}) · rAF ${Math.round(R.ticks / seg)} Hz`,
-      `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms`];
+    const lineas = [`${Math.round(n / seg)} FPS${R.saltados ? ` (dib ${Math.round((n - R.saltados) / seg)})` : ''} · cuadro ${f1(o[n >> 1])} ms (p95 ${f1(o[Math.floor(n * 0.95)])}) · rAF ${Math.round(R.ticks / seg)} Hz`,
+      `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms · sin dibujar ${R.saltados}`];
     if (d) {
-      lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
+      lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)} ms ${Math.round(d.audioFr / seg / 100) / 10}k/s${d.cortes != null ? ` (cortes ${d.cortes}, cola ${d.cola}/${d.objetivo} ms)` : ''}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
         d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` :
           `GL/cuadro ${Math.round(d.gl / n)} llam · ${Math.round(d.dibujos / n)} dib · ${f1(d.bytes / n / 1048576)} MB · sombr ${d.sombr}`,
         `sinc ${Math.round(d.sinc / n)}/cuadro ${f1(d.sincMs / n)} ms: ${Object.entries(d.sincNombres ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, v]) => `${k} ${f1(v / n)}`).join(', ')}`,
@@ -201,7 +205,7 @@ export function renderIslaPlay(app, params = {}) {
         `${d.ancho}×${d.alto} (×${f1(factorUsado)}, dpr ${f1(devicePixelRatio)})${performance.memory ? ` · JS ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : ''}${d.gpu ? ` · ${d.gpu.slice(0, 32)}` : ''}`);
     }
     fps.textContent = lineas.join('\n');
-    ms.length = 0; ultimoFps = ahora; Object.assign(R, { ticks: 0, ocupados: 0, recup: 0, perdido: 0 });
+    ms.length = 0; ultimoFps = ahora; Object.assign(R, { ticks: 0, ocupados: 0, recup: 0, perdido: 0, saltados: 0 });
   }
   // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
   const tick = async (t) => {
@@ -222,7 +226,9 @@ export function renderIslaPlay(app, params = {}) {
           isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null, n ? entrada.acel(n, cuadro, ahora) : null);
         }
         const t0 = ahora;
-        if (await isla.cuadro() === false) { cargando.hidden = false; reloj.vaciar(); break; }
+        const dibujar = enLinea || !SALTAR || !reloj.otro();
+        if (fps && !dibujar) R.saltados++;
+        if (await isla.cuadro(enLinea ? undefined : { dibujar, sonar: true }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
         cuadro++;
         if (enLinea) reloj.resto();   // la red decide cuántos cuadros corre: un paso por refresco

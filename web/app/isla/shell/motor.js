@@ -49,6 +49,8 @@ export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => 
     empezar() { hechos = 0; },
     /** ¿toca correr un cuadro ahora? (consume un paso; con tope por rAF) */
     tomar() { if (acum < paso || hechos >= max) return false; acum -= paso; hechos++; return true; },
+    /** ¿viene otro cuadro en este mismo rAF? (el que corre ahora no se dibuja: nadie lo vería) */
+    otro() { return acum >= paso && hechos < max; },
     /** tras correr: el atraso que sobra de un paso se bota. → ms botados */
     soltar() { const sobra = Math.max(0, acum - paso); acum -= sobra; return sobra; },
     resto() { acum %= paso; },   // en línea: la red decide cuántos cuadros corre

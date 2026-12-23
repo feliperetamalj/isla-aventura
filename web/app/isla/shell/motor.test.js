@@ -60,9 +60,9 @@ test('ritmo: los intervalos del rAF se ajustan al múltiplo de 1/120 s si están
 });
 
 // simula el bucle de play.js con un reloj virtual: rAF cada `raf` ms; cada cuadro del juego tarda `dur` ms (el rAF sigue llegando mientras espera)
-function simular({ raf, dur, seg = 5, max = 2 }) {
+function simular({ raf, dur, seg = 5, max = 2, durSin = null }) {
   const r = crearReloj({ paso: PASO_MS, max, iman: imanDeRitmo });
-  let ahora = 0, ocupadoHasta = -1, cuadros = 0, rafs = 0, maxPorRaf = 0, botado = 0;
+  let ahora = 0, ocupadoHasta = -1, cuadros = 0, rafs = 0, maxPorRaf = 0, botado = 0, dibujados = 0;
   for (let t = 0; t < seg * 1000; t += raf) {
     ahora = t; rafs++;
     const ocupado = t < ocupadoHasta;
@@ -70,12 +70,15 @@ function simular({ raf, dur, seg = 5, max = 2 }) {
     if (ocupado) continue;   // el rAF sigue llegando (y acumulando) mientras espera un cuadro
     r.empezar();
     let n = 0, fin = t;
-    while (r.tomar()) { n++; cuadros++; fin += dur; }   // los cuadros de este rAF corren uno tras otro: dur cada uno
+    while (r.tomar()) {   // los cuadros de este rAF corren uno tras otro: dur cada uno (durSin los que no se dibujan: saltar dibujo)
+      const dibuja = durSin === null || !r.otro();
+      n++; cuadros++; fin += dibuja ? dur : durSin; if (dibuja) dibujados++;
+    }
     botado += r.soltar();
     maxPorRaf = Math.max(maxPorRaf, n);
     if (n) ocupadoHasta = fin;
   }
-  return { fps: cuadros / seg, maxPorRaf, botado, rafs, acum: r.acum };
+  return { fps: cuadros / seg, dib: dibujados / seg, maxPorRaf, botado, rafs, acum: r.acum };
 }
 
 test('reloj: a 60 Hz con cuadros rápidos corre 60 cuadros por segundo, uno por rAF', () => {
@@ -91,6 +94,17 @@ test('reloj: si el cuadro tarda 25 ms el bucle NO se cuelga: va a ~35 cuadros/s 
     assert.ok(r.maxPorRaf <= 2, `${dur} ms: máx por rAF ${r.maxPorRaf}`);
     assert.ok(r.acum <= 250, 'el atraso no pasa del tope');
   }
+});
+
+test('reloj: saltar dibujo (iPhone): con el dibujo lento y los cuadros sin dibujar baratos el juego sigue a ~60 cuadros/s', () => {
+  for (const [raf, dur] of [[PASO_MS, 30], [PASO_MS, 45], [PASO_MS / 2, 30], [2 * PASO_MS, 25]]) {   // 60, 120 y 30 Hz (bajo consumo)
+    const r = simular({ raf, dur, durSin: 3, max: 4 });
+    assert.ok(r.fps > 56, `rAF ${raf.toFixed(1)} ms, dibujo ${dur} ms: ${r.fps} cuadros/s`);
+    assert.ok(r.dib < r.fps && r.dib > 10, `se dibujan ${r.dib}/s`);
+    assert.ok(r.maxPorRaf <= 4);
+  }
+  const rapido = simular({ raf: PASO_MS, dur: 3, durSin: 3, max: 4 });   // si alcanza, se dibuja todo
+  assert.ok(Math.abs(rapido.dib - rapido.fps) < 1, `${rapido.dib} de ${rapido.fps}`);
 });
 
 test('reloj: en pausa se vacía y un salto largo (pestaña oculta) se limita al tope y a 2 cuadros por rAF', () => {
