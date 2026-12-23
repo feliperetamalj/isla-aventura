@@ -17,7 +17,7 @@ export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false
   return Array.from({ length: ASIENTOS }, (_, i) => {
     const slot = sillas[i];
     const d = enPuesto(slot);
-    const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : i === 0 && tactil && teclado == null ? 'tactil' : null;
+    const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : i === 0 && tactil ? 'tactil' : null;
     if (!control) return { humano: false, control: null, mii: null, nombre: null, slot };
     const p = persona(slot) ?? {};
     return { humano: true, control, mii: p.mii ?? null, nombre: p.nombre ?? `Jugador ${i + 1}`, slot, tipo: p.tipo ?? 'invitado', username: p.username ?? null };

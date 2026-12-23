@@ -48,7 +48,9 @@ test('el teclado es del asiento que lo activó y nunca pisa a un control detecta
   a = armarAsientos({ sillas, enPuesto: () => null, tactil: true, persona });
   assert.deepEqual(a.map((x) => x.control), ['tactil', null, null, null]);
   a = armarAsientos({ sillas, enPuesto: () => null, tactil: true, teclado: 3, persona });
-  assert.deepEqual(a.map((x) => x.control), [null, null, 'teclado', null], 'si J3 activa el teclado, J1 no queda táctil a escondidas');
+  assert.deepEqual(a.map((x) => x.control), ['tactil', null, 'teclado', null], 'una pantalla táctil con teclado: J1 con el dedo y J3 con el teclado (la tarjeta de cada asiento dice su control)');
+  a = armarAsientos({ sillas, enPuesto: () => null, tactil: true, teclado: 1, persona });
+  assert.deepEqual(a.map((x) => x.control), ['teclado', null, null, null], 'si J1 activa el teclado, el teclado manda en J1');
 });
 
 test('cambiar de puesto lleva la persona, el Mii y el control juntos; el puesto del shell viaja en slot', () => {
