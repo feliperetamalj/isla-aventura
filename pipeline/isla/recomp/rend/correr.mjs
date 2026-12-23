@@ -51,6 +51,39 @@ if (ciclos) {
     M._wp_restaurar(punto);
     punto = M._wp_guardar();
   }
+} else if (rollback?.startsWith('red=')) {
+  // red=D:C:V — el costo del rollback de la red (web/app/isla/net/rollback.js, docs/isla/EN-LINEA.md § Costo): en cada cuadro c llega un
+  // registro ajeno D cuadros tarde → vuelve al último punto ≤ c − D, rehace hasta c sin dibujar (wp_dibujar(0)), con un punto cada C
+  // cuadros, y simula c con dibujo; libera los puntos de más de V cuadros (wp_olvidar_antes). D = 0: sin rollback (la base, con los
+  // mismos puntos). ms por cuadro = todo lo de ese cuadro (volver + rehechos + puntos + el nuevo); por tramo de `cada` cuadros
+  const [D, C, V] = rollback.slice(4).split(':').map(Number);
+  const N = +cuadrosTxt, cada = +cadaTxt, tiempos = [], puntos = new Map();
+  const dibujar = (si) => M._wp_dibujar?.(si ? 1 : 0);
+  const simular = (c, dib) => { if (c % C === 0) puntos.set(c, M._wp_guardar()); dibujar(dib); globalThis.ISLA_CUADRO = n = c + 1; M._wp_cuadro(); };
+  let rehechos = 0, tramo = 0;
+  for (let c = 0; c < N; c++) {
+    const a = ahora();
+    if (D > 0 && c >= D) {
+      let base = -1;
+      for (const k of puntos.keys()) if (k <= c - D && k > base) base = k;
+      M._wp_restaurar(puntos.get(base));
+      for (const k of puntos.keys()) if (k > base) puntos.delete(k);   // restaurar invalida los posteriores (state::rewind)
+      for (let x = base; x < c; x++) simular(x, false);
+      rehechos += c - base; tramo += c - base;
+    }
+    simular(c, true);
+    const viejo = [...puntos.keys()].filter((k) => k < c - V);
+    if (viejo.length) { for (const k of viejo) puntos.delete(k); if (puntos.size) M._wp_olvidar_antes?.(puntos.get(Math.min(...puntos.keys()))); }
+    tiempos.push(ahora() - a);
+    if ((c + 1) % cada === 0) {
+      const t = tiempos.slice(-cada).sort((x, y) => x - y);
+      console.log(`cuadro ${c + 1} huella ${huella()} · tramo p50 ${pct(t, 0.5)} p95 ${pct(t, 0.95)} p99 ${pct(t, 0.99)} máx ${pct(t, 1)} ms · rehechos/cuadro ${(tramo / cada).toFixed(2)} · puntos ${puntos.size}`);
+      tramo = 0;
+    }
+  }
+  const media = tiempos.reduce((s, x) => s + x, 0) / N;
+  tiempos.sort((x, y) => x - y);
+  console.log(`red D=${D} C=${C} V=${V}: ${N} cuadros · p50 ${pct(tiempos, 0.5)} p95 ${pct(tiempos, 0.95)} p99 ${pct(tiempos, 0.99)} media ${media.toFixed(2)} ms · rehechos/cuadro ${(rehechos / N).toFixed(2)}`);
 } else if (rollback) {
   const [n, k] = rollback.split(':').map(Number);
   for (let i = 0; i < n; i++) cuadro();

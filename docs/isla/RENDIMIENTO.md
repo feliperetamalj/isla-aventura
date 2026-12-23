@@ -149,7 +149,77 @@ Estado de las propuestas (huellas iguales siempre):
 2. **Caché acotada en el trabajador web**: `web/app/isla/recomp/cache-acotada.js`, enganchada en `trabajador.js` en la v4.
 3. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
 
+## Dibujo en la GPU del iPhone (23-12, prioridad de Felipe: «va muy lento en el iPhone 17 Pro Max»)
+Banco: `rend/banco-safari.mjs` sirve la app, el build y el disco sin caché y corre el juego con el mismo bucle que `shell/play.js`;
+cada segundo informa FPS, ms del juego en el trabajador (`wp_cuadro`) y ms de ida y vuelta (lo que muestra `?fps=1`). Se mide en el
+WebKit de Playwright del Neo (GPU Apple A18 Pro, sin pantalla; Safari no da rAF con el Neo bloqueado) con `?modo=continuo` (cuadros
+seguidos) y el guion de Isla. `?arreglo=…` aplica en el trabajador pruebas A/B sobre WebGL sin recompilar; `?gl=1` cuenta las llamadas.
+
+| Variante (cuadros ~550–800 del guion) | FPS | juego p50 | ida y vuelta p50 |
+|---|---|---|---|
+| v4 tal cual (dibuja en el trabajador) | 15–25 | 12–15 ms | 50–100 ms |
+| sin dibujar (`wp_dibujar(0)`) | ~500 | 2–3 ms | 2–3 ms |
+| `checkFramebufferStatus` sin espera / UBO con `bufferSubData` | 17–26 | igual | igual |
+| sin llamadas redundantes (bindTexture y bindSampler ÷6) | 16–25 | igual | igual |
+| **shader de fragmentos trivial** (imagen falsa, diagnóstico) | **~46** (150–180 en escenas livianas) | 7–9 ms | 25–40 ms |
+
+- El cálculo del juego no es el problema; el dibujo sí, y sobre todo lo que ejecuta la GPU (la ida y vuelta espera al proceso de
+  GPU de WebKit). La mitad es el *ubershader* del TEV (`kTevFragment`, gx_render_gl.cpp): por píxel proyecta y deriva las 8
+  coordenadas de textura (16 `dFdx`/`dFdy`), recorre las etapas con `switch` y muestrea con `textureGrad`.
+- La resolución de la página no influye: el EFB se dibuja a 640×528 (`video.scale` = 1); el búfer de la página solo recibe el blit final.
+- La huella no depende del dibujo (0 copias del EFB a la RAM en 30 000 cuadros): optimizar shaders no toca el determinismo; la imagen
+  sí tiene que quedar igual.
+
+**La causa no era el sombreador (10:15–11:40).** En el tablero (cuadros 26 700–27 600 del guion; `?saltar=N` llega sin dibujar) un
+sombreador de fragmentos trivial no cambia nada (10–14 FPS); uno de vértices trivial sí (80–100). Pruebas siguientes, todas en el
+tablero: sin luces ni texgen = igual; **leer los atributos sin calcular ni rasterizar = igual de lento** → el costo está en el búfer
+de vértices, no en el cálculo. Es ANGLE sobre Metal:
+1. **Anillo de vértices:** cada lote se escribe con `bufferSubData` dentro de un búfer de 65 536 × 116 B = 7,6 MB que la GPU todavía
+   está leyendo, y ANGLE copia el búfer entero para no pisar lo que está en vuelo (~90 lotes por cuadro). Arreglo exacto: cada lote a
+   un almacenamiento nuevo (`bufferData` solo con sus vértices) y sus índices, que el renderizador corrió hasta su lugar en el
+   anillo, de vuelta desde 0. Imagen idéntica (firma de píxeles cada 300 cuadros).
+2. **Paleta de matrices del T&L en GPU** (`WP_GPU_TL=1`): `texSubImage2D` a mitad del cuadro (~0,7 por lote) corta el pase de la GPU
+   (en una GPU por mosaicos se guarda y recarga el EFB). Subirla entera con `texImage2D` no ayuda; no subirla sí (diagnóstico).
+   Arreglo sin recompilar: `WP_GPU_TL=0`, el T&L en la CPU (el camino del nativo). Para volver al T&L en GPU habría que llevar la
+   paleta por búfer (UBO por lote con las ≤ 96 filas de XF que usa), cambio del engine.
+3. **Estado redundante:** no reenviar al proceso de GPU las llamadas que no cambian nada (texturas y samplers por unidad, programa,
+   VAO, búferes, enable/disable, scissor, viewport, mezcla…): con lo anterior, tablero 63 → 79 FPS sin tope.
+
+En el sitio: `web/app/isla/recomp/webgl-rapido.js` (1 y 3, instalado en el prototipo de WebGL2 del trabajador) y `WP_GPU_TL: '0'` en
+el ENV de `crearIsla`.
+
+| WebKit, GPU A18 Pro, guion de Isla | antes | después |
+|---|---|---|
+| tablero, bucle de `play.js` (rAF 60 Hz) | ~9 FPS | **60** (mediana; p10 60) |
+| minijuego (mg413), rAF 60 Hz | — | **60** (mediana; p10 59) |
+| tablero, sin tope (`?modo=continuo`) | 13 | 71 |
+| minijuego, sin tope | ~20 | 64 |
+| arranque y menús pesados (cuadros 540–900), sin tope | 21–28 | ~133 |
+| ida y vuelta del cuadro en el tablero | 80–125 ms | ≈ el trabajo del trabajador (10–16 ms) |
+
+El Neo tenía carga 4–7 (otras sesiones) durante casi todas las corridas: los números de «después» son conservadores.
+
+## Rollback en línea en el A18 (23-12, pedido de isla-red)
+`correr.mjs … red=D:C:V` (modo de isla-red: en cada cuadro c vuelve al último punto ≤ c−D, rehace hasta c sin dibujar, un punto cada C
+cuadros, olvida los de más de V). jsc del Neo, guion de Isla 29 400 cuadros, `WP_NO_RENDER=1`, build de medición v4 por REL sin el
+parche 9.
+
+| Variante | p50 | p95 | p99 | media | rehechos/cuadro |
+|---|---|---|---|---|---|
+| D=0, punto cada 2 | 2,42 | 6,93 | 9,16 | 2,91 | 0 |
+| D=0, punto cada 1 | 2,52 | 6,00 | 10,33 | 2,91 | 0 |
+| D=2, punto cada 2 | 7,74 | 16,39 | 26,32 | 8,33 | 2,5 |
+| D=2, punto cada 1 | 7,32 | 19,99 | 37,45 | 8,69 | 2,0 |
+
+- En escenas comparables (cuadros 900–26 100) D=2 cuesta ~3,5× la base (9–11 ms p50, ~13 p95). Con el dibujo del cuadro real en el
+  trabajador (8–12 ms en WebKit A18) un minijuego con D=2 queda en ~17–21 ms: no cabe en 16,7. Recomendado: retardo objetivo 1 en
+  minijuegos y punto cada 2.
+- **Con D=2 las huellas se separan de D=0 desde el cuadro 600** en este build: restaurar en cada cuadro no deja el mismo estado
+  (sospecha: la generación de la NAND, parche 9). Tras el tablero el juego sigue otro camino y esos tramos no valen. Repetir con la
+  v5 (parche 9) y comprobar huellas iguales.
+
 ## Pendiente
+- Felipe: Isla en el iPhone 17 Pro Max con `?fps=1` tras publicar el arreglo del dibujo (`webgl-rapido.js` + `WP_GPU_TL=0`).
 - Publicar la v4 (isla-opus) y medir memoria y FPS de una partida completa en Safari del iPhone (Felipe, `?fps=1`).
 - Memoria real en Safari del iPhone con el build web.
 - wasm-opt -O3 del monolito de 10 REL no cabe en el tope de 8 GB (~8,3 GB): se mide con enlace -O1 y se compara relativo.
