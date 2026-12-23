@@ -8,13 +8,42 @@ const MUESTRA = 15, N = 4;
 const CONTROL = 0x8023198c, PASO = 0x30, CUENTA = 0x8024238c, VETO = 0x802f5e74;
 // el asiento que tomó la CPU sigue con el mando «presente y quieto» (con null el Wii Remote emulado se desconecta y no vuelve bien con rewind)
 const QUIETO = Uint8Array.from({ length: MUESTRA }, (_, i) => (i === MUESTRA - 1 ? 0x80 : 0));
+// fin de la partida (MAPA § 4, § 5.1 y «Ejemplo de lectura durante los resultados», isla-re-astra): escena activa N = ptr(0x802f5d9c)
+// con nombre «mr001», su BSS = ptr(ptr(N)+0x10), S = ptr(BSS+0x14), T = ptr(S+0x1c8); en el estado 22 de T, B = ptr(T+0x1d4) con la
+// marca de fin B+0xe8 y G = ptr(B+0x98): ganador en B+0x11c y distancias en G+0x1f4. Modo de juego (0 = Isla Aventura) en 0x80231d6c
+const ESCENA = 0x802f5d9c, MODO = 0x80231d6c;
+const enMemoria = (p) => (p >= 0x80000000 && p < 0x81800000) || (p >= 0x90000000 && p < 0x94000000);
+
+// → { orden, puesto, distancia } (asientos 0…3; puesto desde 1, empates compartidos) o null si el juego no está en los resultados
+export function clasificarIsla(leer) {
+  const u32 = (p) => leer(p, 4) >>> 0;
+  const ptr = (p) => { if (!enMemoria(p)) return 0; const v = u32(p); return enMemoria(v) ? v : 0; };
+  if (u32(MODO) !== 0) return null;
+  const N = ptr(ESCENA);
+  if (!N) return null;
+  const largo = leer(N + 4, 1);
+  if (largo & 0x80 || (largo & 0x7f) !== 5) return null;
+  if (String.fromCharCode(...[0, 1, 2, 3, 4].map((i) => leer(N + 5 + i, 1))) !== 'mr001') return null;
+  const O = ptr(N), BSS = O && ptr(O + 0x10), S = BSS && ptr(BSS + 0x14), T = S && ptr(S + 0x1c8);
+  if (!T || u32(T + 0x1bc) !== 22) return null;
+  const B = ptr(T + 0x1d4), G = B && ptr(B + 0x98);
+  if (!G || leer(B + 0xe8, 1) !== 1) return null;
+  const lista = ptr(G + 0x1c0), ficha = ptr(B + 0x11c);
+  if (!lista || !ficha || u32(G + 0x1c4) !== 4) return null;
+  const asientos = [0, 1, 2, 3];
+  const ganador = asientos.find((i) => u32(lista + i * 4) === ficha);
+  if (ganador === undefined || u32(ficha + 0x2dc) !== ganador || leer(ficha + 0x326, 1) !== 1) return null;
+  const distancia = asientos.map((i) => u32(G + 0x1f4 + i * 4) | 0);
+  const resto = asientos.filter((i) => i !== ganador).sort((i, j) => distancia[i] - distancia[j] || i - j);
+  return { orden: [ganador, ...resto], puesto: asientos.map((i) => (i === ganador ? 1 : 2 + resto.filter((j) => distancia[j] < distancia[i]).length)), distancia };
+}
 
 export function simWasm(M, { audio = () => [] } = {}) {
   const faltan = ['_wp_entrada', '_wp_leer', '_wp_escribir8', '_wp_guardar', '_wp_restaurar', '_wp_olvidar_antes', '_wp_exportar', '_wp_exportado', '_wp_importar'].filter((fn) => !M[fn]);
   if (faltan.length) throw new Error(`Este build del juego todavía no juega en línea (le falta ${faltan.join(', ')})`);
   const ent = M._malloc(MUESTRA * N);
   const poner = (s, b) => { if (b) { M.HEAPU8.set(b, ent + MUESTRA * s); M._wp_entrada(s, ent + MUESTRA * s); } else M._wp_entrada(s, 0); };
-  let f = 0, pendientes = 0, tomados = 0, pcm = [];
+  let f = 0, pendientes = 0, tomados = 0, pcm = [], resultado = null;
   // relevo pendiente en un corte seguro: una escritura por asiento (por wr8: entra al registro de páginas del rollback)
   function relevar() {
     if (!pendientes || M._wp_leer(VETO, 2) & 2) return;
@@ -33,6 +62,8 @@ export function simWasm(M, { audio = () => [] } = {}) {
       for (let s = 0; s < N; s++) poner(s, entradas[s] ?? (tomados & (1 << s) ? QUIETO : null));
       M._wp_cuadro();
       f++;
+      // el resultado queda pegado al estado (va en guardar/restaurar): el estado 22 puede durar menos que el paso entre huellas
+      if (!resultado) resultado = clasificarIsla((d, n) => M._wp_leer(d, n));
       const trozos = audio();
       if (!rehecho) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
@@ -40,8 +71,8 @@ export function simWasm(M, { audio = () => [] } = {}) {
     tasa: () => M._wp_audio_tasa(),
     huella: () => (M._wp_huella(0) ^ Math.imul(M._wp_huella(1), 0x9e3779b1)) >>> 0,
     // un punto del registro de páginas; restaurar borra los posteriores (state::rewind); olvidarAntes libera los viejos (rollback.js podar)
-    guardar: () => ({ id: M._wp_guardar(), f, pendientes, tomados }),
-    restaurar(p) { M._wp_restaurar(p.id); f = p.f; pendientes = p.pendientes; tomados = p.tomados; },
+    guardar: () => ({ id: M._wp_guardar(), f, pendientes, tomados, resultado }),
+    restaurar(p) { M._wp_restaurar(p.id); f = p.f; pendientes = p.pendientes; tomados = p.tomados; resultado = p.resultado; },
     olvidarAntes(p) { M._wp_olvidar_antes(p.id); },
     exportar() {
       const tam = M._wp_exportar(), ptr = M._wp_exportado();
@@ -52,13 +83,13 @@ export function simWasm(M, { audio = () => [] } = {}) {
     },
     importar(b) {
       const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
-      f = v.getUint32(0, true); pendientes = v.getUint32(4, true); tomados = v.getUint32(8, true);
+      f = v.getUint32(0, true); pendientes = v.getUint32(4, true); tomados = v.getUint32(8, true); resultado = null;
       const tam = b.length - 12, ptr = M._malloc(tam);
       M.HEAPU8.set(b.subarray(12), ptr); M._wp_importar(ptr, tam); M._free(ptr);
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // el disco se lee con XHR síncrono en el trabajador: una pantalla lenta se atrasa y se pone al día
-    fin: () => null,     // fin de partida del juego real: pendiente (MAPA, isla-re-astra: diálogo final y ganador en estado 22)
+    fin: () => resultado,
     get cuadroActual() { return f; },
   };
 }

@@ -15,7 +15,7 @@ const bytes = (h) => { const b = new Uint8Array(TAMANO); for (let i = 0; i < TAM
 // instantánea que se sube al servidor es la del cuadro siguiente a una huella confirmada
 export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, cadaHash = 30 }) {
   const regs = Array.from({ length: N }, (_, s) => (s < humanos ? [[-1, NEUTRO]] : [[-1, 'cpu']]));
-  const snaps = new Map(), hashes = new Map(), cache = new Map();
+  const snaps = new Map(), hashes = new Map(), fines = new Map(), cache = new Map();
   let f = 0, sucio = null, piso = 0, frente = 0;
   const stats = { rollbacks: 0, cuadrosRehechos: 0, maxProfundidad: 0 };
 
@@ -30,7 +30,8 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
       if (r[1] === 'cpu') { if (r[0] === c) sim.cpu(s); ents.push(null); } else ents.push(paquete(r[1]));
     }
     sim.cuadro(ents, c < frente);
-    if ((c + 1) % cadaHash === 0) hashes.set(c, sim.huella());
+    // con cada huella, el resultado de ese cuadro (se recalcula al rehacer): la red manda el de un cuadro avalado, nunca uno predicho
+    if ((c + 1) % cadaHash === 0) { hashes.set(c, sim.huella()); fines.set(c, sim.fin?.() ?? null); }
   }
   // restaurar un punto invalida los posteriores (state::rewind del wasm): se sueltan y se rehacen al volver a simular
   const soltarDespues = (k) => { for (const x of snaps.keys()) if (x > k) snaps.delete(x); };
@@ -38,7 +39,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
   const quedarEn = (c) => { f = c; for (const k of hashes.keys()) if (k >= c) hashes.delete(k); snaps.set(c, sim.guardar()); return 'falta'; };
   function podar() {
     const limite = f - maxAtras - cadaSnap;
-    for (const m of [snaps, hashes]) for (const k of m.keys()) if (k < limite) m.delete(k);
+    for (const m of [snaps, hashes, fines]) for (const k of m.keys()) if (k < limite) m.delete(k);
     for (const r of regs) { let i = 0; while (i + 1 < r.length && r[i + 1][0] <= limite) i++; if (i) r.splice(0, i); }
     // el simulador libera lo anterior al punto más viejo que queda (wp_olvidar_antes del wasm: por ficha, nunca por resta de ids)
     if (sim.olvidarAntes && snaps.size) sim.olvidarAntes(snaps.get(Math.min(...snaps.keys())));
@@ -93,6 +94,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
       return r;
     },
     huella: (c) => (sucio !== null && sucio <= c ? undefined : hashes.get(c)),
+    fin: (c) => (sucio !== null && sucio <= c ? undefined : fines.get(c)),
     // estado exportado tras el cuadro c (ya confirmado); deja el simulador por rehacerse hasta el presente en el próximo avanzar()
     exportar(c) {
       const s = snaps.get(c + 1);

@@ -19,7 +19,7 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 | `exportar()` / `importar(bytes)` | estado COMPLETO en bytes (reparar un desvío, volver tras un corte o una recarga). Raro: al comienzo, al pedirlo el servidor y una vez por minuto en la referencia |
 | `cpu(asiento)` | desde este cuadro la CPU del juego juega ese asiento (MAPA.md § 7: `IsCpu = 1` en `0x8023198c + 0x30·i`; si es su turno, el adaptador lo aplica en cuanto el turno termine, de forma determinista) |
 | `falta()` | nombre del archivo que el juego pide y que esta pantalla aún no tiene (o `null`) |
-| `fin()` | resultado de la partida (JSON corto) cuando el juego terminó, o `null` |
+| `fin()` | resultado de la partida (JSON corto) cuando el juego terminó, o `null`. Con el wasm (`net/simwasm.js`, `clasificarIsla`): en el estado 22 de los resultados de `mr001` (MAPA § 5.1 y «Ejemplo de lectura», isla-re-astra) `{ orden, puesto, distancia }`; queda pegado al estado (va en `guardar`/`restaurar`) |
 
 ## Cómo funciona
 - **Entradas**: cada pantalla registra la suya para el cuadro presente + `RETRASO` (2), **solo si cambió**, como `[f, hex]` (los 15
@@ -47,7 +47,9 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 - **Corte**: el asiento queda quieto (su último paquete sin botones) y tiene **60 s** para volver (`il.snap`); si no, abandono.
 - **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` en el frente → todas las pantallas llaman `sim.cpu(s)` en ese
   mismo cuadro. La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`.
-- **Final**: cada pantalla manda `il.fin {f, r}` cuando el cuadro en que el juego terminó ya está avalado; el servidor lo da por
+- **Final**: el rollback guarda con cada huella el resultado de ese cuadro (`sim.fin()`, se recalcula al rehacer) y la pantalla manda
+  `il.fin {f, r}` con el de la primera huella avalada que lo tenga (nunca el de un cuadro predicho: un rollback podía cambiar el ganador,
+  isla-re-astra 23-12, `pipeline/isla/estudio/probar_fin.mjs`); el servidor lo da por
   bueno (y llama `alTerminar`, para logros y estadísticas) cuando todas las conectadas mandaron el mismo resultado.
 - **Reloj de pared del servidor**: el frente usa `Date.now()`; si salta (el WSL del Asus lo corrige de golpe ~1,2 s), las pantallas
   (reloj monótono) quedan adelantadas y la calibración las trae de vuelta en un `il.cf`. El límite de 120 mensajes por segundo del
@@ -114,3 +116,9 @@ Barrido `ISLA_RED_SEMILLAS=1-100` (1–4 personas, 40–130 ms, vaivén, retrans
 simulador falso): 6 de 6 corridas con el mismo resultado en las 3 que siguen, el de cada simulación, 0 desvíos y 0 excepciones
 (con `E2E_CARGA=1500`: 3 cargas, las 4 esperan). Rollbacks ~1 por cuadro, 13–15 cuadros rehechos en promedio (máx. 87–89 tras un
 salto del reloj del WSL), `paso()` 0,1–0,2 ms prom. y ≤ 1 ms p99 (simulador falso: mide la red, no el juego).
+
+**Con el juego real** (23-12 03:19, Asus con carga ~10, `E2E_MOTOR=wasm E2E_ASSETS=… WSR_LAG_MS=20 WSR_JITTER_MS=5 E2E_MAX_S=90`; build
+web v3 de isla-recomp con el acumulado 8 de isla-vm; 2 Chrome + 2 WebKit iPhone, sin imagen ni sonido, desde el arranque del juego con
+un bot que pulsa A cada 40 cuadros): **0 desvíos**, 147–171 huellas avaladas por consenso en cada pantalla. Las dos Chrome quedaron
+> 300 cuadros atrás y se pusieron al día con la instantánea exportada por un WebKit (wasm → gzip → servidor → otro motor): sin desvíos
+después. `paso()` 24–68 ms prom., p99 0,2–1 s (4 juegos a la vez en una máquina cargada, sin GPU): el ritmo de verdad se mide en el A18.

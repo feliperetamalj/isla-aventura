@@ -37,7 +37,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   const handlers = new Map();
   const emit = (t, m) => (handlers.get(t) ?? []).forEach((fn) => { try { fn(m); } catch (e) { console.error(e); } });
   let esperando = reanudar, cargando = null, cerrada = false, soyCpu = false, ultimo = null, ultimoF = -1, perdidos = -1, ultimoPaso = 0, snapAt = -Infinity;
-  let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finF = null, finDicho = false, startsAt = start.startsAt;
+  let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
   const cola = [], porComparar = [], pendientes = [], enEspera = [];
   const send = (m) => { if (ws.state === 'open') ws.send(m); };
   const pedirSnap = () => { const t = now(); if (t - snapAt < SNAP_CADA_MS) return; snapAt = t; send({ t: 'il.snap', partida: partidaId }); };
@@ -91,11 +91,10 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       const h = rb.huella(f);
       if (pendientes.some((x) => x <= f) || h === undefined) continue;
       send({ t: 'il.h', partida: partidaId, f, h }); dbg.huellas++; ultimoFinal = f;
+      // final: el resultado guardado con esta huella avalada (el de un cuadro predicho podía cambiar con un rollback; isla-re-astra 23-12)
+      const res = rb.fin(f);
+      if (res && !finDicho) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f, r: res }); }
     }
-    // final: se informa cuando el cuadro en que el juego terminó ya está confirmado
-    const res = sim.fin?.();
-    if (!res) finF = null; else if (finF === null) finF = rb.cuadro - 1;
-    if (res && !finDicho && finF <= ultimoFinal) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f: finF, r: res }); }
   }
   const timer = setInterval(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) avanzar(true); }, 100);
 
@@ -111,7 +110,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     rb.reiniciar(m.f, foto.bytes ?? inicial, m.regs, yo, m.a ? Math.max(m.a[yo] ?? -1, perdidos) : null);
     // la hora de comienzo y la pausa vigentes (un il.sigue pudo perderse en un corte)
     if (m.startsAt != null) { startsAt = m.startsAt; pausa = m.pausa != null ? { f: m.pausa } : null; }
-    dbg.snaps++; esperando = false; alDia = false; faltaDicha = false; porComparar.length = 0; altos.length = 0; bajos.length = 0; ignorar = 2; finF = null; finDicho = false;
+    dbg.snaps++; esperando = false; alDia = false; faltaDicha = false; porComparar.length = 0; altos.length = 0; bajos.length = 0; ignorar = 2; finDicho = false;
     ultimoFinal = m.f;
     for (const [s, r] of m.regs) if (s === yo) ultimoF = Math.max(ultimoF, r[0]);   // lo propio que el servidor ya tiene (p. ej. de antes de recargar)
     for (const fn of enEspera.splice(0)) fn();
