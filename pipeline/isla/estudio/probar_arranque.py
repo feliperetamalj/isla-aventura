@@ -48,22 +48,46 @@ def probar(carpeta):
 
     # Solo en la copia de la captura, simular la NAND ya leída. La enumeración es del DOL.
     datos = check_output(['node', '--input-type=module', '-e', """
-        import { baseMiis } from './web/app/isla/shell/miis.js';
+        import { baseMiis, CABECERA, REGISTRO, CRC_EN, crc16 } from './web/app/isla/shell/miis.js';
         import { miiToJSON, randomMii, seededRng } from './web/app/mii/charData.js';
         const personas = [13, 17].map(n => ({ humano: true, mii: miiToJSON(randomMii({ rng: seededRng(n) })) }));
-        process.stdout.write(baseMiis(personas).bytes.subarray(0, 0x1f1e0));
+        const { bytes } = baseMiis(personas);
+        const inicio = i => CABECERA + REGISTRO * i;
+        process.stdout.write(bytes.slice(0, CRC_EN + 2));
+        // Una segunda base con huecos distingue la ranura RFL del índice del juego.
+        for (const [de, a] of [[0, 5], [1, 99]]) {
+            bytes.copyWithin(inicio(a), inicio(de), inicio(de + 1));
+            bytes.fill(0, inicio(de), inicio(de + 1));
+        }
+        new DataView(bytes.buffer).setUint16(CRC_EN, crc16(bytes, CRC_EN));
+        process.stdout.write(bytes.subarray(0, CRC_EN + 2));
     """], cwd=Path(__file__).resolve().parents[3])
     rfl = leer(0x802f5f00)
     db = leer(rfl + 16)
     assert leer(db) == 0x524e4f44
-    u.mem_write(db, datos)
-    u.mem_write(rfl + 0x1b28, bytes([leer(rfl + 0x1b28, 1) & ~3]))
-    u.mem_write(0x802f5e9c, bytes(4))
-    for i, valor in [(1, 0x1000f000), (2, 0x802fe900), (13, 0x802fd440), (29, 0x80246eb0)]:
-        reg(i, valor)
-    u.emu_start(0x8006be30, 0x8006be64, count=1500000)
-    assert u.reg_read(UC_PPC_REG_PC) == 0x8006be64
-    assert leer(0x802f5e9c) == 2 and [leer(0x80246eb0 + i * 2, 2) for i in range(2)] == [0, 1]
+    assert len(datos) == 2 * 0x1f1e0
+    identidades = [datos[p:p + 8] for p in (4 + 24, 4 + 74 + 24)]
+    assert identidades[0] != identidades[1]
+    for inicio, ranuras in [(0, [0, 1]), (0x1f1e0, [5, 99])]:
+        u.mem_write(db, datos[inicio:inicio + 0x1f1e0])
+        u.mem_write(rfl + 0x1b28, bytes([leer(rfl + 0x1b28, 1) & ~3]))
+        u.mem_write(0x802f5e9c, bytes(4))
+        for i, valor in [(1, 0x1000f000), (2, 0x802fe900), (13, 0x802fd440), (29, 0x80246eb0)]:
+            reg(i, valor)
+        u.emu_start(0x8006be30, 0x8006be64, count=1500000)
+        assert u.reg_read(UC_PPC_REG_PC) == 0x8006be64
+        assert leer(0x802f5e9c) == 2 and [leer(0x80246eb0 + i * 2, 2) for i in range(2)] == ranuras
+        for k, identidad in enumerate(identidades):
+            assert llamar(0x8006c680, k, temporal)
+            assert u.mem_read(temporal, 8) == identidad
+    invitados = set()
+    for i in range(6):
+        assert llamar(0x8006c680, 0x10000 + i, temporal)
+        invitados.add(leer(temporal, 8))
+    assert len(invitados) == 6
+    for invalido in (2, 5, 99, 0x10006):
+        assert not llamar(0x8006c680, invalido, temporal)
+    print('Dos bases RFL, seis invitados y cuatro índices inválidos comprobados')
     humanos = [1, 0x10000, 0, 0x10001]
 
     # Objeto de carga mínimo, con las tablas virtuales enlazadas de menu.rel.
@@ -240,7 +264,7 @@ def probar(carpeta):
                 assert (mii == humanos[i] if i < h else mii >> 16 == 2)
                 assert llamar(0x8006c680, mii, temporal) and leer(temporal, 8) == leer(p + 20, 8)
                 if mii < 2:
-                    assert leer(p + 20, 8) == leer(db + 4 + 74 * mii + 24, 8)
+                    assert u.mem_read(p + 20, 8) == identidades[mii]
                 ids.add(mii)
             assert len(ids) == 4
     print('Título, reentrada, dos errores y 20 traspasos sin título hasta Push(mr001), '
