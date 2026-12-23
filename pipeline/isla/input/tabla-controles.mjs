@@ -32,8 +32,10 @@ function describir(cont, texto, mg) {
   if (tex.join() !== botones.join() && !(tiene(/^point_/) && botones.join() === tex.filter((b) => b !== 'B').join())) console.error(`mg${mg} cont${cont}: texto ${botones} ≠ texturas ${tex}`);
   const pose = tiene(/^point_/) ? 'apuntar' : tiene(/^both_(?!lower)/) ? 'lado' : 'vertical';
   const mov = [];
-  if (tiene(/^side_(up|down)$/)) mov.push('agitar');
-  if (tiene(/^(both_(l|r|front|back|center)|incline_|both_lower)/)) mov.push('inclinar');
+  // De lado, cont105 y cont106 muestran el mando al centro y una flecha de sacudida.
+  // mg107 mide la magnitud de la aceleración y mg439 la diferencia entre muestras.
+  if (tiene(/^side_(up|down)$/) || (t.has('both_center') && /^Agita\b/i.test(texto))) mov.push('agitar');
+  else if (tiene(/^(both_(l|r|front|back|center)|incline_|both_lower)/)) mov.push('inclinar');
   if (tiene(/^(turn_(l|r|up)|one_hand_twist|point_l_twist)/)) mov.push('girar');
   return { cont, pose, botones, mov };
 }
