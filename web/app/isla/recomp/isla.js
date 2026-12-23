@@ -93,14 +93,16 @@ export async function crearIsla({
   const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
 
   const entradas = [null, null, null, null];
+  const aceles = [null, null, null, null];
   return {
     arranque: inicio.arranque === true,
     dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null,
     // muestra: Uint8Array(15) en el formato .wpin, o null = asiento desconectado; vale desde el próximo cuadro
-    entrada(asiento, muestra) { entradas[asiento] = muestra ? muestra.slice(0, 15) : null; },
+    // acel (opcional): Int16Array(3 · n), n ≤ 4 muestras x, y, z (× 4096 = g) a 200 Hz para ese cuadro, de la más vieja a la más nueva
+    entrada(asiento, muestra, acel = null) { entradas[asiento] = muestra ? muestra.slice(0, 15) : null; aceles[asiento] = acel ? Int16Array.from(acel.slice(0, 12)) : null; },
     // corre hasta el próximo retrace; dibujar=false para los cuadros que el rollback vuelve a simular
     async cuadro({ dibujar, captura } = {}) {
-      const r = await llamar('cuadro', { entradas, dibujar, captura });
+      const r = await llamar('cuadro', { entradas, aceles, dibujar, captura });
       const t = diagnostico ? performance.now() : 0;
       if (salida && dibujar !== false) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
       if (diagnostico) D.audio += performance.now() - t;

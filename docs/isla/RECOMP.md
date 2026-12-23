@@ -56,7 +56,8 @@ const isla = await crearIsla({
   alEvento,                      // ({tipo, …}) => void: 'error'; en Local, tras cada cuadro, 'nueva' y 'fin' {puesto} (eventos.js),
                                  //   'escena' {escena, mg, roles}, 'arranque' {estado} (1 esperando, 2 hecho, 3–6 no se pudo, 0 sin soporte)
 });
-isla.entrada(asiento, muestra);        // asiento 0–3; muestra = Uint8Array(15) formato .wpin, o null = desconectado; vale desde el próximo cuadro
+isla.entrada(asiento, muestra, acel);  // asiento 0–3; muestra = Uint8Array(15) formato .wpin, o null = desconectado; vale desde el próximo cuadro;
+                                       //   acel (opcional) = Int16Array(3·n), n ≤ 4: acelerómetro a 200 Hz del cuadro (wp_entrada_acel)
 await isla.cuadro({ dibujar });        // corre hasta el próximo retrace → {ms}; dibujar:false para los cuadros que el rollback re-simula
 await isla.huella();                   // hash de la memoria del juego (hex 16), igual en nativo, Node, Chrome y WebKit
 await isla.guardar();                  // → punto de rollback;  isla.restaurar(punto), isla.olvidarAntes(punto)
@@ -77,6 +78,11 @@ tablero (mr001, modo Isla Aventura) entra a su introducción (tarea en estado 2 
 `nueva` una sola vez en el cuadro 23 970 (mr001 enlazado ~23 800; la introducción dura hasta ~26 300), 225/225 huellas = nativo; la cadena
 de clasificarIsla (escena → +0x10) y la de la lista de módulos (finIsla de isla-vm) dan la misma tarea T. `fin` falta verlo con una partida
 entera (el guion no la termina). `isla.leer([[dirección, bytes]])` (solo pruebas) lee la memoria del juego; e2e: `ISLA_SONDA=k`.
+**Acelerómetro a 200 Hz** (v5.1, `wp_entrada_acel(asiento, ptr, n)`): el Wii Remote emulado manda un reporte cada 5 ms (~3,3 por
+cuadro) y antes todos tomaban la muestra del cuadro (el acelerómetro cambiaba a 60 Hz y Pad_IsSwung no veía la sacudida). Con la cola,
+el k-ésimo reporte del cuadro usa la muestra min(k, n − 1); n ≤ 4 muestras x, y, z (i16 × 4096 = g, mismos ejes que la muestra), de la
+más vieja a la más nueva; n = 0 = como antes. Va en el estado del rollback (frame_input); no va en los .wpin ni en la muestra de 15 B
+(en línea, isla-red la tiene que mandar aparte).
 **Red:** el disco y los REL se leen con XHR síncronos de Emscripten; `recomp/reintentar.js` reintenta un corte de red, 408, 429 o 5xx hasta
 4 veces (esperas 100, 300, 800 y 2000 ms) y al final falla con «No se pudo leer <archivo>». Un 401/404 no se reintenta.
 

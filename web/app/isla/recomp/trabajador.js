@@ -21,6 +21,7 @@ const NAND = '/nand/online/check/nand/';
 const GUARDADO = NAND + 'title/00010000/53555045/data/wiiparty.bin';
 let M = null;
 let entradaPtr = 0;
+let acelPtr = 0;
 let audioPtr = 0;
 let grabador = null;
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
@@ -214,15 +215,22 @@ const acciones = {
       M._wp_arranque(arranque.humanos, arranque.nivel, mii, arranque.nueva ? 1 : 0);
     }
     entradaPtr = M._malloc(MUESTRA * 4);
+    acelPtr = M._malloc(24 * 4);
     audioPtr = M._malloc(AUDIO_MAX * 4);
     return { arranque: directo };
   },
-  async cuadro({ entradas, dibujar, captura }) {
+  async cuadro({ entradas, aceles, dibujar, captura }) {
     for (let a = 0; a < 4; a++) {
       if (entradas?.[a]) {
         M.HEAPU8.set(entradas[a], entradaPtr + MUESTRA * a);
         M._wp_entrada(a, entradaPtr + MUESTRA * a);
       } else M._wp_entrada(a, 0);
+      // acelerómetro a 200 Hz del cuadro (wp_entrada_acel; el k-ésimo reporte de 5 ms usa la muestra min(k, n − 1))
+      if (M._wp_entrada_acel) {
+        const acel = aceles?.[a], n = acel ? Math.min(4, Math.floor(acel.length / 3)) : 0;
+        if (n) new Int16Array(M.HEAPU8.buffer, acelPtr + 24 * a, 3 * n).set(acel.subarray(0, 3 * n));
+        M._wp_entrada_acel(a, acelPtr + 24 * a, n);
+      }
     }
     if (dibujar !== undefined) M._wp_dibujar(dibujar ? 1 : 0);
     const t = performance.now();

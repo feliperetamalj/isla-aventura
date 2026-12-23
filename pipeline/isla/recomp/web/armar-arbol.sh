@@ -10,13 +10,14 @@ PARCHES=(
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
   fibras/1-emisor-sondeos.patch estado/2-runtime-una-pila-y-estado.patch estado/3-sondeo-intervalo.patch
   parches/0007-web-entrada-y-arreglos.patch                                                      # isla-recomp (arreglos)
-  estado/10-acumulado-4a10.patch                                                                 # isla-vm (4 a 10: … NAND canónica, arranque directo)
+  estado/11-acumulado-4a11.patch                                                                 # isla-vm (4 a 11: … NAND canónica, arranque directo con 4 argumentos)
   gl/0003-webgl2-render.patch                                                                    # isla-gx
   audio/0001-audio-anillo-wasm.patch                                                              # isla-sonido
   rend/1-memoria-fija.patch                                                                      # isla-rend
   rend/2-descargar-rel.patch                                                                     # isla-rend (descargar REL; WP_REL_RETENER)
   parches/0008-nand-semilla.patch                                                                # isla-recomp
   parches/0009-bt-cola-reportes.patch                                                             # isla-recomp (3–4 mandos en pila única)
+  parches/0010-acel-200hz.patch                                                                  # isla-recomp (acelerómetro a 200 Hz)
 )
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
