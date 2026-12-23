@@ -1,6 +1,7 @@
 // SUPE01 en Node, pila única y NODERAWFS. Siempre usa una NAND temporal.
 // Ver RELEVO-RE para repetir el arranque sin título y comparar las huellas.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -67,6 +68,10 @@ try {
   if (!sitio) cargarPerfil();
   const M = await (await import(motor)).default({ print() {}, printErr() {} });
   assert.ok(M._wp_arranque && M._wp_arranque_estado, 'Faltan los exports de arranque');
+  if (process.env.HUELLAS === '1') {
+    assert.ok(sitio && !process.env.ALTA, 'La comparación web requiere cuatro puestos y alta a cargo del motor');
+    assert.equal(M._wp_arranque.length, 4, 'Se requiere wp_arranque(h, nivel, ptr, nueva)');
+  }
   assert.equal(M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, raiz]), 0);
   if (sitio) {
     assert.ok(existsSync(nand), 'No se creó la NAND del perfil canónico');
@@ -80,6 +85,7 @@ try {
   new Uint32Array(M.HEAPU8.buffer, p, 4).set(ids);
   M._wp_arranque(h, nivel, p, Number(nueva));
   const firma = () => [1, 0].map(i => (M._wp_huella(i) >>> 0).toString(16).padStart(8, '0')).join('');
+  const huellas = process.env.HUELLAS === '1' ? [] : null;
   const sim = desde && simWasm(M), pasos = [];
   let punto;
   let inicio = 0, terminado = false, alta = 0, hecho = 0, escena = 0, intro = 0;
@@ -105,7 +111,9 @@ try {
     M._wp_dibujar?.(0);
     M._wp_cuadro();
     const estado = M._wp_arranque_estado(), tarea = leerArranque(leer), aviso = tarea?.aviso;
-    if (punto) pasos.push({ f, entradas, estado, memoria: f % 30 === 0 ? firma() : null });
+    const memoria = (punto || huellas) && f % 30 === 0 ? firma() : null;
+    if (memoria) huellas?.push([f, memoria]);
+    if (punto) pasos.push({ f, entradas, estado, memoria });
     assert.notEqual(aviso?.tipo, 'error', 'Error de la cuenta');
     if (aviso && aviso.fase === 2 && aviso.eleccion === -1 && process.env.ALTA === '1') {
       // Solo para motores de diagnóstico que aún esperan la confirmación del perfil nuevo.
@@ -187,6 +195,9 @@ try {
     if (previo) assert.deepEqual(guardado, previo);
     const huella = firma();
     const detalle = sitio ? { puestos: humanos, orden, hecho, intro, flancos } : {};
+    if (huellas) Object.assign(detalle, {
+      huellas, nueva, guardado: createHash('sha256').update(guardado).digest('hex'),
+    });
     if (desde) {
       assert.ok(punto && desde <= hecho, 'El punto debe preceder al salto al tablero');
       sim.restaurar(punto);
