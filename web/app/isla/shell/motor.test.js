@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -37,4 +37,13 @@ test('los guardados vacíos del juego no se mandan al servidor', () => {
   f(new Uint8Array(0)); f(undefined); f(new Uint8Array(3));
   assert.deepEqual(vistos, [3]);
   assert.equal(soloConDatos(null), null, 'en línea no hay guardado de cuenta');
+});
+
+test('resolución de dibujo: iPhone Pro Max apaisado ≈ 1280 de ancho; escritorio hasta 1920; ?res= lo fuerza', () => {
+  assert.equal(Math.round(956 * factorDeDibujo({ dpr: 3, ancho: 956, tactil: true })), 1280, 'celular: tope de 1280');
+  assert.equal(Math.round(1280 * factorDeDibujo({ dpr: 1, ancho: 1280 })), 1280, 'escritorio 1×');
+  assert.equal(Math.round(1280 * factorDeDibujo({ dpr: 2, ancho: 1280 })), 1920, 'escritorio retina: tope de 1920');
+  assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 1 }), 1, '?res=1: un píxel de dibujo por píxel CSS');
+  assert.equal(factorDeDibujo({ dpr: 3, ancho: 956, tactil: true, res: 2 }), 2, '?res=2 sobre el tope táctil');
+  assert.equal(factorDeDibujo({ dpr: 1, ancho: 1500, res: 5 }), 1920 / 1500, 'nunca más de 1920 de ancho');
 });

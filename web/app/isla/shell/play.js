@@ -13,7 +13,7 @@ import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
 import { montarTactil } from '../input/tactil.js';
 import { baseMiis } from './miis.js';
-import { crearMotor } from './motor.js';
+import { crearMotor, factorDeDibujo, resDeLaUrl } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 
@@ -61,8 +61,8 @@ export function renderIslaPlay(app, params = {}) {
     if (alto > r.height) { alto = r.height; w = alto * 16 / 9; }
     Object.assign(canvas.style, { left: `${(r.width - w) / 2}px`, top: `${(r.height - alto) / 2}px`, width: `${w}px`, height: `${alto}px` });
     girar.hidden = !(matchMedia('(pointer: coarse)').matches && r.height > r.width);
-    // el motor dibuja en un búfer del tamaño de la caja en píxeles reales (con tope: 2× y 1920 de ancho); el simulador no tiene tamano()
-    if (isla?.tamano && w > 0) { const k = Math.min(devicePixelRatio || 1, 2, 1920 / w); isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
+    // el motor dibuja en un búfer del tamaño de la caja en píxeles reales (factorDeDibujo: 2× con tope de 1920 de ancho, 1280 en pantallas táctiles; ?res=N lo fuerza); el simulador no tiene tamano()
+    if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }

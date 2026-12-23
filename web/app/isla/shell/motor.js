@@ -18,6 +18,12 @@ const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credential
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
 const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.(); return c; } catch { return null; } };
 
+// Cuántos píxeles de dibujo por píxel CSS pide la pantalla al motor. Original: 640×480 (16:9 ≈ 854×480). Con tope de 2× y 1920 de ancho un iPhone Pro Max
+// apaisado pedía ~1,7 Mpíxeles (5× el original): en pantallas táctiles el tope es 1280 de ancho. `?res=1` (o 0.75, 1.5…) fuerza el factor para comparar.
+export const factorDeDibujo = ({ dpr = 1, ancho, tactil = false, res = null }) =>
+  Math.min(res > 0 ? Math.min(res, 3) : Math.min(dpr || 1, 2), (tactil && !(res > 0) ? 1280 : 1920) / ancho);
+export const resDeLaUrl = () => +new URLSearchParams(globalThis.location?.search).get('res') || null;
+
 // El juego avisa guardados vacíos (archivo recién creado o a medias): al servidor no se mandan (respondería 400)
 export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
 
