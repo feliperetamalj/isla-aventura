@@ -52,7 +52,7 @@ const isla = await crearIsla({
   archivos,                      // NAND de la cuenta: { 'title/00010000/53555045/data/wiiparty.bin': bytes, 'shared2/menu/FaceLib/RFL_DB.dat': bytes }
   alGuardar,                     // (Uint8Array) => void: el juego dejó su guardado definitivo (en línea: solo con cuadros confirmados, isla-vm/isla-red)
   sesion, env,                   // solo pruebas: URL de un .wpin que reemplaza la entrada; WP_* extra
-  alEvento,                      // ({tipo, …}) => void: 'error' (más adelante 'escena', 'cargando', 'guardado')
+  alEvento,                      // ({tipo, …}) => void: 'error'; en Local, tras cada cuadro, 'nueva' y 'fin' {puesto} (eventos.js)
 });
 isla.entrada(asiento, muestra);        // asiento 0–3; muestra = Uint8Array(15) formato .wpin, o null = desconectado; vale desde el próximo cuadro
 await isla.cuadro({ dibujar });        // corre hasta el próximo retrace → {ms}; dibujar:false para los cuadros que el rollback re-simula
@@ -68,6 +68,15 @@ presente, 1 puntero válido, 2 movimiento válido). La arma isla-ctrl desde cada
 `archivos` se escriben en la NAND efectiva (`/nand/online/check/nand`, la del perfil canónico) después de `wp_iniciar` y antes del
 primer cuadro; `alGuardar` salta cuando cambia el inodo/mtime de `…/data/wiiparty.bin` (el juego escribe `/tmp/wiiparty.bin` y lo
 renombra). Pendiente (dueños): `estado()/cargarEstado()` para resync (isla-vm/isla-red).
+**Avisos de la partida local** (`recomp/eventos.js`, solo lecturas con `wp_leer`, MAPA § 6.2): `{tipo:'nueva'}` una vez cada vez que el
+tablero (mr001, modo Isla Aventura) entra a su introducción (tarea en estado 2 y ronda 0; también al reiniciar desde los resultados) y
+`{tipo:'fin', puesto:[4]}` una vez por partida con `clasificarIsla` (puesto por asiento, desde 1, empates compartidos). Los usa
+`shell/play.js` para el perfil. En línea los resultados van por la red (`net/`). Medido en Chrome GPU con el guion de Isla (wasm v4):
+`nueva` una sola vez en el cuadro 23 970 (mr001 enlazado ~23 800; la introducción dura hasta ~26 300), 225/225 huellas = nativo; la cadena
+de clasificarIsla (escena → +0x10) y la de la lista de módulos (finIsla de isla-vm) dan la misma tarea T. `fin` falta verlo con una partida
+entera (el guion no la termina). `isla.leer([[dirección, bytes]])` (solo pruebas) lee la memoria del juego; e2e: `ISLA_SONDA=k`.
+**Red:** el disco y los REL se leen con XHR síncronos de Emscripten; `recomp/reintentar.js` reintenta un corte de red, 408, 429 o 5xx hasta
+4 veces (esperas 100, 300, 800 y 2000 ms) y al final falla con «No se pudo leer <archivo>». Un 401/404 no se reintenta.
 
 Dueños: API por cuadro, guardar/restaurar y huella — isla-vm (`wasm_api.cpp`); `crearIsla`, trabajador, carga por REL, build y
 empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestras — isla-ctrl; pantalla, guardado, Mii — isla-shell; red — isla-red.

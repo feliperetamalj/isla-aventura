@@ -8,6 +8,8 @@ import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
 import { crearCacheAcotada } from './cache-acotada.js';
+import { conReintentos } from './reintentar.js';
+import { vigilarPartida, vigilarEscena } from './eventos.js';
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
@@ -18,8 +20,11 @@ let M = null;
 let entradaPtr = 0;
 let audioPtr = 0;
 let grabador = null;
+// un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
+if (globalThis.XMLHttpRequest) globalThis.XMLHttpRequest = conReintentos(XMLHttpRequest);
 const acotar = crearCacheAcotada();   // los trozos leídos del disco no crecen sin límite en una partida larga (isla-rend)
 let firmaGuardado = null;
+let vigilar = null;
 
 // el juego escribe /tmp/wiiparty.bin y lo renombra: cambia el inodo o la fecha del definitivo
 function firma() {
@@ -72,6 +77,7 @@ const acciones = {
       M.FS.writeFile(NAND + ruta, new Uint8Array(bytes));
     }
     firmaGuardado = firma();
+    vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
     entradaPtr = M._malloc(MUESTRA * 4);
     audioPtr = M._malloc(AUDIO_MAX * 4);
     return {};
@@ -87,6 +93,7 @@ const acciones = {
     const t = performance.now();
     M._wp_cuadro();
     const ms = performance.now() - t;
+    const eventos = vigilar();
     const pcm = audio();
     const transferir = pcm.map((p) => p.buffer);
     let guardado = null;
@@ -109,7 +116,7 @@ const acciones = {
       png = { w, h, rgba: rgba.buffer };          // RGBA de abajo hacia arriba
       transferir.push(rgba.buffer);
     }
-    return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, guardado, transferir };
+    return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, guardado, eventos, transferir };
   },
   tamano: ({ ancho, alto }) => {
     if (grabador) grabador.tamano(ancho, alto);
@@ -117,12 +124,22 @@ const acciones = {
     return {};
   },
   huella: () => ({ huella: huella() }),
+  leer: ({ pedidos }) => ({ valores: pedidos.map(([d, n]) => M._wp_leer(d, n)) }),   // pruebas: [[dirección, bytes]] → enteros
   guardar: () => ({ punto: M._wp_guardar() }),
   restaurar: ({ punto }) => { M._wp_restaurar(punto); return {}; },
   olvidarAntes: ({ punto }) => { M._wp_olvidar_antes(punto); return {}; },
 };
 // en línea (docs/isla/EN-LINEA.md): la red y su rollback corren aquí, sobre el juego síncrono; la página solo reenvía (net/enlinea.js)
 Object.assign(acciones, accionesRed(() => simWasm(M, { audio })));
+// en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
+const pasoRed = acciones['red.paso'];
+let escenaRed = null;
+acciones['red.paso'] = (d) => {
+  const r = pasoRed(d);
+  escenaRed ??= M._wp_leer ? vigilarEscena((a, n) => M._wp_leer(a, n)) : () => [];
+  r.eventos.push(...escenaRed());
+  return r;
+};
 
 onmessage = async ({ data }) => {
   try {

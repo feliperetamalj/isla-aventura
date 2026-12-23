@@ -26,7 +26,7 @@ export async function crearIsla({
   dibujo = 'auto',                // 'trabajador' | 'pagina' | 'auto' (?isla=dibujo-pagina fuerza 'pagina')
   archivos = {},                  // NAND de la cuenta: ruta → Uint8Array ('title/00010000/53555045/data/wiiparty.bin', 'shared2/menu/FaceLib/RFL_DB.dat')
   alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
-  alEvento = () => {},
+  alEvento = () => {},             // {tipo:'error'|'nueva'|'fin', …}
 } = {}) {
   const trabajador = new Worker(new URL('./trabajador.js', import.meta.url), { type: 'module' });
   const pendientes = new Map();
@@ -81,11 +81,13 @@ export async function crearIsla({
       const r = await llamar('cuadro', { entradas, dibujar, captura });
       if (salida && dibujar !== false) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
       if (r.guardado && alGuardar) alGuardar(new Uint8Array(r.guardado));
+      for (const ev of r.eventos) alEvento(ev);   // {tipo:'nueva'} y {tipo:'fin', puesto} de la partida local (eventos.js)
       return { ms: r.ms, png: r.png };
     },
     // tamaño del búfer de dibujo en píxeles (p. ej. el del lienzo en CSS × devicePixelRatio); el engine lo lee en cada cuadro
     tamano: (ancho, alto) => llamar('tamano', { ancho, alto }),
     huella: async () => (await llamar('huella')).huella,
+    leer: async (pedidos) => (await llamar('leer', { pedidos })).valores,   // solo pruebas: memoria del juego, big endian
     guardar: async () => (await llamar('guardar')).punto,
     restaurar: (punto) => llamar('restaurar', { punto }),
     olvidarAntes: (punto) => llamar('olvidarAntes', { punto }),
