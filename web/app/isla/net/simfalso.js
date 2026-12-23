@@ -59,6 +59,7 @@ export function crearSimFalso({ semilla = 1, humanos = N, rondas = TURNOS, tengo
     importar(b) { e = new Int32Array(b.slice().buffer, 0, LARGO); },
     cpu(s) { e[CPU + s] = 1; },
     falta() { const a = archivo(); return a && !tengo(a) ? a : null; },
+    tablero: () => e[FASE] !== 1,
     fin: () => (e[FASE] === 2 ? { puestos: [0, 1, 2, 3].sort((a, b) => e[POS + b] - e[POS + a] || a - b), pos: Array.from(e.subarray(POS, POS + N)) } : null),
     get cuadroActual() { return e[CUADRO]; },
     TAMANO,

@@ -9,7 +9,7 @@
 //   il.start (anfitrión), il.in {partida, d: [[f, hex], …]}, il.h {partida, f, h}, il.snap {partida}, il.pausa {partida, pausa},
 //   il.falta {partida, f}, il.listo {partida}, il.fin {partida, f, r}.
 // Servidor → cliente: il.state {sala}, il.pings, il.salas {salas, mia}, il.left, il.invited, il.start {partida, seed, startsAt, holgura, cada,
-//   humanos, asientos}, il.in {partida, s, d}, il.mov {partida, de, a}, il.cf {partida, f, a, l}, il.desvio {partida, f}, il.sube {partida},
+//   humanos, asientos}, il.in {partida, s, d}, il.mov {partida, de, a}, il.cf {partida, f, a, l, m}, il.desvio {partida, f}, il.sube {partida},
 //   il.snap {partida, f, regs, a, startsAt, pausa}, il.espera / il.vuelve / il.sale {partida, s}, il.pausa {partida, f, motivo, votos}, il.sigue {partida,
 //   startsAt}, il.fin {partida, motivo, resultado}.
 import crypto from 'node:crypto';
@@ -17,7 +17,7 @@ import { uniqueCode, normalizeCode, wsFail } from '../hub.js';
 import { fail, readBody } from '../http.js';
 import { parseMii } from '../auth.js';
 import { crearEstadisticasIsla } from './estadisticas.js';
-import { hexValido, NEUTRO } from '../../web/app/isla/net/rollback.js';
+import { hexValido, NEUTRO, quieto } from '../../web/app/isla/net/rollback.js';
 
 export const VISIBILITIES = ['friends', 'public', 'private'];
 export const MAX_JUGADORES = 4;
@@ -83,9 +83,9 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
       sala.frente++;
       if (sala.frente % HASH_CADA === 0) {
         const f = sala.frente - 1;
-        // a = por asiento, el cuadro original del último registro recibido; l = lo temprano que llegó el más temprano (reloj de la pantalla)
-        todos(sala, { t: 'il.cf', partida: sala.partida, f, a: sala.ack, l: sala.lead });
-        sala.lead = sala.ack.map(() => null);
+        // a = por asiento, el cuadro original del último registro recibido; l / m = lo temprano que llegó el más temprano / el más tarde
+        todos(sala, { t: 'il.cf', partida: sala.partida, f, a: sala.ack, l: sala.lead, m: sala.tarde });
+        sala.lead = sala.ack.map(() => null); sala.tarde = sala.ack.map(() => null);
         sala.huellas.set(f, new Map());
         if (sala.frente - (sala.foto?.f ?? 0) >= SUBIR_CADA && !sala.sube) pedirSubida(sala);
       }
@@ -108,18 +108,21 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     return rec;
   }
   const repartir = (sala, s, rec) => todos(sala, { t: 'il.in', partida: sala.partida, s, d: [rec] });
-  // asiento sin pantalla: el mismo paquete sin botones (queda quieto donde apuntaba)
+  // los registros ya repartidos valen igual en todas las pantallas: el quieto o el relevo van después del último (si no, uno futuro
+  // reactivaría el canal; isla-re-astra 22-12 18:05)
+  const trasUltimo = (sala, s) => Math.max(sala.frente, sala.regs[s][sala.regs[s].length - 1][0] + 1);
+  // asiento sin pantalla: sin botones ni movimiento (el motor pone el mando en reposo), queda donde apuntaba
   function aquietar(sala, s) {
-    const r = vigente(sala.regs[s], sala.frente);
-    if (!r || r[1] === 'cpu') return;
-    const quieto = '00000000' + r[1].slice(8);
-    if (quieto !== r[1]) repartir(sala, s, aceptar(sala, s, [sala.frente, quieto]));
+    const r = sala.regs[s][sala.regs[s].length - 1];
+    if (r[1] === 'cpu') return;
+    const q = quieto(r[1]);
+    if (q !== r[1]) repartir(sala, s, aceptar(sala, s, [trasUltimo(sala, s), q]));
   }
-  // abandono: la CPU del juego toma el asiento desde el frente (el juego lo hace como su «Juego automático», MAPA.md § 7)
+  // abandono: la CPU del juego toma el asiento tras su último registro (el juego lo hace como su «Juego automático», MAPA.md § 7)
   function aCpu(sala, s) {
     if (sala.cpu.has(s)) return;
     sala.cpu.add(s);
-    repartir(sala, s, aceptar(sala, s, [sala.frente, 'cpu']));
+    repartir(sala, s, aceptar(sala, s, [trasUltimo(sala, s), 'cpu']));
     todos(sala, { t: 'il.sale', partida: sala.partida, s });
     sala.esperan.delete(s);
   }
@@ -297,7 +300,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.humanos = h;
     sala.asientos = Array.from({ length: MAX_JUGADORES }, (_, k) => (k < h ? { userId: sala.jugadores[k].userId, username: sala.jugadores[k].username, name: sala.jugadores[k].name, mii: sala.jugadores[k].mii } : { cpu: true }));
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
-    sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
+    sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set();
     sala.foto = null; sala.sube = null; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
@@ -322,6 +325,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
       if (!Array.isArray(r) || r.length !== 2 || !Number.isInteger(r[0]) || r[0] < 0 || !hexValido(r[1])) continue;
       sala.ack[me.seat] = r[0];
       sala.lead[me.seat] = Math.max(sala.lead[me.seat] ?? -Infinity, r[0] - sala.frente);
+      sala.tarde[me.seat] = Math.min(sala.tarde[me.seat] ?? Infinity, r[0] - sala.frente);
       d.push(aceptar(sala, me.seat, r, me));
     }
     if (d.length) todos(sala, { t: 'il.in', partida: sala.partida, s: me.seat, d }, me);

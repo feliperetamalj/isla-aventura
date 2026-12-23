@@ -9,6 +9,21 @@ export const N = 4;
 // paquete quieto: sin botones ni puntero, presente (bandera 0x80)
 export const NEUTRO = '00'.repeat(TAMANO - 1) + '80';
 export const hexValido = (h) => typeof h === 'string' && h.length === 2 * TAMANO && /^[0-9a-f]+$/.test(h);
+// sin botones ni movimiento (el Wii Remote emulado pone su reposo, wiimote.cpp), el puntero donde estaba: asiento cortado o pantalla quieta
+export const quieto = (h) => '00000000' + h.slice(8, 16) + '0'.repeat(12) + (parseInt(h.slice(28), 16) & ~2).toString(16).padStart(2, '0');
+// a la resolución que el juego distingue (sin cambiar lo que ve): el Wii Remote emulado convierte el puntero en puntos de la cámara IR con
+// round(512 − x·225,5) / round(486 + y·225,5) y el acelerómetro en cuentas round(512 + a·104) de 0 a 1023 (wiimote.cpp). Menos cambios
+// que viajan y que predecir. Modifica b (15 bytes de muestra.js) y lo devuelve
+const lround = (v) => Math.sign(v) * Math.round(Math.abs(v));   // std::lround: los empates se alejan del cero
+const fijo = (v, escala) => Math.max(-32768, Math.min(32767, Math.floor(v * escala + 0.5)));   // como muestra.js (to_fixed)
+export function cuantizar(b) {
+  const d = new DataView(b.buffer, b.byteOffset, TAMANO), f = Math.fround;
+  const x = lround(f(512 - f(f(d.getInt16(4, true) / 16384) * 225.5))), y = lround(f(f(384 + f(f(d.getInt16(6, true) / 16384) * 225.5)) + 102));
+  d.setInt16(4, fijo((512 - x) / 225.5, 16384), true);
+  d.setInt16(6, fijo((y - 486) / 225.5, 16384), true);
+  for (const o of [8, 10, 12]) d.setInt16(o, fijo((Math.max(0, Math.min(1023, lround(512 + (d.getInt16(o, true) / 4096) * 104))) - 512) / 104, 4096), true);
+  return b;
+}
 const bytes = (h) => { const b = new Uint8Array(TAMANO); for (let i = 0; i < TAMANO; i++) b[i] = parseInt(h.substr(2 * i, 2), 16); return b; };
 
 // humanos = asientos 0…humanos−1 con persona (los demás: CPU del juego, canal sin mando). cadaHash debe ser múltiplo de cadaSnap: la

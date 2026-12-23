@@ -22,8 +22,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 | `fin()` | resultado de la partida (JSON corto) cuando el juego terminó, o `null`. Con el wasm (`net/simwasm.js`, `clasificarIsla`): en el estado 22 de los resultados de `mr001` (MAPA § 5.1 y «Ejemplo de lectura», isla-re-astra) `{ orden, puesto, distancia }`; queda pegado al estado (va en `guardar`/`restaurar`) |
 
 ## Cómo funciona
-- **Entradas**: cada pantalla registra la suya para el cuadro presente + `RETRASO` (2), **solo si cambió**, como `[f, hex]` (los 15
-  bytes en hexadecimal). El servidor la pone en su cuadro final (si ese ya está cerrado, el siguiente libre; `il.mov` al dueño) y la
+- **Entradas**: cada pantalla registra la suya para el cuadro presente + `R` (retardo de entrada, adaptativo: § Costo), **solo si
+  cambió**, como `[f, hex]` (los 15 bytes en hexadecimal, con puntero y acelerómetro cuantizados sin pérdida: § Costo). El servidor la pone en su cuadro final (si ese ya está cerrado, el siguiente libre; `il.mov` al dueño) y la
   reparte en el acto. Las demás predicen repitiendo la última entrada y corrigen con rollback.
 - **Frente**: el servidor cierra los cuadros a la hora del reloj − `HOLGURA` (8 cuadros); lo cerrado ya no cambia. Cada 30 cuadros
   manda `il.cf {f, a, l}` (acuse por asiento y lo temprano que llegó la entrada más temprana).
@@ -44,13 +44,18 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).
 - **Pausa** (entre turnos): `il.pausa {pausa: true|false}`; la del anfitrión vale sola, la de los demás por mayoría. Mismo mecanismo
   que la carga. La pantalla decide si el juego está entre turnos antes de ofrecerla.
-- **Corte**: el asiento queda quieto (su último paquete sin botones) y tiene **60 s** para volver (`il.snap`); si no, abandono.
-- **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` en el frente → todas las pantallas llaman `sim.cpu(s)` en ese
-  mismo cuadro. La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`.
+- **Corte**: el asiento queda quieto (su último paquete sin botones, acelerómetro en 0 y sin la bandera de movimiento: el Wii Remote
+  emulado pone su reposo, `wiimote.cpp`; el puntero queda donde estaba) y tiene **60 s** para volver (`il.snap`); si no, abandono.
+- **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` → todas las pantallas llaman `sim.cpu(s)` en ese mismo cuadro.
+  El quieto y el relevo van **después del último registro ya repartido** del asiento (si no, uno futuro, p. ej. A + 3,5 g, reactivaba
+  el canal; isla-re-astra 22-12 18:05). La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`.
 - **Final**: el rollback guarda con cada huella el resultado de ese cuadro (`sim.fin()`, se recalcula al rehacer) y la pantalla manda
   `il.fin {f, r}` con el de la primera huella avalada que lo tenga (nunca el de un cuadro predicho: un rollback podía cambiar el ganador,
   isla-re-astra 23-12, `pipeline/isla/estudio/probar_fin.mjs`); el servidor lo da por
-  bueno (y llama `alTerminar`, para logros y estadísticas) cuando todas las conectadas mandaron el mismo resultado.
+  bueno (y llama `alTerminar`, para logros y estadísticas) cuando todas las conectadas mandaron el mismo resultado. El consenso se
+  revisa también cuando alguien se va o se corta (si no, quien faltaba por votar dejaba la sala en partida para siempre), y el
+  resultado ya visto viaja en la cabecera de la instantánea (`simWasm.exportar`: 16 bytes + JSON), para que quien vuelve después del
+  estado 22 también vote.
 - **Reloj de pared del servidor**: el frente usa `Date.now()`; si salta (el WSL del Asus lo corrige de golpe ~1,2 s), las pantallas
   (reloj monótono) quedan adelantadas y la calibración las trae de vuelta en un `il.cf`. El límite de 120 mensajes por segundo del
   hub (`server/hub.js`) medía su ventana con el reloj de pared: tras un salto atrás no se reiniciaba en ~2 s y **descartaba
@@ -92,10 +97,50 @@ red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
   `red: (tipo, datos) => llamar('red.' + tipo, datos)` alimentando la salida de audio con `pcm`; `shell/play.js` → `islaEnLinea` si
   `params.enLinea`; `shell/menu.js` → «En línea» con `?isla=enlinea`; `shell/simulada.js` → devolver `{ sim, dibujar }`.
 
+## Costo del rollback (23-12)
+isla-vm midió (22-12 22:16) que con entrada analógica la predicción falla siempre y se rehacían ~5,5 cuadros por cuadro: no cabe en el
+iPhone (3–4 cuadros del juego por cuadro, isla-rend). Cada registro ajeno que llega `t` cuadros tarde cuesta `t` cuadros rehechos (más
+lo que haya hasta el punto de rollback anterior). Cuatro cambios en `net/red.js`:
+1. **Adelanto mínimo.** La calibración del reloj (la de Tanques) dejaba a la pantalla en cualquier punto de una franja de `R + H`
+   (~10) cuadros: cada cuadro de adelanto de más es un cuadro rehecho por cada registro ajeno. Ahora el servidor manda en `il.cf`
+   también `m` (lo más tarde que llegó un registro de cada asiento en la ventana) y la pantalla va lo más atrás que puede: el registro
+   más tardío llega `MARGEN` (2) cuadros antes del frente (si llega tarde, se adelanta en el acto; si sobra más de 3 en 4 ventanas, se
+   atrasa).
+2. **Retardo de entrada adaptativo** (como Boxeo y Básquet, pero medido): con el adelanto mínimo, un registro ajeno llega a una
+   pantalla `≈ 2·ida − R` cuadros tarde (solo depende de la ida de ESA pantalla y de su `R`). Cada pantalla mide esa tardanza (p75 de
+   los registros ajenos) y ajusta su `R` para dejarla en el **objetivo**: 2 en los minijuegos (rollback barato) y **0 en el tablero**
+   (por turnos: lockstep con retardo por ping; el rollback queda solo de red de seguridad). `R` entre 2 y 12 (200 ms) en minijuegos y
+   20 en el tablero; al cambiar `R` la pantalla se corre lo mismo (el registro propio sigue cayendo en el mismo cuadro del servidor:
+   ningún registro movido). `sim.tablero()`: en el wasm, la escena activa no es un `mg…` (`net/simwasm.js`, `escena()`).
+3. **Cuantización sin pérdida** (`cuantizar` en `net/rollback.js`): puntero y acelerómetro viajan (y se predicen) a la resolución que
+   el Wii Remote emulado del runtime realmente usa: puntos de la cámara IR `lround(512 − x·225,5)` / `lround(486 + y·225,5)` y cuentas
+   del acelerómetro `lround(512 + a·104)` de 0 a 1023 (`wiimote.cpp`). Comprobado con 300 000 muestras al azar: los mismos puntos IR
+   visibles y las mismas cuentas que sin cuantizar (el juego ve exactamente lo mismo), y es idempotente. La entrada propia también
+   entra cuantizada (es el mismo registro), así que todas las pantallas usan la misma muestra.
+4. **Rehacer sin dibujar**: `simWasm.cuadro(entradas, rehecho)` llama `wp_dibujar(0)` en los cuadros rehechos (solo se dibuja y suena
+   el último).
+Además, un **punto de rollback cada 2 cuadros** (antes 5: el rollback vuelve al punto anterior a la tardanza, en promedio
+`(cadaSnap − 1)/2` cuadros de más) y la ventana de puntos baja de 180 a 120 cuadros (2 s: lo más viejo que se exporta es la última
+huella avalada, ~30–60 cuadros atrás). Con un punto por cuadro baja ~0,4 más; decidir con la memoria del wasm en el A18 (isla-rend).
+
+Medido (`ISLA_RED_MEDIR=1 node --test --test-name-pattern=medir server/isla/red.test.js`; 4 pantallas, simulador falso con 3 rondas,
+bot con puntero y acelerómetro que cambian en cada cuadro = el peor caso; ida ± 10 ms de vaivén; promedio de las 4 pantallas):
+
+| Ida | Antes (R = 2, punto cada 5) | Ahora (por omisión) | Tablero | Minijuegos | R | Punto cada cuadro |
+|---|---|---|---|---|---|---|
+| 10 ms | 2,14 | **0,97** | 0,22 | 1,06 | 5 | 0,65 |
+| 30 ms | 4,93 | **2,31** | 0,67 | 2,50 | 7 | 1,87 |
+| 60 ms | 8,31 | **1,97** | 1,30 | 2,05 | 11 | 1,54 |
+| 100 ms | 12,95 | **1,84** | 2,09 | 1,81 | 16 | 1,39 |
+
+(cuadros rehechos por cuadro simulado; R al final, en el tablero; 0 registros movidos y 0 desvíos en todas). Lo que queda en el
+tablero es el comienzo de la partida (R arranca en 2 y sube en la primera ventana); después las tardanzas del tablero quedan en −1/−2
+(nada que rehacer). Solo con el adelanto mínimo y el retardo ya baja a 3,4–3,9; la cuantización casi no cambia este bot (cambia de
+verdad en cada cuadro), sí con el ruido fino de los sensores del teléfono. Barrido `ISLA_RED_SEMILLAS=1-40`: 40/40 sin fallas.
+**El precio:** el retardo de entrada de cada pantalla ≈ su ida y vuelta (p. ej. 100 ms de ida → ~200 ms en los minijuegos).
+
 ## Pendiente
-- Tablero: lockstep con retraso fijo en vez de rollback si el rollback del wasm cuesta mucho (decidir con los números de isla-vm:
-  costo de `state::mark/rewind` y ms por cuadro rehecho). Hoy: rollback en todo, `RETRASO` 2.
-- Enchufar el adaptador del wasm (isla-vm/isla-recomp) y repetir el e2e con el juego de verdad; medir `exportar` y el rollback en el A18.
+- Medir en el A18 (`neo-iphone`) el wasm con la red: ms por cuadro con rollback y memoria de los puntos (punto cada 2 o cada 1).
 
 ## Mediciones
 (`server/isla/red.test.js`, simulador falso, tiempo virtual; ver la bitácora para el barrido `ISLA_RED_SEMILLAS=1-40`)

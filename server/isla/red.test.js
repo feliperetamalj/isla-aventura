@@ -15,13 +15,13 @@ import { crearRedIsla } from '../../web/app/isla/net/red.js';
 import { islaEnLinea } from '../../web/app/isla/net/enlinea.js';
 import { accionesRed } from '../../web/app/isla/net/trabajadorRed.js';
 import { crearSimFalso } from '../../web/app/isla/net/simfalso.js';
-import { empaquetar } from '../../web/app/isla/input/muestra.js';
+import { empaquetar, desempaquetar } from '../../web/app/isla/input/muestra.js';
 import { crearRng } from '../../web/app/tanques/sim/rng.js';
 
 // n personas (el resto CPU); red = { ms, jitter, perdida (‰ de mensajes que se retransmiten), desfase, tirones };
 // corte = [ms, duración] de la pantalla 1; abandono = ms en que la pantalla n−1 sale; pausa = [ms, duración] (la pide el anfitrión);
 // carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1
-export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, puente = [], rondas = 3, maxS = 240 } = {}) {
+export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -105,7 +105,7 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
         p.red = acc.red;
         Object.assign(p, { paso: () => { p.motor.entrada(yo, bot(p, p.red.rb.cuadro + 2)); p.motor.cuadro(); }, pausa: (q) => p.motor.pausa(q), salir: () => p.motor.cerrar() });
       } else {
-        p.red = crearRedIsla({ ws: p.ws, start: st, yo, sim: p.sim, entrada: (f) => bot(p, f), transporte: p.transporte, now: () => p.ws.now() });
+        p.red = crearRedIsla({ ws: p.ws, start: st, yo, sim: p.sim, entrada: (f) => bot(p, f), transporte: p.transporte, now: () => p.ws.now(), ...opciones });
         Object.assign(p, { paso: () => p.red.paso(), pausa: (q) => p.red.pausa(q), salir: () => p.red.salir() });
       }
       p.red.on('aviso', (a) => p.avisos.push(a.tipo));
@@ -158,6 +158,22 @@ const casos = [
 const barrido = process.env.ISLA_RED_SEMILLAS?.split('-').map(Number);
 if (barrido) for (let s = barrido[0]; s <= barrido[1]; s++) casos.push({ nombre: `semilla ${s}`, semilla: s, n: 1 + (s % 4), ms: 40 + (s % 4) * 30, jitter: 10 + (s % 3) * 20, perdida: (s % 3) * 15, desfase: (s % 5) * 200, tirones: (s % 3) * 3, corte: s % 4 === 0 ? [5000, 3000] : null, carga: s % 5 === 0 ? 2000 : 0 });
 
+// ISLA_RED_MEDIR=1: cuadros rehechos por cuadro simulado (lo que cuesta el rollback con el juego: cada uno es un cuadro del wasm) según la
+// latencia y los ajustes de red.js, con el bot de puntero y acelerómetro que cambian en cada cuadro (docs/isla/EN-LINEA.md § Costo)
+if (process.env.ISLA_RED_MEDIR) test('medir el costo del rollback', async () => {
+  const ajustes = { antes: { adaptar: false, cuantiza: false, cadaSnap: 5, maxAtras: 180 }, adaptar: { cuantiza: false, cadaSnap: 5 }, 'adaptar+cuantizar': { cadaSnap: 5 },
+    'adaptar+cuantizar, punto cada 2 (omisión)': {}, 'adaptar+cuantizar, punto cada cuadro': { cadaSnap: 1 } };
+  const filas = [];
+  for (const ms of [10, 30, 60, 100]) for (const [nombre, opciones] of Object.entries(ajustes)) {
+    const { pantallas, srv } = await partidaVirtual({ semilla: 21, ms, jitter: 10, opciones });
+    const r = pantallas.map((p) => p.red.rb.stats.cuadrosRehechos / p.red.rb.cuadro);
+    const modo = (m) => { const [c, h] = pantallas.reduce((a, p) => { const x = p.red.dbg.costo[m] ?? [0, 0]; return [a[0] + x[0], a[1] + x[1]]; }, [0, 0]); return c ? +(h / c).toFixed(2) : null; };
+    filas.push({ ida: `${ms}±10 ms`, ajustes: nombre, rehechosPorCuadro: +(r.reduce((a, b) => a + b, 0) / r.length).toFixed(2), peor: +Math.max(...r).toFixed(2), tablero: modo('tablero'), minijuego: modo('minijuego'),
+      retraso: pantallas.map((p) => p.red.dbg.retraso).join('/'), movidos: pantallas.reduce((a, p) => a + p.red.dbg.movidos, 0), desvios: srv.desvios, fin: pantallas.every((p) => p.fin?.motivo === 'fin') });
+  }
+  console.table(filas);
+});
+
 for (const c of casos) {
   test(`isla en línea de punta a punta (virtual): ${c.nombre}`, async () => {
     const { pantallas, todas, srv, fines } = await partidaVirtual(c);
@@ -177,23 +193,50 @@ for (const c of casos) {
   });
 }
 
+// sala de dos personas sobre el servidor real, con hub falso y reloj a mano (sin pantallas)
+function salaDeDos() {
+  let t = 1_000_000;
+  const handlers = new Map(), hooks = { close: [] }, fines = [];
+  const hub = { on: (k, fn) => handlers.set(k, fn), send: () => {}, allow: () => true, profileOf: (id) => ({ username: `u${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [] };
+  const isla = createIslaSalas({ hub, db: { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 1 }) }) }, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
+  const [a, b] = [1, 2].map((userId) => ({ userId, ws: { open: true } }));
+  const m = (tipo, conn, msg = {}) => handlers.get(tipo)(conn, msg);
+  m('il.create', a, { visibility: 'private' });
+  const code = isla.roomOf(1);
+  m('il.join', b, { code }); m('il.ready', b); m('il.start', a);
+  const sala = isla.sala(code);
+  const ir = (f) => { t = sala.startsAt + (f + 8.5) * DT; isla.avanzar(code); };
+  return { a, b, m, sala, ir, fines, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
+}
+
 // isla-re-astra 23-12 04:54: si quienes faltan por votar el final se van o se cortan DESPUÉS del voto de las demás, la sala cierra igual
 for (const corte of [false, true]) {
   test(`el final cierra si la que faltaba por votar ${corte ? 'se corta' : 'se va'} después del voto`, () => {
-    let t = 1_000_000;
-    const handlers = new Map(), hooks = { close: [] }, fines = [];
-    const hub = { on: (k, fn) => handlers.set(k, fn), send: () => {}, allow: () => true, profileOf: (id) => ({ username: `u${id}` }), broadcastPresence: () => {}, notify: () => 0, hooks, screensOf: () => [] };
-    const isla = createIslaSalas({ hub, db: { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 1 }) }) }, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
-    const [a, b] = [1, 2].map((userId) => ({ userId, ws: { open: true } }));
-    handlers.get('il.create')(a, { visibility: 'private' });
-    const code = isla.roomOf(1);
-    handlers.get('il.join')(b, { code }); handlers.get('il.ready')(b, {}); handlers.get('il.start')(a);
-    const sala = isla.sala(code);
-    t = sala.startsAt + 100 * DT; isla.avanzar(code);
-    handlers.get('il.fin')(a, { partida: sala.partida, f: 59, r: { puestos: [0, 1, 2, 3] } });
+    const { a, b, m, sala, ir, fines, cortar } = salaDeDos();
+    ir(100);
+    m('il.fin', a, { partida: sala.partida, f: 59, r: { puestos: [0, 1, 2, 3] } });
     assert.equal(sala.status, 'playing', 'falta el voto de la otra');
-    if (corte) for (const fn of hooks.close) fn(b); else handlers.get('il.leave')(b);
+    if (corte) cortar(b); else m('il.leave', b);
     assert.equal(sala.status, 'lobby');
     assert.deepEqual(fines, [{ puestos: [0, 1, 2, 3] }]);
+  });
+}
+
+// isla-re-astra 22-12 18:05: cortarse o irse en medio de un gesto (A + 3,5 g ya repartido para cuadros futuros) no deja el canal activo
+for (const corte of [false, true]) {
+  test(`${corte ? 'corte' : 'abandono'} con un gesto ya repartido para cuadros futuros: el canal no se reactiva`, () => {
+    const { b, m, sala, ir, cortar } = salaDeDos();
+    ir(3);
+    const gesto = Buffer.from(empaquetar({ buttons: 0x800, pointer_valid: true, pointer_x: 0.25, pointer_y: -0.1, motion_valid: true, accel: [0, 0, 3.5] })).toString('hex');
+    m('il.in', b, { partida: sala.partida, d: [[sala.frente + 2, gesto], [sala.frente + 3, gesto]] });
+    if (corte) cortar(b); else m('il.leave', b);
+    const regs = sala.regs[1], ultimo = regs[regs.length - 1];
+    assert.ok(regs.every((r) => r === ultimo || r[0] < ultimo[0]), `nada después del ${corte ? 'quieto' : 'relevo'}: ${JSON.stringify(regs)}`);
+    if (!corte) { assert.equal(ultimo[1], 'cpu'); return; }
+    const q = desempaquetar(Uint8Array.from(Buffer.from(ultimo[1], 'hex')));
+    assert.equal(q.buttons, 0);
+    assert.equal(q.motion_valid, false, 'reposo: sin movimiento válido');
+    assert.deepEqual(q.accel, [0, 0, 0]);
+    assert.ok(q.pointer_valid && q.pointer_x === 0.25, 'el puntero se queda donde estaba');
   });
 }

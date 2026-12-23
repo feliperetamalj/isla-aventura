@@ -14,17 +14,22 @@ const QUIETO = Uint8Array.from({ length: MUESTRA }, (_, i) => (i === MUESTRA - 1
 const ESCENA = 0x802f5d9c, MODO = 0x80231d6c;
 const enMemoria = (p) => (p >= 0x80000000 && p < 0x81800000) || (p >= 0x90000000 && p < 0x94000000);
 
+// nombre de la escena activa (el del REL: «mr001» el tablero, «mgNNN» los minijuegos) o '' si no hay
+export function escena(leer) {
+  const N = enMemoria(ESCENA) ? leer(ESCENA, 4) >>> 0 : 0;
+  if (!enMemoria(N)) return '';
+  const largo = leer(N + 4, 1);
+  if (largo & 0x80 || !(largo & 0x7f) || (largo & 0x7f) > 16) return '';
+  return String.fromCharCode(...Array.from({ length: largo & 0x7f }, (_, i) => leer(N + 5 + i, 1)));
+}
+
 // → { orden, puesto, distancia } (asientos 0…3; puesto desde 1, empates compartidos) o null si el juego no está en los resultados
 export function clasificarIsla(leer) {
   const u32 = (p) => leer(p, 4) >>> 0;
   const ptr = (p) => { if (!enMemoria(p)) return 0; const v = u32(p); return enMemoria(v) ? v : 0; };
   if (u32(MODO) !== 0) return null;
-  const N = ptr(ESCENA);
-  if (!N) return null;
-  const largo = leer(N + 4, 1);
-  if (largo & 0x80 || (largo & 0x7f) !== 5) return null;
-  if (String.fromCharCode(...[0, 1, 2, 3, 4].map((i) => leer(N + 5 + i, 1))) !== 'mr001') return null;
-  const O = ptr(N), BSS = O && ptr(O + 0x10), S = BSS && ptr(BSS + 0x14), T = S && ptr(S + 0x1c8);
+  if (escena(leer) !== 'mr001') return null;
+  const O = ptr(ptr(ESCENA)), BSS = O && ptr(O + 0x10), S = BSS && ptr(BSS + 0x14), T = S && ptr(S + 0x1c8);
   if (!T || u32(T + 0x1bc) !== 22) return null;
   const B = ptr(T + 0x1d4), G = B && ptr(B + 0x98);
   if (!G || leer(B + 0xe8, 1) !== 1) return null;
@@ -93,6 +98,8 @@ export function simWasm(M, { audio = () => [] } = {}) {
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // el disco se lee con XHR síncrono en el trabajador: una pantalla lenta se atrasa y se pone al día
     fin: () => resultado,
+    // por turnos (la red pide lockstep): todo lo que no es un minijuego
+    tablero: () => !escena((d, n) => M._wp_leer(d, n)).startsWith('mg'),
     get cuadroActual() { return f; },
   };
 }
