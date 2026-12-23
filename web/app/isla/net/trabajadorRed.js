@@ -20,7 +20,7 @@ export function accionesRed(crearSim, { transporte, ahora = () => performance.ti
   };
   const respuesta = () => {
     const pcm = sim?.sonido?.() ?? [];
-    return { salida: salida.splice(0), eventos: eventos.splice(0), pcm, cuadro: red?.rb.cuadro ?? 0, transferir: pcm.map((p) => p.buffer) };
+    return { salida: salida.splice(0), eventos: eventos.splice(0), pcm, tasa: sim?.tasa?.(), cuadro: red?.rb.cuadro ?? 0, transferir: pcm.map((p) => p.buffer) };
   };
   return {
     get red() { return red; },   // pruebas

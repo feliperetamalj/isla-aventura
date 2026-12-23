@@ -32,18 +32,34 @@ test('cada persona con Mii ocupa un registro, en orden; la CPU y quien no tiene 
   assert.ok(registro(r.bytes, 2).every((x) => x === 0), 'sin registro de más');
 });
 
-test('el registro es el CharData del sitio, con id «de consola» único y el id de sistema del recompilado', () => {
-  const a = mii(3, 'Igual');
-  const r = baseMiis([persona(a), persona(a)]);   // el mismo Mii en dos asientos
-  const [r0, r1] = [registro(r.bytes, 0), registro(r.bytes, 1)];
-  const id = (x) => ((x[0x18] << 24) | (x[0x19] << 16) | (x[0x1a] << 8) | x[0x1b]) >>> 0;
-  assert.ok(id(r0) >>> 31 === 1 && id(r1) >>> 31 === 1, 'bit 31: creado en la consola');
-  assert.notEqual(id(r0), id(r1));
-  assert.deepEqual([...r0.subarray(0x1c, 0x20)], [5, 3, 4, 5]);
-  // fuera de los 8 bytes de id, el registro es el CharData tal cual
-  const base = encodeCharData(miiFromJSON(a));
+test('el registro es el CharData del sitio con el bit «creado en la consola»; la identidad (8 bytes) no se mezcla con nada', () => {
+  const a = mii(3, 'Ana');
+  const r = baseMiis([persona(a)]);
+  const r0 = registro(r.bytes, 0), base = encodeCharData(miiFromJSON(a));
+  assert.equal(r0[0x18] >>> 7, 1, 'bit 31 del id: creado en la consola');
+  assert.deepEqual([...r0.subarray(0x19, 0x20)], [...base.subarray(0x19, 0x20)], 'el resto del id y el id de sistema son los del Mii');
   assert.deepEqual([...r0.subarray(0, 0x18)], [...base.subarray(0, 0x18)]);
   assert.deepEqual([...r0.subarray(0x20)], [...base.subarray(0x20)]);
+});
+
+test('la identidad es estable: no cambia con el orden de los asientos ni con quién más juega (dos Mii creados en los mismos 4 s)', () => {
+  const a = mii(5, 'Ana'), b = mii(6, 'Beto');
+  // mismo id de creación (mismo tick de 4 s), distinto id de sistema, como los que crea el editor del sitio
+  const igualId = (m, sys) => ({ ...m, createId: `80123456${sys}` });
+  const A = igualId(a, '01020304'), B = igualId(b, '0a0b0c0d');
+  const ident = (r, i) => Buffer.from(registro(r.bytes, r.slots[i]).subarray(0x18, 0x20)).toString('hex');
+  const ab = baseMiis([persona(A), persona(B)]), ba = baseMiis([persona(B), persona(A)]), soloB = baseMiis([cpu, persona(B)]);
+  assert.notEqual(ident(ab, 0), ident(ab, 1));
+  assert.equal(ident(ab, 0), ident(ba, 1), 'A es la misma persona en cualquier asiento');
+  assert.equal(ident(ab, 1), ident(ba, 0), 'B también');
+  assert.equal(ident(ab, 1), ident(soloB, 1), 'B es la misma con o sin A en la partida');
+});
+
+test('el mismo Mii en dos asientos es una sola persona: un registro compartido', () => {
+  const a = mii(3, 'Igual');
+  const r = baseMiis([persona(a), persona(a)]);
+  assert.deepEqual(r.slots, [0, 0]);
+  assert.ok(registro(r.bytes, 1).every((x) => x === 0));
 });
 
 test('es determinista y un Mii dañado no tumba la partida', () => {

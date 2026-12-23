@@ -49,6 +49,8 @@ const isla = await crearIsla({
   idioma: 'es',                  // idioma de la consola; siempre español en el sitio
   canvas,                        // HTMLCanvasElement: se transfiere al trabajador (OffscreenCanvas, WebGL2); null = sin imagen
   sonido,                        // AudioContext (creado con un gesto; web/app/isla/audio/salida.js); null = en silencio
+  archivos,                      // NAND de la cuenta: { 'title/00010000/53555045/data/wiiparty.bin': bytes, 'shared2/menu/FaceLib/RFL_DB.dat': bytes }
+  alGuardar,                     // (Uint8Array) => void: el juego dejó su guardado definitivo (en línea: solo con cuadros confirmados, isla-vm/isla-red)
   sesion, env,                   // solo pruebas: URL de un .wpin que reemplaza la entrada; WP_* extra
   alEvento,                      // ({tipo, …}) => void: 'error' (más adelante 'escena', 'cargando', 'guardado')
 });
@@ -63,18 +65,25 @@ el lector de dispositivos del runtime. **Muestra (15 B, little endian)**, la mis
 botones (A 0x800, B 0x400, 1 0x200, 2 0x100, + 0x10, − 0x1000, HOME 0x8000, cruceta izq 1 / der 2 / abajo 4 / arriba 8; gestos
 0x10000–0x800000), i16 puntero x/y (−1..1 × 16384, y hacia abajo), i16 acelerómetro x/y/z (× 4096, en g), u8 banderas (0x80
 presente, 1 puntero válido, 2 movimiento válido). La arma isla-ctrl desde cada control.
-Pendiente (dueños): guardado y Mii de la cuenta en la NAND (isla-shell + isla-vm); `estado()/cargarEstado()` para resync (isla-vm/isla-red).
+`archivos` se escriben en la NAND efectiva (`/nand/online/check/nand`, la del perfil canónico) después de `wp_iniciar` y antes del
+primer cuadro; `alGuardar` salta cuando cambia el inodo/mtime de `…/data/wiiparty.bin` (el juego escribe `/tmp/wiiparty.bin` y lo
+renombra). Pendiente (dueños): `estado()/cargarEstado()` para resync (isla-vm/isla-red).
 
 Dueños: API por cuadro, guardar/restaurar y huella — isla-vm (`wasm_api.cpp`); `crearIsla`, trabajador, carga por REL, build y
 empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestras — isla-ctrl; pantalla, guardado, Mii — isla-shell; red — isla-red.
 
 ## H2 · el juego en el navegador (u-web)
-- Build: `pipeline/isla/recomp/web/compilar-web.sh` sobre el árbol rama isla-wasm (0001–0006) + isla-vm (fibras/1, estado/2–5) +
+- Build: `web/armar-arbol.sh` (arma el árbol con los parches del repo en orden; verificado: reproduce el compilado) +
+  `web/compilar-web.sh`. Árbol = rama isla-wasm (0001–0006) + isla-vm (fibras/1, estado/2–5) +
   isla-gx (gl/0003) + isla-sonido (audio/0001) + 0007 (wp_entrada y arreglos) + isla-rend (rend/1-memoria-fija), en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
-- **Instalado en el Pro** (`~/wsr/isla/instalar-pro.sh`, SHA256SUMS verificado): `assets/isla/recomp/` (118 archivos) y `assets/isla/disco/`
-  (6078: disco entero + manifiesto.json; falta recortarlo a lo que usa Isla).
+- **Instalado en el Pro** (`web/empaquetar.sh` + `~/wsr/isla/instalar-pro.sh`, SHA256SUMS verificado), recortado a lo que usa Isla
+  según `pipeline/isla/estudio/catalogo.py` (isla-re-astra; DOL, REL y FST): `assets/isla/recomp/` = principal + **62 REL** (349 MB) y
+  `assets/isla/disco/` = **4359 archivos** (763 MB) + manifiesto.json. Probado antes de instalar: guion de 30 000 cuadros en Chrome GPU
+  con esos paquetes, **223/223 huellas = nativo**, sin 404 (tablero, minijuegos y resultados «Suerte pirotécnica»).
+- Guardado y Mii: parche 0008 `WP_NAND_SEMILLA` (probado en nativo: el juego carga el guardado sembrado); falta el lado JS
+  (`crearIsla({ archivos, alGuardar })`).
 - Prueba: `scripts/e2e-isla-recomp.mjs` (servidor local; la huella es la del retrace que escribe el runtime, igual que el nativo).
   Guion en español 1800 cuadros (intro → Keko Torro): **huellas = nativo 15/15 en Chrome con GPU (Windows, `CHROME=~/wsr/chrome-win.mjs`),
   en Chromium de Playwright y en WebKit de Playwright**. Imagen en Chrome con GPU = la del nativo (mismo cuadro). `wp_cuadro` p50: Chrome

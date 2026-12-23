@@ -10,6 +10,8 @@ const CONTROL = 0x8023198c, PASO = 0x30, CUENTA = 0x8024238c, VETO = 0x802f5e74;
 const QUIETO = Uint8Array.from({ length: MUESTRA }, (_, i) => (i === MUESTRA - 1 ? 0x80 : 0));
 
 export function simWasm(M, { audio = () => [] } = {}) {
+  const faltan = ['_wp_entrada', '_wp_leer', '_wp_escribir8', '_wp_guardar', '_wp_restaurar', '_wp_olvidar_antes', '_wp_exportar', '_wp_exportado', '_wp_importar'].filter((fn) => !M[fn]);
+  if (faltan.length) throw new Error(`Este build del juego todavía no juega en línea (le falta ${faltan.join(', ')})`);
   const ent = M._malloc(MUESTRA * N);
   const poner = (s, b) => { if (b) { M.HEAPU8.set(b, ent + MUESTRA * s); M._wp_entrada(s, ent + MUESTRA * s); } else M._wp_entrada(s, 0); };
   let f = 0, pendientes = 0, tomados = 0, pcm = [];
@@ -35,6 +37,7 @@ export function simWasm(M, { audio = () => [] } = {}) {
       if (!rehecho) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
     sonido() { const p = pcm; pcm = []; return p; },
+    tasa: () => M._wp_audio_tasa(),
     huella: () => (M._wp_huella(0) ^ Math.imul(M._wp_huella(1), 0x9e3779b1)) >>> 0,
     // un punto del registro de páginas; restaurar borra los posteriores (state::rewind); olvidarAntes libera los viejos (rollback.js podar)
     guardar: () => ({ id: M._wp_guardar(), f, pendientes, tomados }),

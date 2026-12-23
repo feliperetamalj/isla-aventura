@@ -52,6 +52,8 @@ export function renderIslaPlay(app, params = {}) {
     if (alto > r.height) { alto = r.height; w = alto * 16 / 9; }
     Object.assign(canvas.style, { left: `${(r.width - w) / 2}px`, top: `${(r.height - alto) / 2}px`, width: `${w}px`, height: `${alto}px` });
     girar.hidden = !(matchMedia('(pointer: coarse)').matches && r.height > r.width);
+    // el motor dibuja en un búfer del tamaño de la caja en píxeles reales (con tope: 2× y 1920 de ancho); el simulador no tiene tamano()
+    if (isla?.tamano && w > 0) { const k = Math.min(devicePixelRatio || 1, 2, 1920 / w); isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
@@ -137,6 +139,8 @@ export function renderIslaPlay(app, params = {}) {
   };
 
   // el motor falló (al arrancar o en pleno juego): se detiene todo y la pantalla dice por qué; nunca pantalla negra
+  // lo que ve el jugador: la primera línea del error, corta (la pila completa va en «Detalles técnicos»)
+  const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].slice(0, 180);
   let arrancado = 0;
   function fallo(err) {
     if (destroyed) return;
@@ -145,7 +149,7 @@ export function renderIslaPlay(app, params = {}) {
     try { isla?.cerrar(); } catch { /* ya cerrado */ }
     isla = null;
     if (!loading.isConnected) el.append(loading);
-    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', err?.message ?? String(err ?? 'Error desconocido')),
+    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', motivo(err)), h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, String(err?.stack ?? err?.message ?? err))),
       h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
       h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
   }

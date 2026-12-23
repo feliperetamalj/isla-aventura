@@ -5,6 +5,8 @@
 // (../gx/gl-remoto.js).
 // Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, huella, guardar, restaurar, olvidarAntes.
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
+import { accionesRed } from '../net/trabajadorRed.js';
+import { simWasm } from '../net/simwasm.js';
 
 const MUESTRA = 15;
 const AUDIO_MAX = 4096;
@@ -95,6 +97,8 @@ const acciones = {
   restaurar: ({ punto }) => { M._wp_restaurar(punto); return {}; },
   olvidarAntes: ({ punto }) => { M._wp_olvidar_antes(punto); return {}; },
 };
+// en línea (docs/isla/EN-LINEA.md): la red y su rollback corren aquí, sobre el juego síncrono; la página solo reenvía (net/enlinea.js)
+Object.assign(acciones, accionesRed(() => simWasm(M, { audio })));
 
 onmessage = async ({ data }) => {
   try {

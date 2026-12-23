@@ -83,6 +83,12 @@ export async function crearIsla({
     guardar: async () => (await llamar('guardar')).punto,
     restaurar: (punto) => llamar('restaurar', { punto }),
     olvidarAntes: (punto) => llamar('olvidarAntes', { punto }),
+    // en línea (net/enlinea.js): la red corre en el trabajador (net/trabajadorRed.js); aquí suena lo de los cuadros nuevos
+    async red(tipo, datos = {}) {
+      const r = await llamar('red.' + tipo, datos);
+      if (salida) for (const pcm of r.pcm ?? []) salida.alimentar(pcm, pcm.length / 2, r.tasa);
+      return r;
+    },
     cerrar() { trabajador.terminate(); salida?.cerrar(); },
   };
 }
