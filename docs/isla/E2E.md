@@ -16,9 +16,9 @@ GALLIUM_DRIVER=d3d12 MESA_D3D12_DEFAULT_ADAPTER_NAME=NVIDIA node scripts/e2e-isl
 Fases: `jugable` (teclado o dedo + 3 CPU, guion hasta el tablero, un minijuego y su resultado), `celular` (QR de lado), `todo`.
 Dura ~11 min en Chrome y ~17–25 min en WebKit (el reloj del bucle corre 2× por omisión). Candado `asus-pesado`, de a una.
 
-## Arranque directo (v5): `E2E_DIRECTO=1`
+## Arranque directo (v5): es el modo por omisión (`E2E_DIRECTO=0` vuelve al recorrido viejo por el menú de Wii Party, solo con el wasm v4)
 Con el motor v5 el juego entra solo al tablero de Isla (`wp_arranque`): no hay título ni menú de Wii Party, así que el guion de referencia no sirve.
-Con `E2E_DIRECTO=1` el e2e: comprueba que el mensaje `iniciar` lleve `arranque`; no usa el `.wpin`; desde el cuadro 400 aprieta A 6 cuadros de cada 120 (con la muestra en reposo del asiento 1);
+En ese modo el e2e: comprueba que el mensaje `iniciar` lleve `arranque`; no usa el `.wpin`; desde el cuadro 400 aprieta A 6 cuadros de cada 120 (con la muestra en reposo del asiento 1);
 corre 9000 cuadros por omisión; y compara con otras firmas (`E2E_REF`, por omisión `~/isla-e2e-ref-directo`; la primera vez `E2E_REF_ESCRIBIR=1` y mirar las capturas a ojo).
 ```
 ~/wsr/e2e-sitio.sh env CHROME=~/wsr/chrome-win.mjs E2E_DIRECTO=1 node scripts/e2e-isla-jugable.mjs chrome jugable
