@@ -1,0 +1,57 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0 (ver ../LICENSE). Va después de 0008. Pila única con 3–4 Wii Remote conectados: el juego vacía la cola ACL de entrada
+más lento de lo que la llenan los reportes continuos (cola de 8 → 512 paquetes en 5 s con 3 mandos), las respuestas de estado y
+lectura de memoria llegan tarde y WPAD desconecta los mandos (HCI Disconnect, motivo 0x13, a los ~7 s): el juego se queda en el menú.
+Con 16 reportes de datos (0x30–0x3f) del mismo mando ya en cola se descarta el más viejo; las respuestas nunca. Un mando solo nunca
+pasa de 8 paquetes en cola: 1 canal queda igual (huellas intactas). Solo con WP_SINGLE_STACK.
+
+diff --git a/engine/src/input/bluetooth.cpp b/engine/src/input/bluetooth.cpp
+index bc9936a..4d03fb3 100644
+--- a/engine/src/input/bluetooth.cpp
++++ b/engine/src/input/bluetooth.cpp
+@@ -361,11 +361,45 @@ bool link_channel(uint32_t index, uint16_t psm) {
+     return channel_ready(*channel);
+ }
+ 
++#ifdef WP_SINGLE_STACK
++// With the single host stack the game drains the incoming ACL queue more slowly than 3-4 Wii Remotes in continuous reporting fill it:
++// the replies (status, memory reads) end up behind hundreds of data reports and WPAD disconnects the remotes on its timeouts. With
++// kMaxQueuedReports data reports (0x30-0x3f) of the same remote already queued, the oldest one is dropped; replies are never dropped.
++// One remote never queues more than 8 packets, so a single channel is unchanged.
++constexpr size_t kMaxQueuedReports = 16;
++
++bool is_data_report(const std::vector<uint8_t>& packet, uint16_t handle) {
++    return packet.size() >= 10 && (get16(packet.data()) & 0x0FFF) == handle && packet[8] == 0xA1 && packet[9] >= 0x30 && packet[9] <= 0x3F;
++}
++
++void drop_stale_report(uint32_t index) {
++    uint16_t handle = connection_handle(index);
++    size_t count = 0;
++    auto oldest = g_acl_queue.end();
++    for (auto it = g_acl_queue.begin(); it != g_acl_queue.end(); ++it) {
++        if (is_data_report(*it, handle)) {
++            if (oldest == g_acl_queue.end()) {
++                oldest = it;
++            }
++            count++;
++        }
++    }
++    if (count >= kMaxQueuedReports) {
++        g_acl_queue.erase(oldest);
++    }
++}
++#endif
++
+ void send_interrupt(uint32_t index, const std::vector<uint8_t>& frame) {
+     Channel* channel = channel_with_psm(g_wiimotes[index], kPsmHidInterrupt);
+     if (channel == nullptr || channel->remote_cid == 0) {
+         return;
+     }
++#ifdef WP_SINGLE_STACK
++    if (frame.size() >= 2 && frame[0] == 0xA1 && frame[1] >= 0x30 && frame[1] <= 0x3F) {
++        drop_stale_report(index);
++    }
++#endif
+     send_acl(index, channel->remote_cid, frame);
+ }
+ 

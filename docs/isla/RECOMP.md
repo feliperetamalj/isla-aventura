@@ -52,7 +52,9 @@ const isla = await crearIsla({
   archivos,                      // NAND de la cuenta: { 'title/00010000/53555045/data/wiiparty.bin': bytes, 'shared2/menu/FaceLib/RFL_DB.dat': bytes }
   alGuardar,                     // (Uint8Array) => void: el juego dejó su guardado definitivo (en línea: solo con cuadros confirmados, isla-vm/isla-red)
   sesion, env,                   // solo pruebas: URL de un .wpin que reemplaza la entrada; WP_* extra
-  alEvento,                      // ({tipo, …}) => void: 'error'; en Local, tras cada cuadro, 'nueva' y 'fin' {puesto} (eventos.js)
+  arranque,                      // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva}: entra directo al tablero (ESTADO-WASM § 4); null = título
+  alEvento,                      // ({tipo, …}) => void: 'error'; en Local, tras cada cuadro, 'nueva' y 'fin' {puesto} (eventos.js),
+                                 //   'escena' {escena, mg, roles}, 'arranque' {estado} (1 esperando, 2 hecho, 3–6 no se pudo, 0 sin soporte)
 });
 isla.entrada(asiento, muestra);        // asiento 0–3; muestra = Uint8Array(15) formato .wpin, o null = desconectado; vale desde el próximo cuadro
 await isla.cuadro({ dibujar });        // corre hasta el próximo retrace → {ms}; dibujar:false para los cuadros que el rollback re-simula

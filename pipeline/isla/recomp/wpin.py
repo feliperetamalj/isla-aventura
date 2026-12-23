@@ -3,8 +3,9 @@
 # i16 puntero x/y (×16384), i16 acel x/y/z (×4096), u8 banderas (0x80 presente, 1 puntero, 2 movimiento).
 # Uso:
 #   python3 wpin.py leer sesion.wpin              → cambios de botones del canal 0 con cuadro y puntero
-#   python3 wpin.py escribir guion.txt sal.wpin   → guion: líneas «desde hasta botones_hex [x y]» en cuadros (canal 0)
-#                                                    y «fin N» (cuadros totales); sin entrada = Wii Remote quieto apuntando a (x y) previos
+#   python3 wpin.py escribir guion.txt sal.wpin   → guion: líneas «[cK] desde hasta botones_hex [x y]» en cuadros (canal K, 0 por
+#                                                    omisión), «canales N» (Wii Remote conectados, 1 por omisión) y «fin N» (cuadros
+#                                                    totales); sin entrada = Wii Remote quieto apuntando a (x y) previos
 import math, struct, sys
 
 HEAD = b"WPIN" + bytes([1, 4, 2, 15])
@@ -60,28 +61,30 @@ def leer(path):
 
 
 def escribir(guion, salida):
-    tramos, fin = [], 0
+    tramos, fin, n = [], 0, 1
     for linea in open(guion):
         t = linea.split("#")[0].split()
         if not t:
             continue
-        if t[0] == "fin":
-            fin = int(t[1]); continue
+        if t[0] in ("fin", "canales"):
+            fin, n = (int(t[1]), n) if t[0] == "fin" else (fin, int(t[1])); continue
+        c = 0
+        if t[0][0] == "c":
+            c, t = int(t[0][1:]), t[1:]
         a, b, bot = int(t[0]), int(t[1]), int(t[2], 16)
         xy = (float(t[3]), float(t[4])) if len(t) >= 5 else None
-        tramos.append((a, b, bot, xy))
+        tramos.append((c, a, b, bot, xy))
     out = bytearray(HEAD)
-    x = y = 0.0
+    pos = [(0.0, 0.0)] * n
     for f in range(1, fin + 1):
-        bot = 0
-        for a, b, bb, xy in tramos:
+        bots = [0] * n
+        for c, a, b, bb, xy in tramos:
             if a <= f < b:
-                bot |= bb
+                bots[c] |= bb
                 if xy:
-                    x, y = xy
-        c0 = muestra(bot, x, y)
-        canales = [c0, None, None, None]
-        out += struct.pack("<IB", f, 1) + c0 + struct.pack("<I", fnv(f, canales))
+                    pos[c] = xy
+        canales = [muestra(bots[c], *pos[c]) if c < n else None for c in range(4)]
+        out += struct.pack("<IB", f, (1 << n) - 1) + b"".join(m for m in canales if m) + struct.pack("<I", fnv(f, canales))
     open(salida, "wb").write(out)
     print(salida, fin, "cuadros")
 
