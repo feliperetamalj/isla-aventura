@@ -93,8 +93,15 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
   Bluetooth (colas HCI/ACL y canales L2CAP), Wii Remote, EXI (IPL/SRAM), SI, Hollywood, audio (tiempo), DSP (registros, DMA y el núcleo
   por su `DoState` de Dolphin) y GX (registros CP/XF/BP/VAT, arreglos, texgen, proyección, FIFO pendiente y tubería). Las cachés del
   dibujo no entran: se derivan de esto y de la memoria.
-- Límites conocidos: lo que la NAND escribió después de un punto no se deshace (escribir el archivo de guardado dentro de la ventana
-  de rollback), y las copias del EFB a la RAM dependen de la GPU (ver § 3).
+- **NAND (parche 8):** vive en archivos del anfitrión, fuera de la memoria de la Wii. Cada cambio (escribir, crear, crear carpeta,
+  borrar, renombrar) sube una generación que nunca se reusa; cada punto guarda su generación y el contenido de la NAND se captura una
+  vez por generación (las 64 últimas). Restaurar otra generación reescribe la carpeta y reabre los archivos abiertos en su posición.
+  `wp_exportar` lleva la NAND entera (`state::g_full`); las rutas de los archivos abiertos van relativas a la raíz de la NAND.
+- **Estado exportado (`wp_exportar`/`wp_importar`):** runtime + MEM1 + MEM2 + los registros de E/S que viven en la memoria entre las
+  dos (0x0C000000, 0x0D000000 y 0x0D800000, 64 KB cada uno: FIFO del PI, VI, DSP, DI/SI/EXI/AI, Hollywood, IPC). Sin ellos, una
+  instancia nueva que importaba escribía el FIFO de GX en otro lado y divergía en el primer cuadro. El DSP crea su núcleo si la
+  instancia aún no lo tenía, y el checksum del microcódigo viaja en el estado (código recompilado + análisis de idle skip).
+- Límite conocido: las copias del EFB a la RAM dependen de la GPU (ver § 3).
 - Prueba nativa: `WP_ROLLBACK=N:K` (N cuadros, K con un punto por cuadro y la huella de memoria, vuelta al primero, los mismos K: las
   huellas deben coincidir), con tiempos de `mark`/`rewind` y páginas por cuadro.
 
@@ -110,7 +117,20 @@ mueve puntero y acelerómetro en cada cuadro, 600 cuadros): converge (huellas co
 (máx. 13): ~115 ms por cuadro en el Asus con carga, contra ~15 ms de un cuadro solo. El costo del rollback es (1 + cuadros rehechos) ×
 el cuadro del juego: con entrada analógica que cambia siempre, la predicción falla siempre, así que la profundidad ≈ la latencia en
 cuadros. Para que quepa en 16 ms hace falta retardo de entrada (la latencia que queda sin cubrir es la que se rehace) y/o cuantizar
-puntero y acelerómetro en la entrada de red. Pendiente: la partida virtual completa de isla-red (servidor, abandono → CPU).
+puntero y acelerómetro en la entrada de red. Con **retardo de entrada** (`RETARDO=D`, misma red): D = 4 → 3,4 cuadros
+rehechos por cuadro, ~67 ms; D = 8 → 0,76, ~19 ms (Asus con carga 13–20; convergen las dos). **Abandono → CPU** (`ABANDONO=f`): converge, también con un punto cada 5 cuadros desde el parche 8. Antes divergía ~55 cuadros
+después del abandono, con relevo y sin él. La causa la halló isla-re-astra: el guardado del juego crea un temporal en la NAND, lo
+escribe, lo cierra y lo renombra en pocos cuadros. `rewind` no devolvía los archivos, así que al rehacer Create/Rename fallaban y la
+respuesta de IPC (MEM2 0x935e00e4) cambiaba. Con la NAND en el rollback (22-12 23:24, 400 cuadros, latencia 6 + vaivén 0…3,
+retardo 8, puntos cada 5): sin relevo 36/36, ~30 ms/cuadro; con relevo 36/36, 0,56–0,81 cuadros rehechos por cuadro, ~23 ms/cuadro
+(Asus con carga ~16). El adaptador manda «presente y quieto» a un asiento que tomó la CPU. Los logros y la persistencia del sitio
+deben esperar a que el cuadro quede confirmado: un cuadro rehecho puede volver a escribir el guardado. **2 a 4 pantallas y una que entra** (`PANTALLAS=n`, `ENTRA=J`: en J entra una pantalla nueva, en frío, sin el preludio, con el estado
+confirmado que exporta la pantalla 0 y `reiniciar()` de `rollback.js`, como una reconexión). Medido el 22-12 a las 23:50 con el Asus
+cargado (~16), 480 cuadros, latencia 6 + 0…3, retardo 8, puntos cada 5 y abandono en 300. 4 pantallas: 108/108, 1,6 cuadros rehechos
+por cuadro, ~40 ms/cuadro por pantalla. Entrar en 420 (estado del 399): 51/51. Entrar en 380 (estado del 359, en pleno guardado en
+la NAND): 59/59 con 2 pantallas y 131/131 con 4 más la que entra. Parche 7: los
+instantes del reloj virtual viajan como ns desde su origen (con `time_point` absolutos, importar el estado de otra pantalla rompía los
+tiempos), y `wp_estado_mapa` para leer diffs. El acumulado vigente es `8-acumulado-4a8.patch`. Pendiente: la partida virtual completa de isla-red (servidor) y medir sin carga.
 
 ## 3. Determinismo Node = Chrome = WebKit
 Medido (ver § 1 «Medido»): nativo x86 = Node = Chromium = WebKit con la sesión grabada. La entrada debe entrar siempre por el camino de
