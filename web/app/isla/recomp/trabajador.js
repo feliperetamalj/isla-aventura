@@ -40,6 +40,8 @@ if (globalThis.XMLHttpRequest) {
 const acotar = crearCacheAcotada();   // los trozos leídos del disco no crecen sin límite en una partida larga (isla-rend)
 let firmaGuardado = null;
 let vigilar = null;
+let silenciarHastaTablero = false;
+let arranqueEstado = null;   // null sin pedido; -1 recién pedido; si no, el último wp_arranque_estado() avisado
 
 // el juego escribe /tmp/wiiparty.bin y lo renombra: cambia el inodo o la fecha del definitivo
 function firma() {
@@ -171,7 +173,7 @@ function audio() {
 }
 
 const acciones = {
-  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false, precargas = null }) {
+  async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false, precargas = null, arranque = null }) {
     precarga = precargas;
     if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     if (diagnostico) diag = nuevoDiag();
@@ -200,9 +202,20 @@ const acciones = {
     }
     firmaGuardado = firma();
     vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
+    // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
+    arranqueEstado = arranque ? -1 : null;
+    const directo = !!(arranque && M._wp_arranque && M._wp_arranque_estado);
+    silenciarHastaTablero = directo;
+    if (directo) {
+      if (arranque.nueva ? firmaGuardado : !firmaGuardado)
+        throw Error('El guardado montado no coincide con el perfil solicitado.');
+      const mii = M._malloc(16);
+      new Uint32Array(M.HEAPU8.buffer, mii, 4).set(arranque.mii);
+      M._wp_arranque(arranque.humanos, arranque.nivel, mii, arranque.nueva ? 1 : 0);
+    }
     entradaPtr = M._malloc(MUESTRA * 4);
     audioPtr = M._malloc(AUDIO_MAX * 4);
-    return {};
+    return { arranque: directo };
   },
   async cuadro({ entradas, dibujar, captura }) {
     for (let a = 0; a < 4; a++) {
@@ -217,7 +230,16 @@ const acciones = {
     const ms = performance.now() - t;
     if (diag) diag.wasm += ms;
     const eventos = vigilar();
+    // {tipo:'arranque', estado} al cambiar: 1 esperando, 2 hecho; 3–6 no se pudo (sigue el título normal); 0 este build no lo tiene
+    if (arranqueEstado !== null && arranqueEstado < 2) {
+      const e = M._wp_arranque_estado ? M._wp_arranque_estado() : 0;
+      if (e !== arranqueEstado) { arranqueEstado = e; eventos.push({ tipo: 'arranque', estado: e }); }
+      if (e !== 1) arranqueEstado = Math.max(e, 2);
+    }
+    if (silenciarHastaTablero && eventos.some(e => e.tipo === 'escena' && e.escena === 'mr001'))
+      silenciarHastaTablero = false;
     const pcm = audio();
+    if (silenciarHastaTablero) pcm.length = 0;
     const transferir = pcm.map((p) => p.buffer);
     let guardado = null;
     const f = firma();

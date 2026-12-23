@@ -27,6 +27,7 @@ export async function crearIsla({
   dibujo = 'auto',                // 'trabajador' | 'pagina' | 'auto' (?isla=dibujo-pagina fuerza 'pagina')
   archivos = {},                  // NAND de la cuenta: ruta → Uint8Array ('title/00010000/53555045/data/wiiparty.bin', 'shared2/menu/FaceLib/RFL_DB.dat')
   alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
+  arranque = null,                // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva}: entra directo al tablero de Isla (ESTADO-WASM § 4)
   alEvento = () => {},             // {tipo:'error'|'nueva'|'fin', …}
 } = {}) {
   const trabajador = new Worker(new URL('./trabajador.js', import.meta.url), { type: 'module' });
@@ -87,12 +88,13 @@ export async function crearIsla({
   const abs = (u) => new URL(u, location.href).href;
   // copias: lo transferido queda desprendido y quien llama conserva sus bytes
   const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
-  await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
-    archivos: pares, diagnostico, precargas }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
+  const inicio = await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
+    archivos: pares, diagnostico, precargas, arranque }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
   const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
 
   const entradas = [null, null, null, null];
   return {
+    arranque: inicio.arranque === true,
     dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null,
     // muestra: Uint8Array(15) en el formato .wpin, o null = asiento desconectado; vale desde el próximo cuadro
     entrada(asiento, muestra) { entradas[asiento] = muestra ? muestra.slice(0, 15) : null; },
