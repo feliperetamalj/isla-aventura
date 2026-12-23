@@ -107,6 +107,47 @@ era el **renderizador**. Está en `pipeline/isla/recomp/gl/` (GPL-3.0, como el e
      cuando: `wp_copias_saltadas()` devuelve cuántas copias EFB→textura se saltaron con el dibujo apagado desde la
      consulta anterior (las del XFB no cuentan); si da > 0 justo antes del penúltimo cuadro re-simulado, conviene dibujar
      también ese (o volver a re-simular dibujando). isla-verif puede vigilarlo.
+  7. **Dibujo en un trabajador (OffscreenCanvas), como lo corre u-web (22-12 21:25).** Con la configuración por omisión de
+     Emscripten (`DISABLE_DEPRECATED_FIND_EVENT_TARGET_BEHAVIOR`), en un trabajador sin `document` el selector `#canvas`
+     no se resuelve y `emscripten_webgl_create_context` falla: `video_web.cpp` ahora registra `#canvas` → `Module.canvas`
+     antes de crear el contexto (incremental `0003b-canvas-trabajador.patch`). Banco en un trabajador
+     (`banco-trabajador.html`): Chrome dibuja igual que en la página (tablero 4,19/255 contra el cuadro exacto).
+     **WebKit de Playwright (Linux) no tiene WebGL2 en OffscreenCanvas de trabajadores** (sí 2D): ahí u-web no puede
+     dibujar y el e2e de WebKit no valida esta ruta. Safari de iOS 17+ trae WebGL en OffscreenCanvas
+     ([caniuse](https://caniuse.com/mdn-api_offscreencanvas_getcontext_webgl_context)); WebGL2 en el trabajador hay que
+     confirmarlo en el iPhone real: `web/app/isla/gx/sonda.html` lo dice en pantalla («Este navegador puede dibujar
+     Isla»). Si un navegador no puede, `isla.js` debería avisarlo en vez de quedar en negro.
+  8. **Plan B: el juego en el trabajador, el dibujo en la página** (`web/app/isla/gx/gl-remoto.js`, encargo de isla-opus
+     21:24). Para navegadores sin WebGL2 en OffscreenCanvas de trabajador. En el trabajador, un lienzo falso entrega un
+     **contexto WebGL2 grabador** (`Proxy`) a la biblioteca GL de Emscripten: anota cada llamada (solo métodos reales de
+     WebGL2; los objetos GL son ids; del heap se copia solo el tramo usado), responde las consultas síncronas (compilación
+     y enlace correctos, uniformes activos sacados del GLSL, ubicaciones e índices de bloque como fichas que resuelve la
+     página, extensiones y parámetros que manda la página). Por cuadro, la grabación va como transferibles y la página la
+     reproduce en su WebGL2 (`crearReproductor`). Detección: `webgl2EnTrabajador()` antes de transferir el lienzo. Nada
+     del C++ cambia. **Medido (tablero, 22-12 21:37):** WebKit de Linux 4,25/255 contra el cuadro exacto (antes no dibujaba),
+     Chrome 4,19; ~8,9 MB y ~17 mil comandos por cuadro; reproducir 10–15 ms en Chrome (en WebKit de Linux ~380 ms: GL por
+     software, no vale como medida). Si el iPhone lo necesitara, lo primero es achicar el vértice crudo (8 UV siempre).
+  9. **El juego web dibuja, y el plan B ya va en `isla.js` / `trabajador.js` (22-12 21:50).** El blanco del e2e de isla-recomp
+     de las 21:35 era Chromium sin GPU (SwiftShader: el sombreador grande del TEV casi no avanza), no el trabajador: con el
+     Chrome con GPU de Windows (`CHROME=~/wsr/chrome-win.mjs`, `scripts/cdp.mjs`) u-web dibuja desde el trabajador la
+     pantalla de la correa en español. Integración (encargo de isla-opus 21:39; diff para isla-recomp, dueña de esos
+     archivos: `pipeline/isla/recomp/gl/plan-b-isla-js.diff`): `crearIsla({ dibujo: 'auto' | 'trabajador' | 'pagina' })`;
+     en `auto` prueba `webgl2EnTrabajador()` en paralelo con los manifiestos y, si no hay, crea el WebGL2 de la página (los
+     atributos de `video_web.cpp`) y manda `infoContexto` al trabajador; `?isla=dibujo-pagina` lo fuerza. El trabajador
+     adjunta la grabación a cada respuesta (cuadro, iniciar, restaurar…); la página la reproduce al recibirla y, si se
+     pidió captura, lee los píxeles en esa misma tarea. Nuevo `isla.tamano(ancho, alto)` (búfer de dibujo, p. ej. CSS ×
+     devicePixelRatio) e `isla.dibujo` ('trabajador' | 'pagina' | null). **Medido (guion de arranque, 600 cuadros):** Chrome
+     GPU auto → trabajador; Chrome forzado a página: captura idéntica (máx 0/255); WebKit de Linux auto → página, dibuja la
+     misma pantalla (máx 3/255 contra Chrome); las 5 huellas iguales al nativo en los tres casos.
+     **Mismo cuadro que el nativo (22-12 22:40, e2e de isla-recomp, guion en español, cuadro 1800 = `es1/f00015`):** huellas
+     15/15 = nativo en Chrome GPU automático (trabajador), Chrome forzado a página y WebKit de Linux automático (página);
+     página = trabajador píxel a píxel (máx 0). Contra la captura nativa (XFB 640×480 sin franjas; la web presenta 16:9 con
+     franjas, así que se recorta y se escala a 4:3): media 2,97/255 Chrome y 3,05 WebKit, con un piso de 1,48 solo por el
+     reescalado; lo demás son bordes y los aros animados del fondo. Diff rehecho sobre el `isla.js`/`trabajador.js` nuevos
+     (env extra, captura por `readPixels` → `{w, h, rgba}` de abajo hacia arriba, igual en modo página).
+     **Panorámico:** `video_web.cpp` toma el aspecto de la NAND (`nand::widescreen()` → 16:9) y `present_frame` estira el XFB
+     a 16:9 dentro del lienzo; con un lienzo 16:9 no hay franjas (1280×720: Chrome 2,81/255 y WebKit 2,89 contra el nativo,
+     huellas 15/15). Las franjas solo aparecen si el lienzo no es 16:9 (en el iPhone apaisado, barras a los lados).
   - **Siguiente:** caché de vértices decodificados por lista de visualización (en el juego se repiten cada cuadro): para
     eso el vértice debe llevar el índice de matriz (y una tabla índice→fila por dibujo) en vez de la fila de la paleta.
 - **Pendiente de rendimiento:** (1) lado GPU en el iPhone (Felipe, `?fps=1`); (2) la lectura EFB→RAM bloquea si el juego

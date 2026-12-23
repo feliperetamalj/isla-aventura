@@ -1650,15 +1650,16 @@ index aaec576..64e18d8 100644
  double composed_aspect(void*, double aspect) {
 diff --git a/engine/src/platform/video_web.cpp b/engine/src/platform/video_web.cpp
 new file mode 100644
-index 0000000..19b9c61
+index 0000000..2130e17
 --- /dev/null
 +++ b/engine/src/platform/video_web.cpp
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,128 @@
 +// Copyright (C) wiiparty-recomp contributors; isla-aventura. SPDX-License-Identifier: GPL-3.0-or-later
 +// Video para la web (Emscripten): contexto WebGL2 sobre el lienzo de la página; el navegador presenta el cuadro al volver
 +// al bucle de eventos. Reemplaza a video_sdl.cpp / video_headless.cpp en el build web. Lo dibuja gx_render_gl.cpp.
 +#include "wp/video.h"
 +
++#include <emscripten/emscripten.h>
 +#include <emscripten/html5.h>
 +
 +#include <cstdlib>
@@ -1699,6 +1700,11 @@ index 0000000..19b9c61
 +        attributes.antialias = false;
 +        attributes.preserveDrawingBuffer = false;
 +        attributes.powerPreference = EM_WEBGL_POWER_PREFERENCE_HIGH_PERFORMANCE;
++        // En un trabajador (OffscreenCanvas) no hay document: con DISABLE_DEPRECATED_FIND_EVENT_TARGET_BEHAVIOR (por omisión)
++        // '#canvas' no se resuelve solo; se registra Module.canvas para ese selector (en la página es el mismo lienzo).
++        EM_ASM({
++            if (Module['canvas'] && !specialHTMLTargets['#canvas']) specialHTMLTargets['#canvas'] = Module['canvas'];
++        });
 +        g_context = emscripten_webgl_create_context(canvas(), &attributes);
 +        if (g_context <= 0) {
 +            log::write("video", "no WebGL2 context on %s", canvas());
