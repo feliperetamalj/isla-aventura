@@ -725,7 +725,46 @@ def probar_puerta(emu, base, leer, escribir, llamar, tablero, grupo):
     print('16 configuraciones de control, espera automática y pérdida del último humano verificadas')
 
 
-def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=False, ruleta=False):
+def probar_intro(emu, base, leer, escribir, llamar, tarea, tablero):
+    assert leer(tarea + 0x1bc) == 2 and leer(tarea + 0x1ec) == 0, "Capturar la introducción de la partida"
+    mando = 0x10002000
+    escribir(0x80246d04, 0x10001000)
+    escribir(0x80246d08, 1)
+    escribir(0x10001000, mando)
+    emu.reg_write(UC_PPC_REG_0 + 20, tablero)
+    emu.reg_write(UC_PPC_REG_0 + 31, base + 0x803b9888)
+
+    def observar(cpu, pc, *_):
+        contador = cpu.reg_read(UC_PPC_REG_0 + 19)
+        if pc == base + 0x802fdacc:
+            escribir(mando + 4, boton if pulso in (0, contador + 1) else 0)
+        elif pc == base + 0x802fdb04:
+            consultas.append(contador)
+        else:
+            # Sustituir solo la presentación del aviso y la espera del hilo.
+            (avisos if pc == base + 0x802fdafc else esperas).append(contador)
+            cpu.reg_write(UC_PPC_REG_PC, pc + 4)
+
+    for pc in (0x802fdacc, 0x802fdafc, 0x802fdb04, 0x802fdb8c):
+        emu.hook_add(UC_HOOK_CODE, observar, None, base + pc, base + pc)
+    # Asiento humano (4 significa ninguno), canal, flanco, pulso (0 repite), salto esperado.
+    casos = [(0, 0, 0, 0, None), (0, 0, 0x800, 0, 61), (3, 0, 0x800, 0, 61),
+             (4, 0, 0x800, 0, None), (0, 4, 0x800, 0, None), (0, 0, 0x400, 0, None)]
+    casos.extend((0, 0, 0x800, n, n if 61 <= n <= 324 else None) for n in (1, 59, 60, 61, 62, 323, 324, 325))
+    for humano, canal, boton, pulso, salto in casos:
+        for i in range(4):
+            escribir(0x8023198c + 48 * i, int(i != humano), 1)
+            escribir(0x80231980 + 48 * i, canal)
+        avisos, esperas, consultas = [], [], []
+        llamar(base + 0x802fdac0, cortes=(0x802fdb58, 0x802fdb94))
+        assert emu.reg_read(UC_PPC_REG_PC) - base == (0x802fdb58 if salto else 0x802fdb94)
+        fin = salto or 324
+        assert avisos == [60] and esperas == list(range(1, fin))
+        assert consultas == list(range(61, fin + 1))
+    print(f'{len(casos)} casos de introducción, con un mínimo de 60 esperas antes del salto')
+
+
+def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=False, ruleta=False, intro=False):
     if ruta.stat().st_size != 0x1800000:
         raise ValueError("Se requiere un volcado MEM1 de 24 MiB")
     emu = Uc(UC_ARCH_PPC, UC_MODE_PPC32 | UC_MODE_BIG_ENDIAN)
@@ -758,7 +797,7 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
         paradas = [emu.hook_add(UC_HOOK_CODE, lambda cpu, *_: cpu.emu_stop(), None, base + x, base + x)
                    for x in cortes]
         try:
-            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas or pausa or puerta or ruleta else 200)
+            emu.emu_start(pc, 0x10000010, count=100000 if premios or rondas or pausa or puerta or ruleta or intro else 200)
         finally:
             for parada in paradas:
                 emu.hook_del(parada)
@@ -778,6 +817,8 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
 
     tarea = leer(leer(leer(objeto + 16) + 0x14) + 0x1c8)
     tablero = leer(tarea + 0x1d4)
+    if intro:
+        return probar_intro(emu, base, leer, escribir, llamar, tarea, tablero)
     grupo = leer(tablero + 0x98)
     if ruleta:
         return probar_ruleta(emu, base, leer, escribir, llamar, tablero, grupo)
@@ -858,6 +899,7 @@ def probar(ruta, premios=False, rondas=False, pausa=False, cajas=False, puerta=F
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     modo = parser.add_mutually_exclusive_group()
+    modo.add_argument('--intro', action='store_true', help='medir la espera antes de poder saltar la introducción')
     modo.add_argument('--premios', action='store_true', help='probar los desbloqueos en vez de la tirada')
     modo.add_argument('--rondas', action='store_true', help='probar el contador y el cierre en un turno activo')
     modo.add_argument('--pausa', action='store_true', help='probar la selección de CPU y la desconexión en pausa')
@@ -869,4 +911,4 @@ if __name__ == '__main__':
     if not __debug__:
         parser.error("Usar python3 sin -O")
     for archivo in args.mem1:
-        probar(archivo, args.premios, args.rondas, args.pausa, args.cajas, args.puerta, args.ruleta)
+        probar(archivo, args.premios, args.rondas, args.pausa, args.cajas, args.puerta, args.ruleta, args.intro)

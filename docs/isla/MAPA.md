@@ -928,13 +928,55 @@ de recursos, la E/S y la ejecución de otras tareas entre tramos. Falta
 observar esa continuidad en una partida completa. Reproducir con
 `probar_relevo.py --premios` (anexo B §3.5).
 
+**Otra partida en la misma pantalla local.** [Leído en `mr001`] Tras
+registrar una victoria, esperar a reconocer la introducción del tablero
+antes de admitir otra en la misma escena. Con la tarea T validada, buscar
+**estado 2 y ronda 0** (`u32(T+0x1bc)` y `u32(T+0x1ec)`). Emitir una
+sola vez el aviso de partida nueva y asignar otro identificador al
+siguiente resultado. Una lectura sin clasificación también ocurre al
+salir de los resultados de la partida anterior.
+
+- Sin traspaso, `0x802f8e28` pone a uno el byte de inicio en T+0x1e8 y
+  `0x802f8e4c` pone la ronda a cero. `0x802f9b20` selecciona el estado 1,
+  `0x802f9b28` borra el byte y `0x802f9490` selecciona el estado 2.
+  Durante la introducción ya es tarde para consultar ese byte.
+- Al volver de un minijuego, `0x803b8e80` consume el bit 0x400 y
+  `0x803b9060` restaura el bloque de §5.1. Con el byte de inicio a cero,
+  `0x802f9b64` selecciona el estado 13 y conserva la ronda.
+
+[Unicorn, dos capturas de resultados] Se ejecutaron por tramos ambas
+ramas del constructor y la selección del estado, simulando la reserva
+de memoria y omitiendo la carga de recursos. Sin traspaso se llegó al
+estado 2 en ronda 0. Con traspaso se restauraron los 0x6b0 bytes y se
+llegó al estado 13 en ronda 9. En Dolphin, solo la introducción cumplió
+las dos condiciones en diez capturas, incluidas tres de la primera ronda,
+dos de resultados y dos fuera del tablero.
+
+[Dolphin y Unicorn, 60 Hz] Incluso al saltar la introducción con A,
+el hilo cede **al menos 60 cuadros** en estado 2 y ronda 0. En la
+captura, la pila vuelve de la espera a `0x802fdb90` y de la introducción
+a `0x802f949c`. El bucle de `0x802fdac0` presenta el aviso al contar 60.
+Del 61 al 324 inclusive, un flanco de A de cualquier humano con canal
+válido lleva a `0x802fdb58`. Sin ese flanco, sale por `0x802fdb94` tras
+323 esperas. Estas cifras cubren solo ese bucle. Para repetir los 14
+casos con una captura propia durante la introducción, ejecutar
+`python3 pipeline/isla/estudio/probar_relevo.py --intro "$MEM1"`.
+Se simulan el mando, la presentación del aviso y la espera del hilo.
+
+[Node, control con motor simulado] Se repitió dos veces la secuencia
+de introducción y resultados en una pantalla local. Con avisos de
+prueba basados en el estado y la ronda, el perfil registró dos partidas
+distintas y mantuvo el segundo puesto compartido en ambas. En la versión
+ensayada el trabajador local todavía no emitía estos avisos. Queda
+verificar el reinicio continuo con la opción 0 del diálogo.
+
 **Seguimiento entre cuadros.** A partir del primer resultado, llamar a
 [`leerCierre(M._wp_leer)`](../../pipeline/isla/estudio/escena.mjs) tras
 cada cuadro, incluso cuando la clasificación deje de estar disponible.
 La sonda devuelve `null` si no puede validar el tablero y su tarea.
 Registrar los cambios junto con el número de cuadro.
 
-- `estado` y `salida` corresponden a T+0x1bc y T+0x89a. En `banderas`
+- `estado`, `ronda` y `salida` corresponden a T+0x1bc, T+0x1ec y T+0x89a. En `banderas`
   se conservan solo los bits 0x01 y 0x04 de la palabra de salida.
 - `escribiendo` y `retorno` son los bytes del hilo y de su resultado
   (anexo B §3.3). Una escritura breve puede ocurrir entre dos muestras.
@@ -981,6 +1023,22 @@ del cuadro confirmado. Coincidieron los 280 pares. Con ese mismo control,
 la prueba de dos pantallas cerró la sala con dos votos por J1 en el 59.
 La prueba inicial usó un control temporal. La prueba de dos pantallas
 ya pasa con el cliente del sitio.
+
+**Salida de J2 al votar J1.** [Node, dos clientes y servidor del sitio,
+juego y reloj simulados] Para reproducir sin captura, ejecutar
+`node pipeline/isla/estudio/probar_fin.mjs --salidas`. La prueba entrega
+el voto de J1 del cuadro 59 y la salida de J2 en el mismo instante.
+Se varía el orden de entrega y si J2 sale con `il.leave` o pierde
+la conexión antes de votar.
+
+En la versión ensayada, si el servidor recibía primero la salida,
+registraba una victoria de J1 y volvía al vestíbulo con `sala.frente = 60`.
+En el orden inverso seguía en partida con `sala.frente = 3714`, pasado
+el plazo de reconexión, sin registro ni desvíos. Ocurrió con ambos tipos
+de salida. El servidor evaluaba el consenso al recibir `il.fin` y
+`finDicho` impedía enviar otro voto. En un control externo, al entregar
+dos veces el mismo voto de J1, las cuatro salas cerraron con
+`sala.frente = 60` y un solo registro cada una.
 
 **Clasificación y empates.** 0x802fea84 y 0x802fef58 llaman a 0x80326a60(G,0).
 Esta función guarda en G+0x1f4+4×i la distancia a la puerta. En la cueva toma
@@ -2929,6 +2987,15 @@ big-endian. Para identificar la fila, usar el ID. En los 25 archivos
 sin marca, el modo, el ID y el tipo seguían a cero. Estas mediciones
 corresponden a Juego libre y no prueban una escritura al volver a Isla.
 
+**Contraste entre motores nativos.** En seis selecciones de la segunda
+pasada (`mg423`, `mg424`, `mg428`, `mg430`, `mg431` y `mg432`) se comparó
+el archivo final de la versión con fibras con el de pila única.
+Los 81 920 bytes coincidieron en cada par. Los seis archivos de pila
+única pasaron la validación del servidor, con una sola marca de juego
+y sin desbloqueos. Este cotejo mide la persistencia. Para comparar
+huellas con WebAssembly se necesita la referencia de pila única del
+mismo árbol, como indica [RECOMP](RECOMP.md).
+
 **Qué archivo comprobar.** En las 39 ejecuciones con marca, el motor
 nativo creó un respaldo después de volver a `inst` y **antes** de abrir
 el temporal. Ese respaldo aún tenía cero marcas. La marca nueva estaba
@@ -3156,6 +3223,40 @@ Queda observar la secuencia completa en Dolphin.
 | 8 pares con cuatro humanos iniciales y relevo de J4 por CPU | Al contar antes del relevo no se concedió ningún nivel. Al contar después hubo seis premios indebidos, uno por cada combinación de J1 a J3 con dificultad 2 o 3. |
 | 87 registros, desde ninguno hasta los 41 completos | MG404 bastó para MG503. Quitar cualquiera de los 41 impidió Cazatramposos. Con los 41 registrados, la rama cambió 0 a 2 y conservó 1, 2 y 3. El valor 1 fue un control artificial y el menú exige al menos 2. |
 | Suma del DOL frente a una suma independiente y diez cambios de un bit | Coincidieron las sumas. El verificador aceptó los dos cambios en los extremos de la palabra omitida y rechazó los otros ocho, incluidos los cuatro indicadores de premio. |
+
+---
+
+#### 3.6 Del guardado de resultados a los logros de la cuenta
+
+[Prueba por tramos, dos capturas de resultados] Se prepararon las victorias
+y los registros en copias de MEM1. Las ramas PowerPC de §3.5 actualizaron
+las banderas. En cada paso se ejecutó el escritor de `mr001` con el
+planificador y la NAND simulados, como en §3.3. Se envió el archivo al
+manejador de guardado y se llamó a `logros.revisar` con SQLite en memoria.
+Se simuló la entrega de avisos. La prueba empieza con una cuenta ya
+revisada y sin logros de Isla.
+
+| Paso dirigido | Logros nuevos |
+|---|---|
+| Captura inicial con nueve registros | Ninguno |
+| Victoria de J4, controlado por la CPU, en Avanzado | Ninguno |
+| Victoria humana de J3 en Avanzado | Experto |
+| Marcar Experto como usado y repetir la victoria humana en ese nivel | Maestro |
+| Registrar MG404 | Equilibrio de regalos |
+| Completar 40 de los 41 juegos de cuatro | Ninguno |
+| Registrar el último de los 41 | Cazatramposos y platino |
+
+Las dos capturas dieron la misma secuencia de cuatro avisos. El último
+incluyó dos logros porque el sitio añade el platino al completar los cuatro
+desbloqueos del juego. En cada paso se probó primero un archivo truncado
+a `0x10640` bytes. Los 14 intentos recibieron 422 y conservaron la revisión
+anterior. Los 14 archivos completos se recuperaron byte por byte.
+
+Volver a guardar el último archivo y repetir la revisión no duplicó los
+logros. En otra cuenta, recibir ese archivo antes de su primera revisión
+generó un solo aviso de recuperación de cinco logros. Una tercera cuenta
+sin guardado siguió sin premios. Falta observar el recorrido continuo
+desde la victoria hasta el guardado de la cuenta.
 
 ---
 

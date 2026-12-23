@@ -1,8 +1,8 @@
-// Diagnóstico de il.fin con dos pantallas y reloj virtual. Opción --resultados MEM1 (o - para stdin).
+// Diagnóstico de il.fin con dos pantallas y reloj virtual. Opciones --salidas o --resultados MEM1 (o - para stdin).
 import { readFileSync } from 'node:fs';
 import { clasificarIsla, simWasm } from '../../../web/app/isla/net/simwasm.js';
 import assert from 'node:assert/strict';
-import { createIslaSalas, DT } from '../../../server/isla/salas.js';
+import { createIslaSalas, DT, RECONEXION_MS } from '../../../server/isla/salas.js';
 import { crearRedIsla } from '../../../web/app/isla/net/red.js';
 import { NEUTRO } from '../../../web/app/isla/net/rollback.js';
 
@@ -10,8 +10,9 @@ import { NEUTRO } from '../../../web/app/isla/net/rollback.js';
 function partida() {
   let f = 0, ganador = -1;
   return {
+    cpu() {},
     cuadro(entradas) {
-      const marca = entradas[1][0];
+      const marca = entradas[1]?.[0] ?? 0;
       if (ganador < 0) {
         if (f === 27 && marca === 0) ganador = 0;
         if (f === 34 && marca === 1) ganador = 1;
@@ -45,7 +46,7 @@ function puente(leer, campoEstado, ultimo22) {
   });
 }
 
-async function probar({ demora = false, crear = partida, ultimo22 = null, regreso = 355, foto = null } = {}) {
+async function probar({ demora = false, crear = partida, ultimo22 = null, regreso = 355, foto = null, salida = null } = {}) {
   const atraso = ultimo22 !== null;
   const pantallas = [1, 2].map(userId => ({
     userId, username: 'u' + userId, ws: { open: true }, cola: [], recibir: {}, huellas: [],
@@ -59,7 +60,7 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
     allow: () => true, hooks: { close: [] }, broadcastPresence() {},
   };
   const api = createIslaSalas({
-    hub, db: { prepare: () => ({ get: () => null }) }, clock: () => ahora, tick: false,
+    hub, db: { prepare: () => ({ get: () => null, run: () => ({ changes: 1 }) }) }, clock: () => ahora, tick: false,
     alTerminar: (_, r) => resultados.push(r),
   });
   const [a, b] = pantallas;
@@ -69,6 +70,13 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
   acciones['il.ready'](b);
   acciones['il.start'](a);
   const sala = api.sala(code);
+  let salio = false;
+  function salirJ2() {
+    salio = true;
+    if (salida.corte) {
+      for (const cerrar of hub.hooks.close) cerrar(b);
+    } else acciones['il.leave'](b);
+  }
   try {
     for (const [yo, p] of pantallas.entries()) {
       const ws = {
@@ -77,10 +85,14 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
         send(m) {
           if (m.t === 'il.fin') votos.push({ yo, cuadro: m.f, ganador: m.r.ganador ?? m.r.orden[0] });
           if (m.t === 'il.h') p.huellas.push([m.f, m.h]);
+          // Solo cambia el orden de entrega al servidor, sin avanzar el reloj entre ambos mensajes.
+          const salir = salida && !salio && p === a && m.t === 'il.fin';
+          if (salir && !salida.despues) salirJ2();
           // Retener desde el registro de 33, incluidos los mensajes posteriores en ese sentido.
           if (demora && p === b && (salientes.length || (m.t === 'il.in' && m.d[0][0] === 33))) {
             salientes.push(structuredClone(m));
           } else acciones[m.t](p, structuredClone(m));
+          if (salir && salida.despues) salirJ2();
         },
       };
       const entrada = f => {
@@ -94,11 +106,13 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
       };
       p.red = crearRedIsla({ ws, start: sala.start, yo, sim: crear(), entrada, transporte, now: () => ahora });
     }
-    for (let c = 0; c <= (atraso ? 710 : 122) && sala.status === 'playing'; c++) {
+    const limite = salida ? Math.ceil(RECONEXION_MS / DT) + 122 : atraso ? 710 : 122;
+    for (let c = 0; c <= limite && sala.status === 'playing'; c++) {
       ahora = sala.startsAt + (c + 0.25) * DT;
       api.avanzar(code);
       if (c === 39) for (const m of salientes.splice(0)) acciones[m.t](b, m);
       for (const p of pantallas) {
+        if (p === b && salio) continue;
         // J2 conserva la conexión mientras deja de procesar mensajes y cuadros.
         if (atraso && p === b && c >= 16 && c < regreso) continue;
         if (!(demora && p === a && c >= 24 && c < 38)) {
@@ -110,6 +124,14 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
         }
         p.red.paso();
       }
+    }
+    if (salida) {
+      assert.ok(salio);
+      assert.ok(votos.length && votos.every(v => v.yo === 0 && v.ganador === 0));
+      if (resultados.length) assert.equal(sala.fin?.motivo, 'fin');
+      assert.equal(sala.desvios, 0);
+      console.log({ ...salida, votos, frente: sala.frente, estado: sala.status, registros: resultados.length });
+      return resultados;
     }
     if (atraso) {
       assert.equal(b.red.dbg.snaps, Number(foto !== null));
@@ -129,7 +151,15 @@ async function probar({ demora = false, crear = partida, ultimo22 = null, regres
   }
 }
 
-if (process.argv[2] === '--resultados') {
+if (process.argv[2] === '--salidas') {
+  const fallos = [];
+  for (const despues of [false, true]) for (const corte of [false, true]) {
+    const registros = await probar({ salida: { despues, corte } });
+    if (registros.length !== 1) fallos.push({ despues, corte, registros: registros.length });
+    else assert.deepEqual(registros[0], { ganador: 0 });
+  }
+  assert.deepEqual(fallos, [], 'El voto de J1 debe cerrar la sala aunque J2 salga antes de votar');
+} else if (process.argv[2] === '--resultados') {
   const memoria = readFileSync(process.argv[3] === '-' ? 0 : process.argv[3]);
   assert.equal(memoria.length, 0x1800000);
   const leer = (p, n) => memoria.readUIntBE(p - 0x80000000, n) | 0;

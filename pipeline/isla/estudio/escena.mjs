@@ -48,7 +48,7 @@ export function leerEscena(leer) {
   return { escena, mg, tipo, roles: roles(tipo, grupos) };
 }
 
-// MAPA §6.2. Muestrear desde los resultados hasta que se retire el tablero.
+// MAPA §6.2. Tras los resultados, estado 2 y ronda 0 identifican otra introducción.
 // Ni la presencia del diálogo ni un byte de retorno aislado acreditan una escritura.
 export function leerCierre(leer) {
   const u32 = p => leer(p, 4) >>> 0;
@@ -71,6 +71,7 @@ export function leerCierre(leer) {
     u32(datos + 0x13360) === codigo + 0xa1c50;
   return {
     estado: u32(tarea + 0x1bc),
+    ronda: u32(tarea + 0x1ec),
     salida: leer(tarea + 0x89a, 1),
     banderas: u32(0x802f5d4c) & 5,
     escribiendo: leer(0x802f5e8a, 1),
