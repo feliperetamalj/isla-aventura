@@ -169,7 +169,8 @@ Red virtual, cuadros rehechos por cuadro en minijuegos con objetivo 2 → 1: 30 
 rehacer da la misma huella (isla-vm, `pipeline/isla/recomp/estado/rehacer.mjs`).
 
 ## Pendiente
-- Medir en el iPhone la red con dibujo y la memoria de los puntos; costo de la instantánea de la referencia (una por minuto).
+- Medir en el iPhone la red con dibujo y la memoria de los puntos, y cuánto para la referencia al subir la instantánea de cada minuto: en el
+  banco (Chrome con GPU, juego real, 23-12) la peor llamada `il.sube` tardó 74 ms, con 93,4 MB de estado que viajan como 1,7 MB en gzip.
 
 ## Mediciones
 (`server/isla/red.test.js`, simulador falso, tiempo virtual; ver la bitácora para el barrido `ISLA_RED_SEMILLAS=1-40`)
