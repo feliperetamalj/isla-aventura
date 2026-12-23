@@ -1,0 +1,497 @@
+# isla-aventura (GPL-3.0) · incremental sobre 0003: el renderizador web junta los lotes y sube vértices, índices, uniformes y paleta una
+# vez por pase; dibuja en el mismo orden. El nativo queda igual. Medidas y estado: docs/isla/RENDIMIENTO.md § Dibujo por pase.
+# NO está en la receta (web/armar-arbol.sh): la versión con el arreglo del plan B (índices tras cambiar de VAO) no se ha compilado ni probado.
+--- a/engine/src/gpu/gx_render_gl.cpp
++++ b/engine/src/gpu/gx_render_gl.cpp
+@@ -741,10 +741,8 @@
+     GLuint raw_layout = 0;
+     GLuint raw_buffer = 0;
+     GLuint palette = 0;
+-    GLuint xf_constants = 0;
+     uint32_t palette_uploaded = 0;
+     uint32_t palette_generation = 0;
+-    uint32_t raw_cursor = kVertexCapacity;
+ #endif
+     GLuint constants = 0;
+     GLuint copy_constants = 0;
+@@ -971,6 +969,8 @@
+     std::vector<RawVertex> raw_vertices;
+     XfBlock xf{};
+     uint32_t cull = 0;
++    size_t first_vertex = 0;         // web: los arreglos guardan el pase entero; el lote abierto empieza aquí
++    size_t first_index = 0;
+ #endif
+     Constants constants;
+     GLuint views[kTextureMaps];
+@@ -988,6 +988,24 @@
+ TexturePack g_pack;
+ uint32_t g_custom_maps = 0;
+ 
++#ifdef __EMSCRIPTEN__
++// Web: los lotes cerrados esperan aquí hasta que algo necesita el EFB (copia, borrado, presentar). Entonces los búferes y la
++// paleta se suben una sola vez, antes del pase, y los lotes se dibujan en el mismo orden. Subir entre dibujos cuesta caro en
++// ANGLE/Metal: copia el búfer que la GPU está leyendo o corta el pase de la GPU por mosaicos.
++struct ClosedBatch {
++    GLuint views[kTextureMaps];
++    GLuint samplers[kTextureMaps];
++    float lod_bias[kTextureMaps];
++    uint32_t blend, depth, top_left, bottom_right, scissor_offset, cull;
++    uint32_t constants, alpha_constants, xf;   // lugares en el búfer de uniformes
++    uint32_t first_index, index_count;
++    bool raw, early_depth, alpha_pass;
++};
++std::vector<ClosedBatch> g_closed;
++std::vector<uint8_t> g_uniforms;
++std::vector<GLuint> g_retired;   // texturas reemplazadas que un lote cerrado todavía puede usar
++#endif
++
+ void flush_pending();
+ bool g_log_gx = std::getenv("WP_LOG_GX") != nullptr;
+ bool g_logged_palette = false;
+@@ -1295,14 +1313,10 @@
+         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1024, 64, 0, GL_RGBA, GL_FLOAT, nullptr);
+-        gl.GenBuffers(1, &g_device.xf_constants);
+-        gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.xf_constants);
+-        gl.BufferData(GL_UNIFORM_BUFFER, sizeof(XfBlock), nullptr, GL_STREAM_DRAW);
+         gl.GenVertexArrays(1, &g_device.raw_layout);
+         gl.GenBuffers(1, &g_device.raw_buffer);
+         gl.BindVertexArray(g_device.raw_layout);
+         gl.BindBuffer(GL_ARRAY_BUFFER, g_device.raw_buffer);
+-        gl.BufferData(GL_ARRAY_BUFFER, kVertexCapacity * sizeof(RawVertex), nullptr, GL_STREAM_DRAW);
+         gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_device.index_buffer);
+         auto f = [](GLuint index, GLint size, GLenum type, GLboolean norm, size_t offset) {
+             gl.EnableVertexAttribArray(index);
+@@ -1497,7 +1511,11 @@
+ 
+ void release_cached(CachedTexture& entry) {
+     if (entry.texture && entry.owned) {
++#ifdef __EMSCRIPTEN__
++        g_retired.push_back(entry.texture);
++#else
+         gl.DeleteTextures(1, &entry.texture);
++#endif
+     }
+     entry.texture = 0;
+ }
+@@ -1559,7 +1577,9 @@
+         entry.verified_epoch = g_texture_epoch;
+         return use(entry);
+     }
+-    flush_pending();
++#ifndef __EMSCRIPTEN__
++    flush_pending();   // web: la textura vieja vive hasta que se dibuje el pase (g_retired)
++#endif
+     release_cached(entry);
+     entry.custom = false;
+     entry.owned = true;
+@@ -1743,38 +1763,227 @@
+     gl.Viewport(0, 0, scaled(kEfbWidth), scaled(kEfbHeight));
+ }
+ 
+-void flush_pending() {
+-    PendingBatch& pending = g_pending;
+ #ifdef __EMSCRIPTEN__
+-    if (pending.raw ? pending.raw_vertices.empty() : pending.vertices.empty()) {
++uint32_t push_uniforms(const void* data, size_t size, uint32_t previous) {
++    if (previous != UINT32_MAX && std::memcmp(g_uniforms.data() + previous, data, size) == 0) {
++        return previous;
++    }
++    static const size_t alignment = [] {
++        GLint v = 256;
++        gl.GetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &v);
++        return static_cast<size_t>(std::max(v, 16));
++    }();
++    size_t place = (g_uniforms.size() + alignment - 1) / alignment * alignment;
++    g_uniforms.resize(place + size);
++    std::memcpy(g_uniforms.data() + place, data, size);
++    return static_cast<uint32_t>(place);
++}
++
++// Cierra el lote abierto: lo deja en la lista del pase, sin llamar a GL
++void close_batch() {
++    PendingBatch& pending = g_pending;
++    const size_t count = pending.indices.size() - pending.first_index;
++    if (count == 0) {
+         return;
+     }
+-#else
+-    if (pending.vertices.empty()) {
+-        return;
++    static uint32_t last_constants, last_xf;
++    if (g_closed.empty()) {
++        last_constants = last_xf = UINT32_MAX;
+     }
+-#endif
+-    auto started = std::chrono::steady_clock::now();
+     g_batches++;
+-    g_batch_vertices += static_cast<uint32_t>(pending.vertices.size());
+-#ifdef __EMSCRIPTEN__
++    g_batch_vertices += static_cast<uint32_t>((pending.raw ? pending.raw_vertices.size() : pending.vertices.size()) - pending.first_vertex);
+     // Sin dual source: si la mezcla usa el alfa del TEV, out_color.a lo lleva (bit 16 de header.w) y, si además se escribe
+     // otro alfa (constante o resultado de una operación lógica), una segunda pasada escribe solo ese alfa.
+-    const BlendState blend_now = blend_state_for(pending.blend);
+-    const bool tev_blend = uses_tev_blend(blend_now);
+-    const bool alpha_pass = tev_blend && blend_now.alpha_update && (((pending.blend >> 17) & 1) != 0 || blend_now.output != LogicSource::Tev);
++    const BlendState blend = blend_state_for(pending.blend);
++    const bool tev_blend = uses_tev_blend(blend);
++    ClosedBatch b;
++    std::memcpy(b.views, pending.views, sizeof b.views);
++    std::memcpy(b.samplers, pending.samplers, sizeof b.samplers);
++    std::memcpy(b.lod_bias, pending.lod_bias, sizeof b.lod_bias);
++    b.blend = pending.blend;
++    b.depth = pending.depth;
++    b.top_left = pending.top_left;
++    b.bottom_right = pending.bottom_right;
++    b.scissor_offset = pending.scissor_offset;
++    b.cull = pending.raw ? pending.cull : 0;   // los vértices ya transformados vienen sin las caras descartadas en la CPU
++    b.raw = pending.raw;
++    b.early_depth = pending.early_depth;
++    b.alpha_pass = tev_blend && blend.alpha_update && (((pending.blend >> 17) & 1) != 0 || blend.output != LogicSource::Tev);
++    b.alpha_constants = b.alpha_pass ? push_uniforms(&pending.constants, sizeof(Constants), UINT32_MAX) : 0;
+     Constants constants = pending.constants;
+     if (tev_blend) {
+         constants.header[3] |= 16u;
+     }
+-    gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+-    gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &constants, GL_STREAM_DRAW);
+-    gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, g_device.constants);
++    b.constants = last_constants = push_uniforms(&constants, sizeof(Constants), last_constants);
++    b.xf = pending.raw ? (last_xf = push_uniforms(&pending.xf, sizeof(XfBlock), last_xf)) : 0;
++    b.first_index = static_cast<uint32_t>(pending.first_index);
++    b.index_count = static_cast<uint32_t>(count);
++    pending.first_index = pending.indices.size();
++    g_closed.push_back(b);
++}
++
++void upload_buffer(GLenum target, GLuint buffer, const void* data, size_t bytes) {
++    gl.BindBuffer(target, buffer);
++    gl.BufferData(target, static_cast<GLsizeiptr>(bytes), data, GL_STREAM_DRAW);
++}
++
++void upload_palette() {
++    uint32_t rows = 0, generation = 0;
++    const float* palette = palette_rows(rows, generation);
++    gl.ActiveTexture(GL_TEXTURE0 + 8);
++    gl.BindTexture(GL_TEXTURE_2D, g_device.palette);
++    if (generation != g_device.palette_generation) {
++        g_device.palette_generation = generation;
++        g_device.palette_uploaded = 0;
++    }
++    if (rows > g_device.palette_uploaded) {
++        uint32_t first_line = g_device.palette_uploaded / 1024, last_line = (rows + 1023) / 1024;
++        // la última línea puede quedar a medias: se completa para no leer fuera del vector
++        static std::vector<float> lines;
++        const size_t begin = static_cast<size_t>(first_line) * 1024 * 4;
++        lines.assign(static_cast<size_t>(last_line - first_line) * 1024 * 4, 0.0f);
++        std::memcpy(lines.data(), palette + begin, (static_cast<size_t>(rows) * 4 - begin) * sizeof(float));
++        gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(first_line), 1024, static_cast<GLsizei>(last_line - first_line), GL_RGBA, GL_FLOAT,
++                         lines.data());
++        g_device.palette_uploaded = rows;
++    }
++}
++
++// Sube los búferes del pase y dibuja los lotes cerrados en orden; solo cambia el estado que difiere del lote anterior
++void draw_closed() {
++    PendingBatch& pending = g_pending;
++    if (!pending.raw_vertices.empty()) {
++        upload_palette();
++        upload_buffer(GL_ARRAY_BUFFER, g_device.raw_buffer, pending.raw_vertices.data(), pending.raw_vertices.size() * sizeof(RawVertex));
++    }
++    if (!pending.vertices.empty()) {
++        upload_buffer(GL_ARRAY_BUFFER, g_device.vertex_buffer, pending.vertices.data(), pending.vertices.size() * sizeof(ScreenVertex));
++    }
++    gl.BindVertexArray(g_device.tev_layout);   // el búfer de índices es estado del VAO; los dos usan el mismo
++    upload_buffer(GL_ELEMENT_ARRAY_BUFFER, g_device.index_buffer, pending.indices.data(), pending.indices.size() * sizeof(uint32_t));
++    upload_buffer(GL_UNIFORM_BUFFER, g_device.constants, g_uniforms.data(), g_uniforms.size());
++    bind_efb();
++    gl.Enable(GL_SCISSOR_TEST);
++    auto range = [](GLuint index, uint32_t place, size_t size) {
++        glBindBufferRange(GL_UNIFORM_BUFFER, index, g_device.constants, static_cast<GLintptr>(place), static_cast<GLsizeiptr>(size));
++    };
++    const ClosedBatch* last = nullptr;
++    uint32_t bound_constants = UINT32_MAX;
++    for (const ClosedBatch& b : g_closed) {
++        for (uint32_t map = 0; map < kTextureMaps; map++) {
++            if (!last || last->views[map] != b.views[map]) {
++                gl.ActiveTexture(GL_TEXTURE0 + map);
++                gl.BindTexture(GL_TEXTURE_2D, b.views[map]);
++            }
++            if (!last || last->samplers[map] != b.samplers[map]) {
++                gl.BindSampler(map, b.samplers[map]);
++            }
++        }
++        if (!last || last->top_left != b.top_left || last->bottom_right != b.bottom_right || last->scissor_offset != b.scissor_offset) {
++            int left = static_cast<int>(((b.top_left >> 12) & 0x7FF) - scissor_offset_x(b.scissor_offset));
++            int top = static_cast<int>((b.top_left & 0x7FF) - scissor_offset_y(b.scissor_offset));
++            int right = static_cast<int>(((b.bottom_right >> 12) & 0x7FF) - scissor_offset_x(b.scissor_offset) + 1);
++            int bottom = static_cast<int>((b.bottom_right & 0x7FF) - scissor_offset_y(b.scissor_offset) + 1);
++            left = std::max(left, 0);
++            top = std::max(top, 0);
++            right = std::min(right, kEfbWidth);
++            bottom = std::min(bottom, kEfbHeight);
++            gl.Scissor(scaled(left), scaled(top), std::max(0, scaled(right - left)), std::max(0, scaled(bottom - top)));
++        }
++        const bool touched = !last || last->alpha_pass;   // la segunda pasada cambia mezcla, máscara y profundidad
++        if (touched || last->blend != b.blend || b.alpha_pass) {
++            apply_blend(b.blend);
++            if (b.alpha_pass) {
++                const bool color = blend_state_for(b.blend).color_update;
++                gl.ColorMask(color, color, color, GL_FALSE);
++            }
++        }
++        if (touched || last->depth != b.depth) {
++            apply_depth(b.depth);
++        }
++        if (!last || last->cull != b.cull) {
++            if (b.cull == 0) {
++                gl.Disable(GL_CULL_FACE);
++            } else {
++                gl.Enable(GL_CULL_FACE);
++                glCullFace(b.cull == 1 ? GL_BACK : b.cull == 2 ? GL_FRONT : GL_FRONT_AND_BACK);
++            }
++        }
++        const Program& program = b.raw ? g_device.tev_raw : (b.early_depth ? g_device.early_tev : g_device.tev);
++        if (!last || last->raw != b.raw || last->early_depth != b.early_depth) {
++            gl.UseProgram(program.id);
++            gl.BindVertexArray(b.raw ? g_device.raw_layout : g_device.tev_layout);
++            // Emscripten olvida el búfer de índices al cambiar de VAO si el contexto es el grabador del plan B (gl-remoto.js)
++            gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_device.index_buffer);
++        }
++        if (!last || last->raw != b.raw || last->early_depth != b.early_depth || std::memcmp(last->lod_bias, b.lod_bias, sizeof b.lod_bias) != 0) {
++            static std::map<GLuint, GLint> locations;
++            auto found = locations.find(program.id);
++            if (found == locations.end()) {
++                found = locations.emplace(program.id, glGetUniformLocation(program.id, "lod_bias")).first;
++            }
++            if (found->second >= 0) {
++                glUniform1fv(found->second, 8, b.lod_bias);
++            }
++        }
++        if (bound_constants != b.constants) {
++            range(0, b.constants, sizeof(Constants));
++            bound_constants = b.constants;
++        }
++        if (b.raw && (!last || !last->raw || last->xf != b.xf)) {
++            range(2, b.xf, sizeof(XfBlock));
++        }
++        const GLsizei n = static_cast<GLsizei>(b.index_count);
++        const void* first = reinterpret_cast<const void*>(static_cast<uintptr_t>(b.first_index) * sizeof(uint32_t));
++        glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, first);
++        if (b.alpha_pass) {   // segunda pasada: solo alfa, sin mezcla, en los mismos fragmentos
++            range(0, b.alpha_constants, sizeof(Constants));
++            bound_constants = b.alpha_constants;
++            gl.Disable(GL_BLEND);
++            gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
++            if ((b.depth & 1) && (b.depth & (1u << 4))) {
++                gl.DepthFunc(GL_EQUAL);
++            }
++            gl.DepthMask(GL_FALSE);
++            glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, first);
++        }
++        last = &b;
++    }
++    gl.Disable(GL_CULL_FACE);
++}
++
++void flush_pending() {
++    PendingBatch& pending = g_pending;
++    auto started = std::chrono::steady_clock::now();
++    close_batch();
++    if (!g_closed.empty()) {
++        draw_closed();
++    }
++    if (!g_retired.empty()) {
++        gl.DeleteTextures(static_cast<GLsizei>(g_retired.size()), g_retired.data());
++        g_retired.clear();
++    }
++    g_closed.clear();
++    g_uniforms.clear();
++    pending.vertices.clear();
++    pending.raw_vertices.clear();
++    pending.indices.clear();
++    pending.first_vertex = 0;
++    pending.first_index = 0;
++    g_batch_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
++}
+ #else
++void flush_pending() {
++    PendingBatch& pending = g_pending;
++    if (pending.vertices.empty()) {
++        return;
++    }
++    auto started = std::chrono::steady_clock::now();
++    g_batches++;
++    g_batch_vertices += static_cast<uint32_t>(pending.vertices.size());
+     gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+     gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
+     gl.BindBufferBase(GL_UNIFORM_BUFFER, 0, g_device.constants);
+-#endif
+     bind_efb();
+     for (uint32_t map = 0; map < kTextureMaps; map++) {
+         gl.ActiveTexture(GL_TEXTURE0 + map);
+@@ -1793,97 +2002,9 @@
+     gl.Scissor(scaled(left), scaled(top), std::max(0, scaled(right - left)), std::max(0, scaled(bottom - top)));
+     apply_blend(pending.blend);
+     apply_depth(pending.depth);
+-#ifdef __EMSCRIPTEN__
+-    if (alpha_pass) {
+-        gl.ColorMask(blend_now.color_update, blend_now.color_update, blend_now.color_update, GL_FALSE);
+-    }
+-#endif
+     gl.UseProgram(pending.early_depth ? g_device.early_tev.id : g_device.tev.id);
+     gl.BindVertexArray(g_device.tev_layout);
+     gl.BindBuffer(GL_ARRAY_BUFFER, g_device.vertex_buffer);
+-#ifdef __EMSCRIPTEN__
+-    {   // web: un solo dibujo indexado por lote (los índices llevan sumado el lugar del lote en el búfer de vértices)
+-        uint32_t total = 0;
+-        uint32_t cursor = 0;
+-        if (pending.raw) {   // T&L en la GPU: paleta nueva desde la última subida, bloque XF, cull de GX en la GPU
+-            uint32_t rows = 0, generation = 0;
+-            const float* palette = palette_rows(rows, generation);
+-            gl.ActiveTexture(GL_TEXTURE0 + 8);
+-            gl.BindTexture(GL_TEXTURE_2D, g_device.palette);
+-            if (generation != g_device.palette_generation) {
+-                g_device.palette_generation = generation;
+-                g_device.palette_uploaded = 0;
+-            }
+-            if (rows > g_device.palette_uploaded) {
+-                uint32_t first_line = g_device.palette_uploaded / 1024, last_line = (rows + 1023) / 1024;
+-                gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, static_cast<GLint>(first_line), 1024, static_cast<GLsizei>(last_line - first_line), GL_RGBA, GL_FLOAT,
+-                                 palette + static_cast<size_t>(first_line) * 1024 * 4);
+-                g_device.palette_uploaded = rows;
+-            }
+-            gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.xf_constants);
+-            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(XfBlock), &pending.xf, GL_STREAM_DRAW);
+-            gl.BindBufferBase(GL_UNIFORM_BUFFER, 2, g_device.xf_constants);
+-            gl.UseProgram(g_device.tev_raw.id);
+-            gl.BindVertexArray(g_device.raw_layout);
+-            gl.BindBuffer(GL_ARRAY_BUFFER, g_device.raw_buffer);
+-            if (pending.cull == 0) {
+-                gl.Disable(GL_CULL_FACE);
+-            } else {
+-                gl.Enable(GL_CULL_FACE);
+-                glCullFace(pending.cull == 1 ? GL_BACK : pending.cull == 2 ? GL_FRONT : GL_FRONT_AND_BACK);
+-            }
+-            total = static_cast<uint32_t>(pending.raw_vertices.size());
+-            if (g_device.raw_cursor + total > kVertexCapacity) {
+-                gl.BufferData(GL_ARRAY_BUFFER, kVertexCapacity * sizeof(RawVertex), nullptr, GL_STREAM_DRAW);
+-                g_device.raw_cursor = 0;
+-            }
+-            cursor = g_device.raw_cursor;
+-            gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(cursor) * sizeof(RawVertex), total * sizeof(RawVertex), pending.raw_vertices.data());
+-            g_device.raw_cursor += total;
+-        } else {
+-            gl.Disable(GL_CULL_FACE);   // los vértices ya transformados vienen sin las caras descartadas en la CPU
+-            total = static_cast<uint32_t>(pending.vertices.size());
+-            if (g_vertex_cursor + total > kVertexCapacity) {
+-                gl.BufferData(GL_ARRAY_BUFFER, kVertexCapacity * sizeof(ScreenVertex), nullptr, GL_STREAM_DRAW);
+-                g_vertex_cursor = 0;
+-            }
+-            cursor = g_vertex_cursor;
+-            gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(cursor) * sizeof(ScreenVertex), total * sizeof(ScreenVertex), pending.vertices.data());
+-            g_vertex_cursor += total;
+-        }
+-        for (uint32_t& index : pending.indices) index += cursor;
+-        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_device.index_buffer);
+-        gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(pending.indices.size() * sizeof(uint32_t)), pending.indices.data(), GL_STREAM_DRAW);
+-        GLsizei n = static_cast<GLsizei>(pending.indices.size());
+-        {
+-            const Program& program = pending.raw ? g_device.tev_raw : (pending.early_depth ? g_device.early_tev : g_device.tev);
+-            static GLuint cached_program = 0;
+-            static GLint cached_location = -1;
+-            if (program.id != cached_program) {
+-                cached_program = program.id;
+-                cached_location = glGetUniformLocation(program.id, "lod_bias");
+-            }
+-            if (cached_location >= 0) {
+-                glUniform1fv(cached_location, 8, pending.lod_bias);
+-            }
+-        }
+-        glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, nullptr);
+-        if (alpha_pass) {   // segunda pasada: solo alfa, sin mezcla, en los mismos fragmentos
+-            gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+-            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
+-            gl.Disable(GL_BLEND);
+-            gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+-            if ((pending.depth & 1) && (pending.depth & (1u << 4))) {
+-                gl.DepthFunc(GL_EQUAL);
+-            }
+-            gl.DepthMask(GL_FALSE);
+-            glDrawElements(GL_TRIANGLES, n, GL_UNSIGNED_INT, nullptr);
+-        }
+-        pending.indices.clear();
+-        pending.raw_vertices.clear();
+-        gl.Disable(GL_CULL_FACE);
+-    }
+-#else
+     size_t total = pending.vertices.size();
+     size_t offset = 0;
+     while (offset < total) {
+@@ -1895,30 +2016,13 @@
+         gl.BufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(g_vertex_cursor) * sizeof(ScreenVertex), batch * sizeof(ScreenVertex),
+                          pending.vertices.data() + offset);
+         gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(g_vertex_cursor), static_cast<GLsizei>(batch));
+-#ifdef __EMSCRIPTEN__
+-        if (alpha_pass) {   // segunda pasada: solo alfa, sin mezcla, en los mismos fragmentos
+-            gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+-            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
+-            gl.Disable(GL_BLEND);
+-            gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+-            if ((pending.depth & 1) && (pending.depth & (1u << 4))) {
+-                gl.DepthFunc(GL_EQUAL);
+-            }
+-            gl.DepthMask(GL_FALSE);
+-            gl.DrawArrays(GL_TRIANGLES, static_cast<GLint>(g_vertex_cursor), static_cast<GLsizei>(batch));
+-            gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &constants, GL_STREAM_DRAW);
+-            apply_blend(pending.blend);
+-            apply_depth(pending.depth);
+-            gl.ColorMask(blend_now.color_update, blend_now.color_update, blend_now.color_update, GL_FALSE);
+-        }
+-#endif
+         g_vertex_cursor += batch;
+         offset += batch;
+     }
+-#endif
+     pending.vertices.clear();
+     g_batch_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+ }
++#endif
+ 
+ void plain_state() {
+     gl.Disable(GL_BLEND);
+@@ -2039,10 +2143,11 @@
+     const uint32_t generation = bp_generation();
+     const uint32_t viewport = xf_registers()[0x101A];
+     const uint32_t xf_gen = xf_generation();
+-    const size_t pending_count = g_pending.raw ? g_pending.raw_vertices.size() : g_pending.vertices.size();
++    const size_t pending_count = g_pending.indices.size() == g_pending.first_index ? 0
++                                 : (g_pending.raw ? g_pending.raw_vertices.size() : g_pending.vertices.size()) - g_pending.first_vertex;
+     if (pending_count > 0 && g_pending.raw == is_raw && generation == last_generation && viewport == last_viewport && (!is_raw || xf_gen == last_xf) &&
+         pending_count + count <= kVertexCapacity) {
+-        uint32_t base = static_cast<uint32_t>(pending_count);
++        uint32_t base = static_cast<uint32_t>(is_raw ? g_pending.raw_vertices.size() : g_pending.vertices.size());
+         if (is_raw) {
+             g_pending.raw_vertices.insert(g_pending.raw_vertices.end(), raw, raw + count);
+         } else {
+@@ -2106,7 +2211,11 @@
+                 pending.bottom_right == bp[0x21] && pending.scissor_offset == bp[kBpScissorOffset] && std::memcmp(&pending.constants, &constants, sizeof constants) == 0 &&
+                 std::memcmp(pending.views, views, sizeof views) == 0 && std::memcmp(pending.samplers, samplers, sizeof samplers) == 0;
+     if (!same) {
++#ifdef __EMSCRIPTEN__
++        close_batch();
++#else
+         flush_pending();
++#endif
+         pending.constants = constants;
+         std::memcpy(pending.views, views, sizeof views);
+         std::memcpy(pending.samplers, samplers, sizeof samplers);
+@@ -2121,6 +2230,7 @@
+         pending.scissor_offset = bp[kBpScissorOffset];
+ #ifdef __EMSCRIPTEN__
+         pending.raw = is_raw;
++        pending.first_vertex = is_raw ? pending.raw_vertices.size() : pending.vertices.size();
+         pending.cull = bp[0x00] >> 14 & 3;
+         if (is_raw) {
+             pending.xf = xf_block;

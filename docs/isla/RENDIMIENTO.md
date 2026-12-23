@@ -198,6 +198,24 @@ el ENV de `crearIsla`.
 | ida y vuelta del cuadro en el tablero | 80–125 ms | ≈ el trabajo del trabajador (10–16 ms) |
 
 El Neo tenía carga 4–7 (otras sesiones) durante casi todas las corridas: los números de «después» son conservadores.
+Huellas = nativo con el arreglo (git archive de main 9ca08328, guion de Isla, 1800 cuadros): 15/15 en Chrome GPU y 15/15 en WebKit.
+
+## Dibujo por pase (23-12, isla-opus56) — guardado, sin instalar
+`gl/0004-dibujo-por-pase.patch`: los lotes cerrados esperan en una lista hasta que algo necesita el EFB (copia, borrado, presentar);
+vértices, índices, uniformes y paleta se suben una vez por pase y se dibuja en el mismo orden, cambiando solo el estado que difiere.
+Medido en Chrome GPU del Asus (una RTX, 3 variantes a la vez, equipo cargado), tablero + minijuego, cuadros 26 500–31 500, base v5.
+**No hay medición en un chip Apple.**
+
+| `wp_cuadro` p50 / p95 (ms) | tanda 3 | tanda 4 | imagen contra el sitio | huellas Chrome, 30 000 cuadros |
+|---|---|---|---|---|
+| sitio (`WP_GPU_TL=0` + `webgl-rapido.js`) | 42,4 / 61,2 | 50 / 77,7 | — | — |
+| por pase, TL=0 | — | 42 / 59,4 | 34/34 idénticas | 250/250 |
+| por pase, TL=1 | 31,5 / 41,5 | 41,9 / 55 | 3/34 idénticas; peor 0,15 % de píxeles (0,002 % > 8/255) | 250/250 |
+
+- Por cuadro: `bufferData` 529–1326 → 4, `activeTexture` 1410–3535 → ~30. La ganancia de tiempo cambió bastante entre tandas (con la carga).
+- **WebKit: falló** en el primer dibujo por el plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el
+  grabador contesta 0 y los índices se toman como memoria del cliente. El parche guardado ya trae el arreglo (volver a enlazar los
+  índices), pero **esa versión no se ha compilado ni probado**. Falta: huellas WebKit 1800, Chrome 30 000 y píxeles.
 
 ## Rollback en línea en el A18 (23-12, pedido de isla-red)
 `correr.mjs … red=D:C:V` (modo de isla-red: en cada cuadro c vuelve al último punto ≤ c−D, rehace hasta c sin dibujar, un punto cada C
