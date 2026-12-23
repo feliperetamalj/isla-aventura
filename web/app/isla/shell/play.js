@@ -211,7 +211,10 @@ export function renderIslaPlay(app, params = {}) {
       while (!(pausa && !enLinea) && !destroyed && reloj.tomar()) {
         if (fps && ++corridos === 2) R.recup++;
         const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
-        for (let c = 0; c < 4; c++) isla.entrada(c, asientos[orden[c]]?.humano ? entrada.paquete(orden[c] + 1, cuadro, ahora) : null);   // canal c del juego ← asiento orden[c]
+        for (let c = 0; c < 4; c++) {   // canal c del juego ← asiento orden[c]
+          const n = asientos[orden[c]]?.humano ? orden[c] + 1 : 0;
+          isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null, n ? entrada.acel(n, cuadro, ahora) : null);
+        }
         const t0 = ahora;
         if (await isla.cuadro() === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;

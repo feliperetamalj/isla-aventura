@@ -268,6 +268,20 @@ test('muestra (ruta C): botones WPAD, puntero −1…1 y acelerómetro en g del 
   assert.deepEqual(desempaquetar(p), { buttons: 0x0900, pointer_valid: true, pointer_x: 0.25, pointer_y: -0.5, motion_valid: true, accel: [0, 0, 1], presente: true });
 });
 
+test('celular / Wii Remote: van las muestras de 200 Hz del cuadro (3, 3, 4) junto al paquete; con el botón «¡Agita!» no', () => {
+  const e = crearEntradaIsla(), a = e.asiento(1);
+  a.rm({ k: 'smp', s: Array.from({ length: 10 }, (_, i) => [0, 0, 0, i / 10, 0, 1]) }, T0);   // ≤ 11: no se bota ninguna
+  const c = e.acel(1, 0, T0);
+  assert.ok(c instanceof Int16Array);
+  assert.deepEqual([...c], [0, 0, 4096, -410, 0, 4096, -819, 0, 4096], 'en orden, en el marco del Wii Remote (x e y cambian de signo), × 4096');
+  assert.equal(e.acel(1, 0, T0), c, 'mismo cuadro, mismas muestras');
+  assert.equal(e.paquete(1, 0, T0)[8] | (e.paquete(1, 0, T0)[9] << 8), 0x10000 - 819, 'el paquete lleva la de más sacudida y no consume de nuevo la cola');
+  assert.equal(e.acel(1, 1, T0).length, 9);
+  a.agitar(true);
+  assert.equal(e.acel(1, 2, T0), null);
+  assert.equal(crearEntradaIsla().acel(1, 0, T0), null, 'sin movimiento real no hay cola');
+});
+
 test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el eje y; agitar es el bit de gesto del motor (la sacudida la hace él)', () => {
   const e = crearEntradaIsla(), a = e.asiento(1);
   e.fijarPose('lado');

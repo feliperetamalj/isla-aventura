@@ -16,7 +16,7 @@ import { MUESTRAS_POR_CUADRO, REPOSO as REPOSO_DSU } from '../../golf/input/mand
 import { registroWpad, BOTON, IR_NINGUNO } from '../../golf/sim/wsr/wpad.js';
 import { crearGesto } from './gesto.js';
 import { irDePuntero, conIr } from './ir.js';
-import { empaquetar } from './muestra.js';
+import { empaquetar, colaAcel } from './muestra.js';
 
 export const VIGENCIA_MS = 500;           // el celular manda mientras haya enviado muestras hace menos de esto
 export const COLA = 6, COLA_MAX = 60;      // colchón (muestras de 5 ms) antes de sacar, y tope para botar aunque se mueva (basquet/input/entrada.js)
@@ -173,15 +173,18 @@ export function crearAsiento(sala) {
       return regs;
     },
     // Ruta C (wiiparty-recomp): UNA muestra por retrace, la que el motor fija por canal (frame_input.h Sample): botones WPAD, puntero −1…1 (el motor arma el IR), y
-    // el acelerómetro del Wii Remote en g. Con el celular se toma, de las muestras del cuadro, la de más sacudida (no se pierde un pico a 60 Hz).
+    // el acelerómetro del Wii Remote en g. Con el celular o el Wii Remote real van además las muestras de 200 Hz del cuadro (acel): el juego detecta el agitado
+    // en ellas (Pad_IsSwung), no en una sola por retrace. El botón «¡Agita!» no las manda: su sacudida la hace el motor (SACUDIDA_BIT).
     muestra(cuadro, t = performance.now()) {
       const { usar, fila, sacude } = asiento.tomar(MUESTRAS_POR_CUADRO[cuadro % 3], t, false);
-      let accel = REPOSO_G;
+      let accel = REPOSO_G, acel = null;
       if (usar?.length) {
-        let mejor = -1;
-        for (const m of usar) { const a = [-m.a[0], -m.a[1], m.a[2]], d = Math.abs(Math.hypot(...a) - 1); if (d > mejor) { mejor = d; accel = a; } }   // marco del celular → del Wii Remote (golf/input/celular.js dsuDeMuestra)
+        const g = usar.map((m) => [-m.a[0], -m.a[1], m.a[2]]);   // marco del celular → del Wii Remote (golf/input/celular.js dsuDeMuestra)
+        const d = (a) => Math.abs(Math.hypot(...a) - 1);
+        accel = g.reduce((x, y) => (d(y) > d(x) ? y : x));
+        if (!sacude) acel = colaAcel(g);
       } else if (fila) accel = fila.raw;
-      return { buttons: asiento.mascara() | (sacude ? SACUDIDA_BIT : 0), pointer_valid: !!punt, pointer_x: punt?.[0] ?? 0, pointer_y: punt?.[1] ?? 0, motion_valid: true, accel };
+      return { buttons: asiento.mascara() | (sacude ? SACUDIDA_BIT : 0), pointer_valid: !!punt, pointer_x: punt?.[0] ?? 0, pointer_y: punt?.[1] ?? 0, motion_valid: true, accel, ...(acel && { acel }) };
     },
   };
   return asiento;
@@ -196,6 +199,7 @@ export function crearEntradaIsla({ asientos = 4, tabla = null } = {}) {
   const lista = salas.map((s) => crearAsiento(s));
   const vistos = new Map();   // asiento → { cuadro, regs }: la VM puede pedir el mismo cuadro dos veces (rollback) y recibe lo mismo
   const cache = (n, cuadro, tipo, hacer) => { const k = `${n}:${tipo}`, v = vistos.get(k); if (v?.cuadro === cuadro) return v.valor; const valor = hacer(); vistos.set(k, { cuadro, valor }); return valor; };
+  const muestraDe = (n, cuadro, t) => cache(n, cuadro, 'muestra', () => lista[n - 1].muestra(cuadro, t));
   return {
     asiento: (n) => lista[n - 1],
     get pose() { return salas[0].pose; },   // del asiento 1 (cada asiento tiene la suya: asiento(n).pose)
@@ -222,9 +226,11 @@ export function crearEntradaIsla({ asientos = 4, tabla = null } = {}) {
     reportes(n, cuadro, t) {
       return cache(n, cuadro, 'regs', () => lista[n - 1].registros(cuadro, t));
     },
-    // Ruta C: la muestra del retrace (objeto de frame_input.h) y su paquete de 15 bytes (buttons, pointer, accel, flags) por asiento; mismo cuadro = mismo resultado
-    muestra(n, cuadro, t) { return cache(n, cuadro, 'muestra', () => lista[n - 1].muestra(cuadro, t)); },
-    paquete(n, cuadro, t) { return cache(n, cuadro, 'paquete', () => empaquetar(lista[n - 1].muestra(cuadro, t))); },
+    // Ruta C: la muestra del retrace (objeto de frame_input.h), su paquete de 15 bytes (buttons, pointer, accel, flags) y las muestras de 200 Hz (o null) por
+    // asiento; mismo cuadro = mismo resultado
+    muestra: muestraDe,
+    paquete(n, cuadro, t) { return cache(n, cuadro, 'paquete', () => empaquetar(muestraDe(n, cuadro, t))); },
+    acel(n, cuadro, t) { return muestraDe(n, cuadro, t).acel ?? null; },
     soltarTodo() { for (const a of lista) a.soltar(); },
   };
 }

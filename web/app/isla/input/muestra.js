@@ -8,6 +8,9 @@ export const TAMANO = 15;
 const ESCALA_PUNTERO = 16384, ESCALA_ACEL = 4096;
 const fijo = (v, escala) => Math.max(-32768, Math.min(32767, Math.floor(v * escala + 0.5)));
 
+// Las muestras de 200 Hz de un cuadro ([x, y, z] en g, de la más vieja a la más nueva, ≤ 4) como las pide isla.entrada: van junto al paquete
+export const colaAcel = (muestras) => Int16Array.from(muestras.flat(), (v) => fijo(v, ESCALA_ACEL));
+
 // { buttons, pointer_valid, pointer_x, pointer_y, motion_valid, accel: [x, y, z] } → Uint8Array(15)
 export function empaquetar(m) {
   const b = new Uint8Array(TAMANO), d = new DataView(b.buffer);
