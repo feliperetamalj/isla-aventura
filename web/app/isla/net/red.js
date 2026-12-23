@@ -42,7 +42,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   const inicial = sim.exportar();   // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo)
   let R = RETRASO;
   const tardanzas = [];   // cuadros que llegó tarde (o antes, negativo) cada registro ajeno, desde el último ajuste
-  const dbg = { yo, n, retraso: R, costo: {}, desvios: 0, snaps: 0, movidos: 0, enviados: 0, subidas: 0, huellas: 0, ajuste: 0, pausas: 0, cargas: 0, stats: rb.stats, fin: null };
+  const dbg = { yo, n, retraso: R, costo: {}, saltos: 0, desvios: 0, snaps: 0, movidos: 0, enviados: 0, subidas: 0, huellas: 0, ajuste: 0, pausas: 0, cargas: 0, stats: rb.stats, fin: null };
   const handlers = new Map();
   const emit = (t, m) => (handlers.get(t) ?? []).forEach((fn) => { try { fn(m); } catch (e) { console.error(e); } });
   let esperando = reanudar, cargando = null, cerrada = false, soyCpu = false, ultimo = null, ultimoF = -1, perdidos = -1, ultimoPaso = 0, snapAt = -Infinity;
@@ -110,7 +110,12 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (alDia && P - rb.cuadro > ATRASO_MAX) { pedirSnap(); return; }
     if (P - rb.cuadro <= PASOS_MAX) alDia = true;
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
-    const r = rb.avanzar(Math.min(P + 1, rb.cuadro + PASOS_MAX));
+    // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
+    // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
+    const debe = P + 1 - rb.cuadro;
+    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > 3 ? debe - 2 : 1), rb.cuadro + PASOS_MAX);
+    if (hasta - rb.cuadro > 1) dbg.saltos++;
+    const r = rb.avanzar(hasta);
     // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
     const c = (dbg.costo[modo ?? 'tablero'] ??= [0, 0]); c[0] += rb.cuadro - antes[0]; c[1] += rb.stats.cuadrosRehechos - antes[1];
     if (r === 'viejo') { pedirSnap(); return; }

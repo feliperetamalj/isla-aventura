@@ -117,8 +117,13 @@ lo que haya hasta el punto de rollback anterior). Cuatro cambios en `net/red.js`
    del acelerómetro `lround(512 + a·104)` de 0 a 1023 (`wiimote.cpp`). Comprobado con 300 000 muestras al azar: los mismos puntos IR
    visibles y las mismas cuentas que sin cuantizar (el juego ve exactamente lo mismo), y es idempotente. La entrada propia también
    entra cuantizada (es el mismo registro), así que todas las pantallas usan la misma muestra.
-4. **Rehacer sin dibujar**: `simWasm.cuadro(entradas, rehecho)` llama `wp_dibujar(0)` en los cuadros rehechos (solo se dibuja y suena
-   el último).
+4. **Rehacer sin dibujar**: `simWasm.cuadro(entradas, rehecho, dibuja)` llama `wp_dibujar(1)` solo en el último cuadro de cada paso
+   (los rehechos y los nuevos intermedios de una puesta al día no se dibujan; los nuevos sí suenan).
+5. **Ritmo** (isla-opus56 23-12: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo): la pantalla va con
+   un cuadro de holgura y muestra **exactamente uno nuevo por paso** mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de
+   una vez. En la red virtual (reloj de ms enteros, como Safari), desde el comienzo: pasos con 0 / 1 / 2+ cuadros nuevos 58 / 7 696 /
+   174 → 12 / 7 776 / 140 (10 ms) y 86 / 7 695 / 178 → 47 / 7 755 / 158 (60 ms); lo que queda de 2+ son los ajustes de R y del reloj.
+   Como va un cuadro más atrás, también se rehace menos.
 Además, un **punto de rollback cada 2 cuadros** (antes 5: el rollback vuelve al punto anterior a la tardanza, en promedio
 `(cadaSnap − 1)/2` cuadros de más) y la ventana de puntos baja de 180 a 120 cuadros (2 s: lo más viejo que se exporta es la última
 huella avalada, ~30–60 cuadros atrás). Con un punto por cuadro baja ~0,4 más; decidir con la memoria del wasm en el A18 (isla-rend).
@@ -126,12 +131,12 @@ huella avalada, ~30–60 cuadros atrás). Con un punto por cuadro baja ~0,4 más
 Medido (`ISLA_RED_MEDIR=1 node --test --test-name-pattern=medir server/isla/red.test.js`; 4 pantallas, simulador falso con 3 rondas,
 bot con puntero y acelerómetro que cambian en cada cuadro = el peor caso; ida ± 10 ms de vaivén; promedio de las 4 pantallas):
 
-| Ida | Antes (R = 2, punto cada 5) | Ahora (por omisión) | Tablero | Minijuegos | R | Punto cada cuadro |
+| Ida | Antes (R = 2, punto cada 5, sin holgura) | Ahora (por omisión) | Tablero | Minijuegos | R | Punto cada cuadro |
 |---|---|---|---|---|---|---|
-| 10 ms | 2,14 | **0,97** | 0,22 | 1,06 | 5 | 0,65 |
-| 30 ms | 4,93 | **2,31** | 0,67 | 2,50 | 7 | 1,87 |
-| 60 ms | 8,31 | **1,97** | 1,30 | 2,05 | 11 | 1,54 |
-| 100 ms | 12,95 | **1,84** | 2,09 | 1,81 | 16 | 1,39 |
+| 10 ms | 2,14 | **0,03** | 0,04 | 0,03 | 4 | 0,02 |
+| 30 ms | 4,93 | **1,44** | 0,51 | 1,55 | 5 | 1,00 |
+| 60 ms | 8,31 | **1,57** | 1,16 | 1,63 | 9 | 1,22 |
+| 100 ms | 12,95 | **1,71** | 1,94 | 1,68 | 14 | 1,28 |
 
 (cuadros rehechos por cuadro simulado; R al final, en el tablero; 0 registros movidos y 0 desvíos en todas). Lo que queda en el
 tablero es el comienzo de la partida (R arranca en 2 y sube en la primera ventana); después las tardanzas del tablero quedan en −1/−2

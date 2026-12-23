@@ -37,14 +37,15 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
   function vigente(s, c) { const r = regs[s]; for (let i = r.length - 1; i >= 0; i--) if (r[i][0] <= c) return r[i]; return r[0]; }
   const paquete = (h) => { let b = cache.get(h); if (!b) { b = bytes(h); if (cache.size > 4096) cache.clear(); cache.set(h, b); } return b; };
   const ensuciar = (c) => { c = Math.max(c, piso); if (c < f) sucio = sucio === null ? c : Math.min(sucio, c); };
-  function simular(c) {
+  // dibuja = el último cuadro de este paso (los anteriores, nuevos o rehechos, no se dibujan; los nuevos sí suenan)
+  function simular(c, dibuja = false) {
     if (c % cadaSnap === 0) snaps.set(c, sim.guardar());
     const ents = [];
     for (let s = 0; s < N; s++) {
       const r = vigente(s, c);
       if (r[1] === 'cpu') { if (r[0] === c) sim.cpu(s); ents.push(null); } else ents.push(paquete(r[1]));
     }
-    sim.cuadro(ents, c < frente);
+    sim.cuadro(ents, c < frente, dibuja);
     // con cada huella, el resultado de ese cuadro (se recalcula al rehacer): la red manda el de un cuadro avalado, nunca uno predicho
     if ((c + 1) % cadaHash === 0) { hashes.set(c, sim.huella()); fines.set(c, sim.fin?.() ?? null); }
   }
@@ -103,7 +104,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     avanzar(hasta) {
       const r = corregir();
       if (r === 'viejo' || r === 'falta') return r;
-      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f); }
+      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f, f === hasta - 1); }
       frente = Math.max(frente, f);
       podar();
       return r;

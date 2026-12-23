@@ -54,8 +54,9 @@ export function simWasm(M, { audio = () => [] } = {}) {
     pendientes = 0;
   }
   return {
-    cuadro(entradas, rehecho = false) {
-      M._wp_dibujar?.(rehecho ? 0 : 1);
+    // rehecho: ya sonó (no se repite el audio); dibuja: solo el último cuadro de cada paso de la red
+    cuadro(entradas, rehecho = false, dibuja = !rehecho) {
+      M._wp_dibujar?.(dibuja ? 1 : 0);
       relevar();
       for (let s = 0; s < N; s++) poner(s, entradas[s] ?? (tomados & (1 << s) ? QUIETO : null));
       M._wp_cuadro();

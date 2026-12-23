@@ -269,6 +269,45 @@ def probar(carpeta):
     print('Título, reentrada, dos errores y 20 traspasos sin título hasta Push(mr001), '
           '1–4 humanos (Mii del sitio e invitados) y niveles 0–4')
 
+    # Cierre sin título. Recorrer la rama del destructor del gestor con pantalla de carga
+    # y auxiliar ausente. Detener cada control antes de desreferenciar un receptor nulo.
+    codigo = base + 0x802f8900
+    gestor = 0x10000d00
+    pantalla = gestor + 0x1f4
+    u.mem_write(gestor + 0x1f0, pack('>II', 1, tarea))
+    assert leer(gestor + 0x210) == 0 and leer(tarea + 0x37c) == 4
+    assert leer(leer(tarea) + 0x310) == codigo + 0xc310
+    # La Wii permite leer la RAM baja por su dirección física. Aquí se usa el alias
+    # para el lwz de +0x3a0 en +0x112e4 y +0x11300.
+    u.mem_map(0, 0x1000)
+    u.mem_write(0, bytes(u.mem_read(0x80000000, 0x1000)))
+    assert leer(0x3a0) == 0
+    reg(29, gestor)
+    assert llamar(codigo + 0x140c, hasta=codigo + 0xc310) == tarea
+    assert u.reg_read(UC_PPC_REG_0 + 4) == 0
+    assert u.reg_read(UC_PPC_REG_LR) == codigo + 0x112f4
+    # Si se omite solo +0xc310, la siguiente virtual vuelve a recibir un puntero nulo.
+    u.emu_start(codigo + 0x112f4, codigo + 0x11308, count=10)
+    assert u.reg_read(UC_PPC_REG_PC) == codigo + 0x11308
+    assert u.reg_read(UC_PPC_REG_0 + 3) == 0 and u.reg_read(UC_PPC_REG_0 + 4) == tarea + 0x218
+    u.mem_unmap(0, 0x1000)
+
+    # Ejecutar la liberación original. Simular solo el destructor de la pantalla.
+    llamadas = []
+    def destruir(cpu, pc, size, data):
+        llamadas.append((cpu.reg_read(UC_PPC_REG_0 + 3), cpu.reg_read(UC_PPC_REG_0 + 4)))
+        cpu.reg_write(UC_PPC_REG_PC, cpu.reg_read(UC_PPC_REG_LR))
+
+    destructor = leer(leer(tarea) + 8)
+    gancho = u.hook_add(UC_HOOK_CODE, destruir, begin=destructor, end=destructor)
+    llamar(codigo + 0x14f0, pantalla)
+    assert leer(pantalla) == 0
+    reg(29, gestor)
+    llamar(codigo + 0x140c, hasta=codigo + 0x1430)
+    u.hook_del(gancho)
+    assert llamadas == [(tarea, 1)]
+    print('Cierre de pantalla 1 sin auxiliar, dos receptores nulos y liberación única comprobados')
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)

@@ -132,7 +132,8 @@ try {
         intro = f;
       }
     }
-    assert.ok(tarea?.pantalla == null || tarea.pantalla === 1, 'Se mostró otra pantalla del menú');
+    if (tarea?.pantalla != null && tarea.pantalla !== 1)
+      assert.fail(`Cuadro ${f}, estado ${estado}, entrada a otra pantalla del menú ${JSON.stringify(tarea)}`);
     if (leerEscena(leer)?.escena !== 'mr001') {
       assert.equal(inicio, 0, 'Se perdió el tablero');
       continue;
