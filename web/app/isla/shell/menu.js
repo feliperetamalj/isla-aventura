@@ -14,6 +14,7 @@ export const enlaceCodigo = () => h('p.mode-desc', { style: { fontSize: '.85rem'
 
 export function renderIslaMenu(app) {
   sound.bgm('menu');
+  const enLinea = (new URLSearchParams(location.search).get('isla') ?? '').split(',').includes('enlinea');   // ?isla=enlinea o ?isla=simulador,enlinea
   const mode = (id, { icon, color, title, desc, badge, onClick, disabled = false }) =>
     h('button.tile.mode-card', { type: 'button', onclick: disabled ? pronto : onClick, 'aria-disabled': disabled ? 'true' : null, 'data-mode': id },
       h('span.mode-ico.' + color, { svg: icon }),
@@ -23,7 +24,8 @@ export function renderIslaMenu(app) {
     h('p.mode-desc', { 'data-isla': 'menu' }, 'Isla Aventura de Wii Party (en pruebas). Una carrera de dados hasta la cima de la isla, con un minijuego en cada ronda. Todavía se está construyendo.'),
     stagger(h('div.modes',
       mode('local', { icon: I.users, color: 'ico-sky', title: 'Isla Aventura', desc: 'De 1 a 4 en la misma pantalla. Cada uno con su control; los asientos libres los juega la CPU del juego.', onClick: () => app.go('islaPrep') }),
-      mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', desc: 'Una partida de hasta cuatro, cada uno desde su casa.', badge: 'Pronto', disabled: true }))),
+      // En línea: detrás de ?isla=enlinea hasta que el juego real lo juegue (docs/isla/EN-LINEA.md)
+      mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', desc: 'Una partida de hasta cuatro, cada uno desde su casa.', ...(enLinea ? { onClick: () => app.go('islaOnline') } : { badge: 'Pronto', disabled: true }) }))),
     enlaceCodigo());
   return { el, focus: () => el.querySelector('[data-mode="local"]')?.focus({ preventScroll: true }) };
 }

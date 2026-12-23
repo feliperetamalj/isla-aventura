@@ -45,6 +45,7 @@ export function crearIslaSimulada({ canvas = null, humanos = [true, false, false
 
   return {
     simulado: true,
+    sim, dibujar,   // el en línea (net/enlinea.js) corre la red sobre `sim` y pide dibujar una vez por cuadro
     entrada(asiento, muestra) { entradas[asiento] = muestra && muestra.length === TAMANO ? muestra : null; },
     cuadro() {
       if (cerrado) return false;

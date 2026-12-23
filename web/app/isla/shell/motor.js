@@ -13,16 +13,16 @@ export const DISCO = '/assets/isla/disco/';   // archivos de la partición del j
 export const NAND_GUARDADO = 'title/00010000/53555045/data/wiiparty.bin';
 export const NAND_MII = 'shared2/menu/FaceLib/RFL_DB.dat';
 
-const quiereSimulador = () => new URLSearchParams(globalThis.location?.search).get('isla') === 'simulador';
+const quiereSimulador = () => (new URLSearchParams(globalThis.location?.search).get('isla') ?? '').split(',').includes('simulador');   // ?isla=simulador o ?isla=simulador,enlinea
 const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
 const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.(); return c; } catch { return null; } };
 
 /**
- * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador }
+ * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
-export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false }) {
+export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1 }) {
   if (!simulador && !quiereSimulador() && await hayWasm()) {
     try {
       const { crearIsla } = await import('../recomp/isla.js');
@@ -32,5 +32,5 @@ export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, a
     } catch (e) { console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }
   if (!simulador && !quiereSimulador()) throw Object.assign(new Error('El juego todavía no está en el sitio'), { sinJuego: true });
-  return { isla: crearIslaSimulada({ canvas, humanos: asientos.map((a) => a.humano), alEvento }), simulado: true };
+  return { isla: crearIslaSimulada({ canvas, humanos: asientos.map((a) => a.humano), alEvento, semilla }), simulado: true };
 }

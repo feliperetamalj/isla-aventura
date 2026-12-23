@@ -6,6 +6,7 @@ import { h } from '../../shell/dom.js';
 import { sound } from '../../shell/sound.js';
 import { pantallaCarga } from '../../shell/carga.js';
 import { menuPausa, textoSalir } from '../../shell/pausaOpciones.js';
+import { confirmSheet } from '../../shell/chrome.js';
 import { getPairing } from '../../shell/pairing.js';
 import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
@@ -38,11 +39,18 @@ export function renderIslaPlay(app, params = {}) {
     'En pruebas: puede fallar. Todavía falta: partidas en línea, revisar todos los minijuegos y afinar el rendimiento en celulares.');
   const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 12px monospace', color: '#fff', background: 'rgba(0,0,0,.55)', padding: '2px 6px', borderRadius: '6px' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
+  // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
+  const enLinea = params.enLinea ?? null;
+  const red = h('span.badge.badge--muted', { 'data-isla-red': '', hidden: true, role: 'status', style: { position: 'absolute', left: '10px', bottom: '48px', zIndex: 6 } });
+  const AVISO_RED = { corte: 'Sin conexión: la partida espera…', espera: 'Esperando a un jugador…', vuelve: 'Un jugador volvió', sale: 'Un jugador se fue: la CPU toma su asiento', desvio: 'Resincronizando…',
+    carga: 'Cargando…', 'espera-carga': 'Esperando a que todos carguen…', pausa: 'Partida en pausa', voto: 'Votación de pausa', sigue: '' };
+  let ocultaRed = 0;
+  const avisoRed = (a) => { const t = AVISO_RED[a.tipo]; clearTimeout(ocultaRed); red.hidden = !t; red.textContent = t ?? ''; if (t) ocultaRed = setTimeout(() => { red.hidden = true; }, a.tipo === 'corte' || a.tipo === 'espera' ? 60000 : 4000); };
   const girar = h('div.placeholder', { 'data-isla-girar': '', hidden: true, style: { position: 'absolute', inset: '0', zIndex: 8, background: 'rgba(0,0,0,.8)', color: '#fff', textAlign: 'center', fontWeight: 800 } },
     h('p', 'Gira el celular para jugar'));
   const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
     style: { position: 'absolute', top: '10px', right: '10px', zIndex: 6, minWidth: '40px', opacity: '0.85' }, onpointerdown: (e) => e.stopPropagation(), onclick: () => alternarPausa() }, 'II');
-  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, aviso, cargando, btnPausa, girar, fps, loading);
+  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, aviso, cargando, red, btnPausa, girar, fps, loading);
   sound.stopBgm(0.6);
 
   // el juego dibuja en 16:9: el lienzo va centrado en la mayor caja de esa forma
@@ -63,7 +71,9 @@ export function renderIslaPlay(app, params = {}) {
   const leerGuardado = () => app.api.islaGuardado().then((j) => { rev = j.rev; return j.datos ? aBytes(j.datos) : null; }).catch(() => null);
   let guardando = Promise.resolve();
   const alGuardar = (bytes) => { guardando = guardando.then(() => app.api.guardarIsla(rev, aBase64(bytes)).then((j) => { rev = j.rev; }, async (e) => {
-    if (e.status === 409) { await leerGuardado(); app.toast?.('Otra pantalla guardó antes: se conserva ese guardado.', { timeout: 5000 }); } else app.toast?.('No se pudo guardar la partida.', { timeout: 5000 });
+    if (e.status === 409) { await leerGuardado(); app.toast?.('Otra pantalla guardó antes: se conserva ese guardado.', { timeout: 5000 }); }
+    else if (e.status === 422) console.warn('isla: el servidor no aceptó ese guardado (versión o suma inválida); se conserva el anterior');   // el juego guarda archivos a medias: no es un error para el jugador
+    else app.toast?.('No se pudo guardar la partida.', { timeout: 5000 });
   })); };
 
   // ---- celular: le decimos cómo se sostiene el mando en el minijuego (remote.ui) y se lo repetimos si se reconecta
@@ -100,12 +110,28 @@ export function renderIslaPlay(app, params = {}) {
   }
 
   // ---- pausa del sitio (+, HOME, Esc o P); el juego no avanza mientras el menú está abierto
-  const cerrarMenu = () => { pausa?.destroy(); pausa = null; };
+  const cerrarMenu = () => { pausa?.destroy(); pausa = null; if (enLinea) isla?.pausa?.(false); };
+  // «Salir» como en la Wii (menú HOME): sin forzar un guardado, con el mismo aviso. Con el simulador de pruebas no hay nada que perder.
+  async function salir() {
+    if (!simulado || enLinea) {
+      const si = await confirmSheet({ title: 'Salir de Isla Aventura', danger: true, yes: 'Salir', no: 'Volver al juego',
+        text: enLinea ? 'La CPU del juego tomará tu asiento. Se perderá todo lo que no se haya guardado.' : 'Se perderá todo lo que no se haya guardado.' });
+      if (!si) return;
+    }
+    app.go(enLinea ? 'islaOnline' : 'isla');
+  }
+  // fin de la partida en línea: resultado del servidor y salir
+  function finEnLinea(m) {
+    if (pausa) cerrarMenu();
+    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => app.go('islaOnline'), data: 'data-isla-salir' }] });
+    el.append(pausa.el);
+  }
   function abrirMenu() {
     if (pausa) return;
     entrada.soltarTodo();
-    pausa = menuPausa({ titulo: 'Pausa', app, nota: simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.', items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
-      { texto: textoSalir(app), onclick: () => app.go('isla'), data: 'data-isla-salir' }] });
+    if (enLinea) isla?.pausa?.(true);
+    pausa = menuPausa({ titulo: 'Pausa', app, nota: enLinea ? 'La partida sigue mientras tanto (es en línea).' : simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.', items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
+      { texto: textoSalir(app), onclick: salir, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
   function alternarPausa() { if (listo) (pausa ? cerrarMenu : abrirMenu)(); }
@@ -115,6 +141,8 @@ export function renderIslaPlay(app, params = {}) {
     if (ev.tipo === 'escena') { const m = /mg(\d+)/.exec(ev.rel ?? ev.nombre ?? ''); entrada.fijarMinijuego(m ? +m[1] : null, 0); }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
+    else if (ev.tipo === 'red') avisoRed(ev);
+    else if (ev.tipo === 'fin' && ev.enLinea) finEnLinea(ev.enLinea);
   };
   let acum = 0, antes = performance.now(), ultimoFps = performance.now(), ocupado = false;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
@@ -122,10 +150,11 @@ export function renderIslaPlay(app, params = {}) {
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
     acum = Math.min(acum + (t - antes), 250); antes = t;
-    if (pausa || !isla || ocupado) { if (pausa || !isla) acum = 0; return; }
+    const congelado = pausa && !enLinea;   // en línea el tiempo es el del servidor: el menú no detiene la partida
+    if (congelado || !isla || ocupado) { if (congelado || !isla) acum = 0; return; }
     ocupado = true;
     try {
-      while (acum >= CUADRO_MS && !pausa && !destroyed) {
+      while (acum >= CUADRO_MS && !(pausa && !enLinea) && !destroyed) {
         acum -= CUADRO_MS;
         for (let s = 0; s < 4; s++) isla.entrada(s, asientos[s]?.humano ? entrada.paquete(s + 1, cuadro, t) : null);
         const t0 = performance.now();
@@ -157,8 +186,9 @@ export function renderIslaPlay(app, params = {}) {
     try {
       if (arrancado++) { const n = nuevoLienzo(); canvas.replaceWith(n); canvas = n; }   // un lienzo ya transferido al trabajador no sirve para otro motor
       cargarTabla().then((t) => !destroyed && entrada.usarTabla(t)).catch(() => {});   // la tabla de controles baja del Pro con la sesión; sin ella, como el tablero
-      const [guardado] = await Promise.all([leerGuardado()]);
-      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar, alEvento, asientos, simulador });
+      const [guardado] = await Promise.all([enLinea ? null : leerGuardado()]);   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
+      const motor = await crearMotor({ canvas, guardado, mii: baseMiis(asientos).bytes, alGuardar: enLinea ? null : alGuardar, alEvento, asientos, simulador, semilla: enLinea?.start?.seed ?? 1 });
+      if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed) { motor.isla.cerrar(); return; }
       ({ isla, simulado } = motor);
       chip.hidden = !simulado;
