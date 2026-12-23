@@ -31,14 +31,18 @@ test('el ícono es un SVG propio con el mismo marco que los demás deportes', ()
   assert.ok(!/<image|href=/.test(svg), 'sin imágenes incrustadas: nada del disco');
 });
 
-test('landing: la ficha de Isla Aventura es «Muy pronto», sin premios y con su ícono y foto', () => {
+test('landing: la ficha de Isla Aventura es «En pruebas», con trofeos, esquemas de control y su ícono y foto', () => {
   const d = DATOS.find((x) => x.slug === 'isla');
   assert.equal(d.nombre, 'Isla Aventura');
   assert.equal(d.origen, 'Wii Party');
-  assert.ok(!d.prueba, 'su marca es «Muy pronto», no «En pruebas» (el e2e de la landing cuenta las dos por separado)');
-  assert.equal(d.pronto, true);
-  assert.deepEqual(d.premios, []);
+  assert.equal(d.prueba, true, 'ya se juega en Local: «En pruebas»');
+  assert.ok(!d.pronto, 'ya no es «Muy pronto»');
+  assert.equal(d.controles, 'isla', 'los esquemas de «Así se juega» salen de shell/controles/isla.js');
+  assert.equal(d.premios.length, 1);
   assert.ok(fs.existsSync(web('icons/deportes', d.icono + '.svg')));
   assert.ok(d.slug.match(/^[a-z]+$/), 'el servidor solo acepta /home/<letras>');
   for (const w of [480, 864, 1440]) assert.ok(fs.existsSync(web('home/capturas', `isla-${w}.webp`)), `falta isla-${w}.webp`);
+  const html = fs.readFileSync(web('home/isla/index.html'), 'utf8');
+  assert.ok(html.includes('En pruebas') && !html.includes('Muy pronto') && !html.includes('llega muy pronto'));
+  assert.ok(html.includes('data-con-sesion="/assets/isla/miniatura/isla-240.webp"'), 'la miniatura del disco solo con sesión: no está en git');
 });
