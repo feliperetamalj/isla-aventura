@@ -188,7 +188,9 @@ export function renderIslaPlay(app, params = {}) {
   // Saltar dibujo (isla-iphone 23-12, audio cortado en el iPhone): si el juego va atrasado, los cuadros de recuperación de un rAF corren SIN dibujar y
   // solo se dibuja el último; el juego y su sonido siguen a 60 cuadros/s aunque la pantalla muestre menos (sin dibujar un cuadro cuesta ~2–3 ms en el
   // A18). Huellas iguales: wp_dibujar no toca la memoria del juego. En línea no: la red decide los cuadros (un paso por refresco).
-  const SALTAR = new URLSearchParams(location.search).get('saltar') === '1';   // apagado por omisión: saltar el dibujo perdía la escena 3D (copias del EFB); ?saltar=1 para probar
+  // Un cuadro saltado que copia el EFB a una textura (fondos, render a textura) se rehace dibujando en el trabajador (isla.cuadro({saltar})): no se pierde la escena.
+  const SALTAR = ['1', 'exacto'].includes(new URLSearchParams(location.search).get('saltar'));   // apagado por omisión hasta pasar el e2e con paradas: ?saltar=1 (piso) o ?saltar=exacto
+  const MODO_SALTAR = new URLSearchParams(location.search).get('saltar') === 'exacto' ? 'exacto' : 'piso';   // ?saltar=exacto: rehace con cualquier copia
   const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo, max: enLinea || !SALTAR ? 2 : 4 });
   let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
@@ -198,7 +200,7 @@ export function renderIslaPlay(app, params = {}) {
   function letrero(ahora) {
     const o = ms.sort((a, b) => a - b), n = o.length, seg = (ahora - ultimoFps) / 1000, d = isla?.diag?.() ?? null;
     const lineas = [`${Math.round(n / seg)} FPS${R.saltados ? ` (dib ${Math.round((n - R.saltados) / seg)})` : ''} · cuadro ${f1(o[n >> 1])} ms (p95 ${f1(o[Math.floor(n * 0.95)])}) · rAF ${Math.round(R.ticks / seg)} Hz`,
-      `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms · sin dibujar ${R.saltados}`];
+      `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms · sin dibujar ${d ? `${d.saltados} (+${d.rehechos} rehechos)` : R.saltados}`];
     if (d) {
       lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)} ms ${Math.round(d.audioFr / seg / 100) / 10}k/s${d.cortes != null ? ` (cortes ${d.cortes}, cola ${d.cola}/${d.objetivo} ms)` : ''}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
         d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` :
@@ -233,7 +235,7 @@ export function renderIslaPlay(app, params = {}) {
         const t0 = ahora;
         const dibujar = enLinea || !SALTAR || !reloj.otro();
         if (fps && !dibujar) R.saltados++;
-        if (await isla.cuadro(enLinea ? undefined : { dibujar, sonar: true }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
+        if (await isla.cuadro(enLinea ? undefined : dibujar ? { dibujar: true } : { saltar: MODO_SALTAR }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
         cuadro++;
         if (enLinea) reloj.resto();   // la red decide cuántos cuadros corre: un paso por refresco

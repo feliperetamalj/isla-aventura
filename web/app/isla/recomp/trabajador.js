@@ -26,7 +26,7 @@ let audioPtr = 0;
 let grabador = null;
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
 let diag = null;
-const nuevoDiag = () => ({ audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+const nuevoDiag = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
 if (globalThis.XMLHttpRequest) {
   const ConReintentos = conReintentos(XMLHttpRequest);
@@ -134,6 +134,7 @@ function bytesSubidos(k, a) {
   return (+w || 0) * (+h || 0) * (+d || 1) * 4;
 }
 let gpu = '';
+const pisos = [];   // copias EFB→textura de los últimos cuadros saltados (saltar dibujo)
 function contarGL(ctx) {
   try { const e = ctx.getExtension('WEBGL_debug_renderer_info'); gpu = String(ctx.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : ctx.RENDERER)); } catch { /* sin nombre */ }
   for (let o = Object.getPrototypeOf(ctx); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
@@ -220,8 +221,8 @@ const acciones = {
     audioPtr = M._malloc(AUDIO_MAX * 4);
     return { arranque: directo };
   },
-  async cuadro({ entradas, aceles, dibujar, captura }) {
-    for (let a = 0; a < 4; a++) {
+  async cuadro({ entradas, aceles, dibujar, captura, saltar = false }) {
+    const fijarEntradas = () => { for (let a = 0; a < 4; a++) {
       if (entradas?.[a]) {
         M.HEAPU8.set(entradas[a], entradaPtr + MUESTRA * a);
         M._wp_entrada(a, entradaPtr + MUESTRA * a);
@@ -232,10 +233,36 @@ const acciones = {
         if (n) new Int16Array(M.HEAPU8.buffer, acelPtr + 24 * a, 3 * n).set(acel.subarray(0, 3 * n));
         M._wp_entrada_acel(a, acelPtr + 24 * a, n);
       }
-    }
-    if (dibujar !== undefined) M._wp_dibujar(dibujar ? 1 : 0);
+    } };
+    fijarEntradas();
     const t = performance.now();
-    M._wp_cuadro();
+    if (saltar && M._wp_copias_saltadas) {
+      // Saltar dibujo sin perder la escena (isla-iphone 23-12): el cuadro corre sin dibujar desde un punto guardado; si en él el juego
+      // copió el EFB a una textura (copias que sin dibujo no se hacen: fondos, render a textura), se vuelve al punto y se rehace DIBUJANDO.
+      // El rollback es exacto: mismas huellas; el audio de la vuelta descartada no se manda.
+      // saltar 'piso' (por omisión): las copias periódicas de la escena (el mínimo de los últimos 8 cuadros saltados) no obligan a rehacer,
+      // el próximo cuadro dibujado las vuelve a hacer; solo las de más (una de una vez: un fondo) se rehacen. saltar 'exacto': cualquier copia.
+      const punto = M._wp_guardar();
+      const antes = M._wp_copias_saltadas();
+      M._wp_dibujar(0);
+      M._wp_cuadro();
+      const copias = M._wp_copias_saltadas() - antes;
+      const piso = saltar === 'exacto' || !pisos.length ? 0 : Math.min(...pisos);
+      pisos.push(copias); if (pisos.length > 8) pisos.shift();
+      if (copias > piso) {
+        audio();
+        M._wp_restaurar(punto);
+        fijarEntradas();
+        M._wp_dibujar(1);
+        M._wp_cuadro();
+        if (diag) diag.rehechos++;
+      } else if (diag) diag.saltados++;
+      M._wp_olvidar_antes(M._wp_guardar());   // el punto ya no sirve: se suelta (el registro de páginas queda en uno vacío)
+      M._wp_dibujar(1);
+    } else {
+      if (dibujar !== undefined) M._wp_dibujar(dibujar ? 1 : 0);
+      M._wp_cuadro();
+    }
     const ms = performance.now() - t;
     if (diag) diag.wasm += ms;
     const eventos = vigilar();
@@ -278,6 +305,7 @@ const acciones = {
     return {};
   },
   huella: () => ({ huella: huella() }),
+  copiasSaltadas: () => ({ n: M._wp_copias_saltadas ? M._wp_copias_saltadas() : 0 }),   // pruebas: copias del EFB a textura no hechas (dibujo apagado)
   leer: ({ pedidos }) => ({ valores: pedidos.map(([d, n]) => M._wp_leer(d, n)) }),   // pruebas: [[dirección, bytes]] → enteros
   guardar: () => ({ punto: M._wp_guardar() }),
   restaurar: ({ punto }) => { M._wp_restaurar(punto); return {}; },

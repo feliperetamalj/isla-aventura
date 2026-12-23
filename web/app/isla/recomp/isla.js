@@ -36,7 +36,7 @@ export async function crearIsla({
   let gl = null, reproductor = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
   const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
-  const D0 = () => ({ audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+  const D0 = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
     const t = diagnostico ? performance.now() : 0;
@@ -102,8 +102,9 @@ export async function crearIsla({
     entrada(asiento, muestra, acel = null) { entradas[asiento] = muestra ? muestra.slice(0, 15) : null; aceles[asiento] = acel ? Int16Array.from(acel.slice(0, 12)) : null; },
     // corre hasta el próximo retrace; dibujar=false para los cuadros que el rollback vuelve a simular
     // sonar: los cuadros sin dibujar del bucle local (saltar dibujo) sí suenan; los que el rollback rehace, no
-    async cuadro({ dibujar, captura, sonar = dibujar !== false } = {}) {
-      const r = await llamar('cuadro', { entradas, aceles, dibujar, captura });
+    // saltar: cuadro de recuperación sin dibujar, salvo que copie el EFB a textura (entonces el trabajador lo rehace dibujando); suena
+    async cuadro({ dibujar, captura, saltar = false, sonar = dibujar !== false } = {}) {
+      const r = await llamar('cuadro', { entradas, aceles, dibujar, captura, saltar });
       const t = diagnostico ? performance.now() : 0;
       if (salida && sonar) for (const pcm of r.pcm) salida.alimentar(pcm, pcm.length / 2, r.tasa);
       if (diagnostico) D.audio += performance.now() - t;
@@ -114,6 +115,7 @@ export async function crearIsla({
     // tamaño del búfer de dibujo en píxeles (p. ej. el del lienzo en CSS × devicePixelRatio); el engine lo lee en cada cuadro
     tamano: (ancho, alto) => llamar('tamano', { ancho, alto }),
     huella: async () => (await llamar('huella')).huella,
+    copiasSaltadas: async () => (await llamar('copiasSaltadas')).n,   // solo pruebas
     leer: async (pedidos) => (await llamar('leer', { pedidos })).valores,   // solo pruebas: memoria del juego, big endian
     guardar: async () => (await llamar('guardar')).punto,
     restaurar: (punto) => llamar('restaurar', { punto }),
