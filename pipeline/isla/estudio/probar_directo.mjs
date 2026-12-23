@@ -1,7 +1,7 @@
 // SUPE01 en Node, pila única y NODERAWFS. Siempre usa una NAND temporal.
 // Ver RELEVO-RE para repetir el arranque sin título y comparar las huellas.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { valido } from '../../../server/isla/desbloqueos.js';
@@ -9,6 +9,7 @@ import { baseMiis, CABECERA, REGISTRO } from '../../../web/app/isla/shell/miis.j
 import { arranqueDe, nivelMaximo } from '../../../web/app/isla/shell/arranque.js';
 import { ordenDeJuego } from '../../../web/app/isla/shell/asientos.js';
 import { crearEntradaIsla } from '../../../web/app/isla/input/entrada.js';
+import { simWasm } from '../../../web/app/isla/net/simwasm.js';
 import { vigilarPartida } from '../../../web/app/isla/recomp/eventos.js';
 import { leerArranque, leerEscena } from './escena.mjs';
 import { asientosDePrueba } from './miis_prueba.mjs';
@@ -27,10 +28,14 @@ assert.ok(limite <= 2, 'Selector de dificultad inválido');
 const asientos = asientosDePrueba(sitio ? humanos : 'mm');
 const { bytes, slots } = baseMiis(asientos);
 const orden = sitio ? ordenDeJuego(asientos) : [1, 0, 2, 3];
-const { humanos: h, nivel, mii: ids } = sitio
-  ? arranqueDe({ asientos, slots, nivel: +dificultad, maximo: nivelMaximo(previo) })
-  : { humanos: +humanos, nivel: +dificultad, mii: [0x80000001, 0x80000000, 0x10000, 0x10001] };
+const { humanos: h, nivel, mii: ids, nueva } = sitio
+  ? arranqueDe({ asientos, slots, nivel: +dificultad, maximo: nivelMaximo(previo), nueva: previo === null })
+  : { humanos: +humanos, nivel: +dificultad, mii: [0x80000001, 0x80000000, 0x10000, 0x10001], nueva: previo === null };
+assert.equal(nueva, previo === null);
 const bloqueado = nivel >= 3 + limite;
+const desde = Number(process.env.REPETIR_DESDE ?? 0);
+if (desde !== 0) assert.ok(Number.isInteger(desde) && desde > 0 && sitio && !bloqueado && !process.env.ALTA,
+  'REPETIR_DESDE requiere un cuadro positivo, cuatro puestos y alta a cargo del motor');
 const entrada = sitio && crearEntradaIsla();
 if (sitio) {
   const personas = asientos.flatMap((a, s) => a.humano ? [s] : []);
@@ -39,11 +44,17 @@ if (sitio) {
 }
 const neutro = Buffer.from('000000000000000000000000001080', 'hex');
 Object.assign(process.env, { WP_DETERMINISTIC: '1', WP_DETERMINISTIC_TURBO: '1', WP_LANGUAGE: 'es' });
+if (sitio) Object.assign(process.env, {
+  WP_DETERMINISM_PROFILE: '1', WP_NET_LANGUAGE: 'es', WP_HEADLESS: '1', WP_SAVE_BACKUPS: '0', WP_GPU_TL: '0',
+});
 if (process.env.WP_REL_DIR) process.env.WP_REL_DIR = resolve(process.env.WP_REL_DIR);
 const cwd = process.cwd(), dir = mkdtempSync(join(tmpdir(), 'isla-directo-'));
 try {
   process.chdir(dir);
-  const nand = join(dir, 'nand'), db = join(nand, 'shared2/menu/FaceLib/RFL_DB.dat');
+  const raiz = join(dir, 'nand');
+  // online::prepare recrea la NAND de la web al iniciar. Montar los archivos después, como trabajador.js.
+  const nand = sitio ? join(dir, 'online/check/nand') : raiz;
+  const db = join(nand, 'shared2/menu/FaceLib/RFL_DB.dat');
   const archivo = join(nand, 'title/00010000/53555045/data/wiiparty.bin');
   function cargarPerfil() {
     mkdirSync(dirname(db), { recursive: true });
@@ -56,18 +67,27 @@ try {
   if (!sitio) cargarPerfil();
   const M = await (await import(motor)).default({ print() {}, printErr() {} });
   assert.ok(M._wp_arranque && M._wp_arranque_estado, 'Faltan los exports de arranque');
-  assert.equal(M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, nand]), 0);
-  if (sitio) cargarPerfil(); // trabajador.js monta los archivos después de wp_iniciar.
+  assert.equal(M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, raiz]), 0);
+  if (sitio) {
+    assert.ok(existsSync(nand), 'No se creó la NAND del perfil canónico');
+    cargarPerfil();
+  }
+  if (nueva) assert.ok(!existsSync(archivo), 'Hay un guardado antes del alta');
+  else assert.deepEqual(readFileSync(archivo), previo);
   const leer = (a, n = 4) => M._wp_leer(a, n) >>> 0;
   const vigilar = sitio && vigilarPartida(leer);
   const p = M._malloc(16 + 4 * neutro.length);
   new Uint32Array(M.HEAPU8.buffer, p, 4).set(ids);
-  M._wp_arranque(h, nivel, p);
+  M._wp_arranque(h, nivel, p, Number(nueva));
+  const firma = () => [1, 0].map(i => (M._wp_huella(i) >>> 0).toString(16).padStart(8, '0')).join('');
+  const sim = desde && simWasm(M), pasos = [];
+  let punto;
   let inicio = 0, terminado = false, alta = 0, hecho = 0, escena = 0, intro = 0;
   const flancos = Array(h).fill(0);
   // A por turno, del último canal humano al primero, durante la introducción.
   const pulso = c => intro + 84 + 35 * (h - 1 - c);
   for (let f = 1; f <= 1350; f++) {
+    if (f === desde) punto = sim.guardar();
     for (let c = 0; c < 4; c++) {
       const pos = p + 16 + neutro.length * c;
       if (c < h) {
@@ -78,9 +98,14 @@ try {
       }
       M._wp_entrada(c, c < h ? pos : 0);
     }
+    const entradas = punto && Array.from({ length: h }, (_, c) => {
+      const pos = p + 16 + neutro.length * c;
+      return M.HEAPU8.slice(pos, pos + neutro.length);
+    });
     M._wp_dibujar?.(0);
     M._wp_cuadro();
     const estado = M._wp_arranque_estado(), tarea = leerArranque(leer), aviso = tarea?.aviso;
+    if (punto) pasos.push({ f, entradas, estado, memoria: f % 30 === 0 ? firma() : null });
     assert.notEqual(aviso?.tipo, 'error', 'Error de la cuenta');
     if (aviso && aviso.fase === 2 && aviso.eleccion === -1 && process.env.ALTA === '1') {
       // Solo para motores de diagnóstico que aún esperan la confirmación del perfil nuevo.
@@ -159,9 +184,22 @@ try {
     const guardado = readFileSync(archivo);
     assert.ok(valido(guardado));
     if (previo) assert.deepEqual(guardado, previo);
-    if (destino) writeFileSync(destino, guardado, { flag: 'wx', mode: 0o600 });
-    const huella = [1, 0].map(i => (M._wp_huella(i) >>> 0).toString(16).padStart(8, '0')).join('');
+    const huella = firma();
     const detalle = sitio ? { puestos: humanos, orden, hecho, intro, flancos } : {};
+    if (desde) {
+      assert.ok(punto && desde <= hecho, 'El punto debe preceder al salto al tablero');
+      sim.restaurar(punto);
+      assert.equal(M._wp_arranque_estado(), 1);
+      for (const paso of pasos) {
+        sim.cuadro(paso.entradas, true);
+        assert.equal(M._wp_arranque_estado(), paso.estado, 'Estado en ' + paso.f);
+        if (paso.memoria) assert.equal(firma(), paso.memoria, 'Memoria en ' + paso.f);
+      }
+      assert.equal(firma(), huella, 'Memoria al terminar la repetición');
+      assert.deepEqual(readFileSync(archivo), guardado);
+      detalle.repetidos = pasos.length;
+    }
+    if (destino) writeFileSync(destino, guardado, { flag: 'wx', mode: 0o600 });
     console.log(JSON.stringify({ h, nivel, alta, inicio, cuadro: f, fichas, huella, ...detalle }));
     terminado = true;
     break;
