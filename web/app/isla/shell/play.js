@@ -171,6 +171,7 @@ export function renderIslaPlay(app, params = {}) {
     // cambió la escena (recomp/eventos.js): los controles de cada asiento pasan solos al esquema del minijuego (rol por asiento) o al del tablero
     else if (ev.tipo === 'escena') {
       const escena = ev.escena ?? String(ev.rel ?? '').replace(/\.rel$/, '');   // el simulador manda { rel: 'mg4NN.rel' }
+      if (hechoArranque && escena === 'mr001') { hechoArranque = false; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
       if (escena !== 'mr001') partidaNueva();
       entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0);
     }
@@ -230,12 +231,14 @@ export function renderIslaPlay(app, params = {}) {
   const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].slice(0, 180);
   // arranque directo (arranque.js): el juego entra solo a Isla y la pantalla de carga tapa el aviso, el título y el menú de Wii Party hasta el estado 2
   // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se juega con el juego normal). Sin soporte en la build: se destapa como siempre.
-  let esperaArranque = null;
+  // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001) y su primer dibujo, o
+  // a los 4 s del estado 2. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
+  let esperaArranque = null, hechoArranque = false;
   const quitarCarga = () => { clearTimeout(esperaArranque); esperaArranque = null; loading.remove(); };
   function alArranque(estado) {
-    if (destroyed) return;
-    if (estado === 2) quitarCarga();
-    else if (estado >= 3) { app.toast?.('No se pudo entrar directo a Isla Aventura: sigue el juego normal.', { timeout: 6000 }); quitarCarga(); }
+    if (destroyed || !esperaArranque && !loading.isConnected) return;
+    if (estado === 2) { hechoArranque = true; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 4000); }
+    else if (estado >= 3) fallo(new Error(`No se pudo entrar directo a Isla Aventura (estado ${estado}).`));
   }
   let arrancado = 0;
   function fallo(err) {
@@ -266,7 +269,7 @@ export function renderIslaPlay(app, params = {}) {
       btnPausa.hidden = false; listo = true;
       conectarControles();
       caja(); enviarUi();
-      if (arranque && motor.isla.arranque) esperaArranque = setTimeout(() => alArranque(5), 60000);   // el juego no contestó: se destapa lo que haya
+      if (arranque && motor.isla.arranque) esperaArranque = setTimeout(() => alArranque(5), 60000);   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
       else quitarCarga();
       isla.diag?.(); ultimoFps = antes = performance.now(); raf = requestAnimationFrame(tick);
     } catch (err) {

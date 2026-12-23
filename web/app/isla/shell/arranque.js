@@ -10,10 +10,11 @@ export const NIVELES = Object.freeze(['Novato', 'Intermedio', 'Avanzado', 'Exper
 export const NIVEL_POR_OMISION = 1;
 export const NIVEL_BASE = 2;   // sin desbloquear nada: hasta Avanzado
 
-// Los desbloqueos están en el guardado de la cuenta (wiiparty.bin; docs/isla/MAPA.md anexo B § 3.3–3.4): Experto +0x104a5, Maestro +0x104a6.
-const ARCHIVO = 0x14000, VERSION = 0x1640, SUMA_HASTA = 0x10638, SUMA_EN = 0x1063c, EXPERTO = 0x104a5, MAESTRO = 0x104a6;
+// El nivel más alto del selector del juego (menu 8032d6a0) lo da el byte +0x10486 del guardado de la cuenta (wiiparty.bin; isla-astra 12:16): 0 → Avanzado,
+// 1 → Experto, 2 → Maestro. Las banderas +0x104a5/6 son las marcas de los logros del sitio, no el selector.
+const ARCHIVO = 0x14000, VERSION = 0x1640, SUMA_HASTA = 0x10638, SUMA_EN = 0x1063c, NIVEL_ABIERTO = 0x10486;
 
-/** Nivel más alto que la cuenta puede elegir: 2 (Avanzado), 3 con Experto abierto, 4 con Maestro. Un guardado ausente o inválido no abre nada. */
+/** Nivel más alto que la cuenta puede elegir: 2 (Avanzado) + el byte +0x10486 (máx. 4 = Maestro). Un guardado ausente o inválido no abre nada. */
 export function nivelMaximo(bytes) {
   if (!bytes || bytes.length !== ARCHIVO) return NIVEL_BASE;
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
@@ -21,7 +22,7 @@ export function nivelMaximo(bytes) {
   let suma = 0;
   for (let i = 0; i < SUMA_HASTA; i += 4) suma = (suma + v.getUint32(i)) >>> 0;
   if (suma !== v.getUint32(SUMA_EN)) return NIVEL_BASE;
-  return bytes[EXPERTO] ? (bytes[MAESTRO] ? 4 : 3) : NIVEL_BASE;
+  return Math.min(NIVEL_BASE + bytes[NIVEL_ABIERTO], 4);
 }
 
 /**

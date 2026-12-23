@@ -4,8 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { leerWpin } from '../recomp/estado/simwasm.mjs';
-import { baseMiis } from '../../../web/app/isla/shell/miis.js';
-import { randomMii, seededRng, miiToJSON } from '../../../web/app/mii/charData.js';
+import { baseDePrueba } from './miis_prueba.mjs';
 import { leerArranque, leerEscena } from './escena.mjs';
 
 const [js, wpin, limite] = process.argv.slice(2);
@@ -25,12 +24,9 @@ try {
   process.chdir(dir);
   const nand = join(dir, 'nand');
   if (MIIS !== undefined) {
-    const personas = [13, 17, 23, 27].slice(0, +MIIS).map(n => ({
-      humano: true, mii: miiToJSON(randomMii({ rng: seededRng(n) })),
-    }));
     const db = join(nand, 'shared2/menu/FaceLib/RFL_DB.dat');
     mkdirSync(dirname(db), { recursive: true });
-    writeFileSync(db, baseMiis(personas).bytes);
+    writeFileSync(db, baseDePrueba(+MIIS).bytes);
   }
   const M = await (await import(motor)).default({ print() {}, printErr() {} });
   if (M.ccall('wp_iniciar', 'number', ['string', 'string'], [disco, nand])) throw Error('wp_iniciar');

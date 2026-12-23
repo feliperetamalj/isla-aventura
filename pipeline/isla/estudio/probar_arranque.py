@@ -48,10 +48,9 @@ def probar(carpeta):
 
     # Solo en la copia de la captura, simular la NAND ya leída. La enumeración es del DOL.
     datos = check_output(['node', '--input-type=module', '-e', """
-        import { baseMiis, CABECERA, REGISTRO, CRC_EN, crc16 } from './web/app/isla/shell/miis.js';
-        import { miiToJSON, randomMii, seededRng } from './web/app/mii/charData.js';
-        const personas = [13, 17].map(n => ({ humano: true, mii: miiToJSON(randomMii({ rng: seededRng(n) })) }));
-        const { bytes } = baseMiis(personas);
+        import { CABECERA, REGISTRO, CRC_EN, crc16 } from './web/app/isla/shell/miis.js';
+        import { baseDePrueba } from './pipeline/isla/estudio/miis_prueba.mjs';
+        const { bytes } = baseDePrueba(2);
         const inicio = i => CABECERA + REGISTRO * i;
         process.stdout.write(bytes.slice(0, CRC_EN + 2));
         // Una segunda base con huecos distingue la ranura RFL del índice del juego.

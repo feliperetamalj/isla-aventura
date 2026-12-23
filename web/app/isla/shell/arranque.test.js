@@ -7,18 +7,21 @@ const h = (...humano) => humano.map((x) => ({ humano: x }));
 
 test('los cinco niveles de la CPU, de Novato a Maestro', () => assert.deepEqual([...NIVELES], ['Novato', 'Intermedio', 'Avanzado', 'Experto', 'Maestro']));
 
-test('nivelMaximo: Avanzado de base; Experto y Maestro solo con guardado válido y su bandera', () => {
+test('nivelMaximo: Avanzado de base; Experto y Maestro según el byte +0x10486 de un guardado válido', () => {
   const g = new Uint8Array(0x14000), v = new DataView(g.buffer);
   v.setUint16(0, 0x1640);
   const sellar = () => { let s = 0; for (let i = 0; i < 0x10638; i += 4) s = (s + v.getUint32(i)) >>> 0; v.setUint32(0x1063c, s); };
   sellar();
   assert.equal(nivelMaximo(g), 2);
   g[0x104a5] = 1; sellar();
+  assert.equal(nivelMaximo(g), 2, 'la marca del logro no abre el selector');
+  g[0x10486] = 1; sellar();
   assert.equal(nivelMaximo(g), 3);
-  g[0x104a6] = 1; sellar();
+  g[0x10486] = 2; sellar();
   assert.equal(nivelMaximo(g), 4);
-  g[0x104a6] = 0; g[0x104a5] = 0; g[0x100] = 9;   // suma rota: no abre nada aunque haya banderas
-  g[0x104a5] = 1;
+  g[0x10486] = 9; sellar();
+  assert.equal(nivelMaximo(g), 4, 'no pasa de Maestro');
+  g[0x100] = 9;   // suma rota: no abre nada aunque haya byte
   assert.equal(nivelMaximo(g), 2);
   assert.equal(nivelMaximo(null), 2);
   assert.equal(nivelMaximo(new Uint8Array(10)), 2);
