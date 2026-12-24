@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crearTabla, validarRol, cargarTabla } from './tabla.js';
+import { controlesDe } from './tactil.js';
 
 const datos = { 1: { tipo: '1c3', roles: [{ rol: 0, cont: 1, pose: 'vertical', botones: ['A'], mov: [] }, { rol: 2, cont: 2, pose: 'lado', botones: ['2'], mov: ['inclinar'] }] } };
 
@@ -11,6 +12,14 @@ test('crearTabla: busca por minijuego y rol (el 0 si el rol no está) y no inven
   assert.equal(t.minijuego(1, 7).pose, 'vertical');
   assert.equal(t.minijuego(2), null);
   assert.equal(crearTabla(null).minijuego(1), null);
+});
+
+test('quien apunta siempre tiene A (mg300: el juego espera que apunte a su Mii y oprima A), también en la pantalla táctil', () => {
+  const t = crearTabla({ 300: { roles: [{ rol: 0, pose: 'vertical', botones: ['B'], mov: [] }, { rol: 2, pose: 'apuntar', botones: [], mov: [] }] }, 5: { roles: [{ rol: 0, pose: 'apuntar', botones: ['A', 'B'], mov: [] }] } });
+  assert.deepEqual(t.minijuego(300, 2).botones, ['A']);
+  assert.deepEqual(controlesDe(t.minijuego(300, 2)).botones, ['A']);
+  assert.deepEqual(t.minijuego(300, 0).botones, ['B']);   // los demás papeles quedan como en el disco
+  assert.deepEqual(t.minijuego(5).botones, ['A', 'B']);
 });
 
 test('validarRol rechaza poses, botones y movimientos que el juego no tiene', () => {

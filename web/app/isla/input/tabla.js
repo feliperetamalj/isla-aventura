@@ -15,9 +15,12 @@ export function validarRol(r) {
 
 export function crearTabla(datos) {
   for (const m of Object.values(datos ?? {})) for (const r of m.roles ?? []) validarRol(r);
+  // Quien apunta siempre necesita A: antes de empezar, el juego espera que cada persona apunte a su Mii y oprima A. La tabla del disco solo trae lo que
+  // se usa jugando (mg300, el equipo de tres: ninguno), y sin A en la pantalla táctil el minijuego no empezaba nunca.
+  const conA = (r) => (r?.pose === 'apuntar' && !r.botones.includes('A') ? { ...r, botones: ['A', ...r.botones] } : r);
   return {
     // el rol pedido (rol 0 si el minijuego no tiene ese); null si el minijuego no está
-    minijuego(mg, rol = 0) { const m = datos?.[mg]; return m ? (m.roles.find((r) => r.rol === rol) ?? m.roles[0]) ?? null : null; },
+    minijuego(mg, rol = 0) { const m = datos?.[mg]; return m ? conA(m.roles.find((r) => r.rol === rol) ?? m.roles[0]) ?? null : null; },
     get tamano() { return Object.keys(datos ?? {}).length; },
   };
 }

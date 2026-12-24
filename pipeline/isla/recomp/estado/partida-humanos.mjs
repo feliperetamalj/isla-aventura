@@ -7,6 +7,9 @@
 //     SALIDA=<carpeta>: ahí queda el estado (zlib) de cada punto y de cada traba: h<personas>-s<semilla>.estado; si existe, SIGUE desde él
 //     SEGUNDOS=s: al pasar s segundos, guarda en el próximo punto (solo en el tablero) y sale con 3 → repetir el mismo comando para seguir
 //     DIBUJAR=1: arma también el dibujo (sin DIBUJAR la partida es la misma y va mucho más rápido)
+//     PUERTA=1: en el primer minijuego deja a los cuatro en la puerta final (el bloque del tablero, MAPA § 6.1): el final completo en minutos.
+//       Es una intervención: sirve para probar el final, el guardado y lo que sigue; no cuenta como partida natural.
+//     DESPUES=menu|otra: qué responde J1 al diálogo final (menu). Con «otra», termina al llegar al primer minijuego de la partida nueva
 //   Salidas: 0 terminó · 1 no terminó en el máximo · 3 cortada por tiempo · 4 traba o caída
 // El robot se resiembra en cada punto (semilla + cuadro): seguir desde un punto da la misma partida que correrla de una vez (salvo el corte por tiempo,
 // que agrega un punto fuera de la cuenta para soltar el cupo pronto).
@@ -90,6 +93,23 @@ function avance() {
   const T = u32(u32((u32(u32(m + 0x10) + 0x30) & ~1) + 0x14) + 0x1c8), B = u32(T + 0x1d4), G = B ? u32(B + 0x98) : 0;
   return `estado ${t} ronda ${u32(T + 0x1ec)}${G ? ` faltan ${[0, 1, 2, 3].map((i) => u32(G + 0x1f4 + 4 * i) | 0).join(',')}` : ''}`;
 }
+// PUERTA=1: casilla y nodo de referencia de cada asiento = 96 (la puerta) en el bloque que el tablero restaura al volver, con su CRC-32
+let puerta = process.env.PUERTA !== '1', respondiendo = false;
+function ponerEnPuerta() {
+  const P = 0x80231d81, largo = u32(P - 8), crc = () => zlib.crc32(Uint8Array.from({ length: largo }, (_, i) => leer(P + i, 1) & 0xff)) >>> 0;
+  const poner = (p, v) => { for (let b = 0; b < 4; b++) M._wp_escribir8(p + b, (v >>> (24 - 8 * b)) & 0xff); };
+  if (largo !== 0x6b0 || crc() !== u32(P - 4)) salir(4, `PUERTA: el bloque del tablero no calza (largo ${largo})`);
+  const antes = [0, 1, 2, 3].map((i) => u32(P + 0x30 + 0x1a0 * i));
+  for (let i = 0; i < 4; i++) { poner(P + 0x30 + 0x1a0 * i, 96); poner(P + 0x34 + 0x1a0 * i, 96); }
+  poner(P - 4, crc());
+  log(`PUERTA: casillas ${antes} → 96`);
+}
+// después del resultado J1 cierra la gráfica (abajo ×6 y A) y responde el diálogo final (estado 26: arriba = otra partida; si no, vuelve al menú)
+function responderFinal(f) {
+  const as = entrada.asiento(1), k = f % 240, dialogo = estadoTablero(leer) === 26, tecla = dialogo && process.env.DESPUES === 'otra' ? 'ArrowUp' : 'ArrowDown';
+  if (k < (dialogo ? 20 : 120)) { if (k % 20 === 0) as.tecla(tecla, true); if (k % 20 === 6) as.tecla(tecla, false); }
+  if (k === 140) as.toque('A');
+}
 function guardados(d = nand) {
   return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? guardados(path.join(d, e.name)) : e.name === 'wiiparty.bin' ? [`${fs.statSync(path.join(d, e.name)).size} B`] : []));
 }
@@ -103,7 +123,8 @@ const salir = (codigo, texto) => {
 };
 while (sim.cuadroActual < MAX) {
   const f = sim.cuadroActual, t = (f * 1000) / 60;
-  for (let n = 0; n < H; n++) robots[n](f, escena);
+  if (respondiendo && escena === 'mr001') responderFinal(f);
+  else for (let n = 0; n < H; n++) robots[n](f, escena);
   try { sim.cuadro([0, 1, 2, 3].map((n) => (n < H ? entrada.paquete(n + 1, f, t) : null)), !process.env.DIBUJAR); }
   catch (e) { salir(4, `CAÍDA en ${escena} (${avance()}): ${String(e?.stack ?? e).slice(0, 1200)}`); }
   for (const ev of vigilar()) {
@@ -111,12 +132,13 @@ while (sim.cuadroActual < MAX) {
       if (/^mg/.test(escena ?? '') && ev.escena !== escena) { const v = minijuegos.get(escena) ?? []; v.push(f - desde); minijuegos.set(escena, v); }
       if (ev.escena !== escena) log(`${f}: ${escena ?? '-'} (${f - desde}) → ${ev.escena}${ev.mg ? ` mg${ev.mg} roles ${JSON.stringify(ev.roles)}` : ''} · ${avance()}`);
       escena = ev.escena; desde = f; marca = '';
+      if (!puerta && /^mg/.test(escena)) { puerta = true; ponerEnPuerta(); }
       entrada.fijarMinijuego(ev.mg ?? null, ev.roles ?? 0, ev.escena === 'inst');   // como play.js
-    } else if (ev.tipo === 'fin') { fin = f; log(`${f}: FIN puestos ${JSON.stringify(ev.puesto)} · guardado ${guardados().join(', ') || 'no'}`); }
-    else log(`${f}: ${ev.tipo}`);
+    } else if (ev.tipo === 'fin') { fin = f; respondiendo = true; entrada.soltarTodo(); log(`${f}: FIN puestos ${JSON.stringify(ev.puesto)} · guardado ${guardados().join(', ') || 'no'}`); }
+    else { if (ev.tipo === 'nueva') respondiendo = false; log(`${f}: ${ev.tipo}`); }
   }
   // después del resultado, la escena «menu» es la salida del diálogo final: el sitio vuelve ahí a su menú (play.js)
-  if (fin !== null && (++cuadrosFin >= TRAS || escena === 'menu')) salir(0, `TERMINÓ en ${fin}, después: ${escena} ${avance()}`);
+  if (fin !== null && (++cuadrosFin >= TRAS || escena === 'menu' || /^mg/.test(escena))) salir(0, `TERMINÓ en ${fin}, después: ${escena} ${avance()}`);
   if (f % 60 === 0) {
     const a = escena === 'mr001' ? avance() : escena;
     if (a !== marca) { marca = a; desde = escena === 'mr001' ? f : desde; }
