@@ -64,6 +64,9 @@ const CSS = `
 .isla-guia{position:absolute;left:56px;right:56px;top:max(8px,env(safe-area-inset-top));z-index:7;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;justify-content:center;
   pointer-events:none;font:700 clamp(.68rem,1.7vmin,.95rem)/1.25 system-ui,sans-serif;color:#12384f}
 .isla-guia[hidden]{display:none}
+/* apaisado: la pantalla de instrucciones ocupa el centro; las tarjetas van a los márgenes, bajo el título */
+@media (orientation:landscape){.isla-guia{left:8px;right:8px;top:22%;display:grid;grid-template-columns:auto auto;justify-content:space-between;justify-items:start;align-content:start}
+  .isla-guia section:nth-of-type(even){justify-self:end}.isla-guia button{grid-column:1}}
 .isla-guia section{flex:0 0 auto;max-width:100%;padding:6px 10px 8px;border-radius:14px;background:rgba(255,255,255,.93);box-shadow:0 6px 18px rgba(0,0,0,.28);border-top:4px solid var(--jugador)}
 .isla-guia h2{margin:0 0 4px;font-size:1em;font-weight:800;white-space:nowrap}
 .isla-guia h2 small{display:block;font-size:.85em;font-weight:700;color:#4d6b7f}
