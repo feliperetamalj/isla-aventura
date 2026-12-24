@@ -22,8 +22,8 @@ export function crearTabla(datos) {
   // Quien apunta siempre necesita A: antes de empezar, el juego espera que cada persona apunte a su Mii y oprima A. La tabla del disco solo trae lo que
   // se usa jugando (mg300, el equipo de tres: ninguno), y sin A en la pantalla táctil el minijuego no empezaba nunca.
   const conA = (r) => (r?.pose === 'apuntar' && !r.botones.includes('A') ? { ...r, botones: ['A', ...r.botones] } : r);
-  // «Desafío de golf» (mg416): el golpe es un tirón dentro de un mismo cuadro, que la palanca y el teclado no producen; se da con «¡Agita!».
-  const conGolpe = (mg, r) => (r && +mg === 416 && !r.mov.includes('agitar') ? { ...r, mov: [...r.mov, 'agitar'] } : r);
+  // «Desafío de golf» (mg416): inclinar hacia atrás levanta el palo y el golpe es un tirón, que el teclado graduado no produce; se da con «¡Agita!».
+  const conGolpe = (mg, r) => (r && +mg === 416 ? { ...r, mov: r.mov.includes('agitar') ? r.mov : [...r.mov, 'agitar'], pista: 'Inclina hacia atrás para levantar el palo y ¡Agita! para golpear' } : r);
   const conTope = (mg, r) => (r && TOPE_GRADOS[mg] ? { ...r, tope: TOPE_GRADOS[mg] * Math.PI / 180 } : r);
   return {
     // el rol pedido (rol 0 si el minijuego no tiene ese); null si el minijuego no está

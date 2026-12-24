@@ -25,7 +25,7 @@ Una sola tabla en el código: `web/app/isla/input/mando.js` (mando), `entrada.js
 Girar apuntando (un minijuego, mg410) necesita que el Wii Remote emulado incline los puntos IR: parche
 `pipeline/isla/recomp/parches/0011-ir-giro.patch`, pendiente de entrar en un build. Sin él no gira con ningún control.
 
-En vertical, inclinar hacia los lados (palanca táctil, A y D) gira la muñeca, igual que el stick del mando. Qué eje lee el único minijuego de ese tipo (mg416) no está confirmado en el juego.
+En vertical, inclinar hacia los lados (palanca táctil, A y D) gira la muñeca, igual que el stick del mando. El único minijuego de ese tipo (mg416, golf) lee el otro eje, confirmado en el juego real: inclinar hacia atrás (palanca o stick abajo, S) levanta el palo y «¡Agita!» golpea; hacia delante el golpe no cuenta. La guía lo dice en pantalla.
 
 ## Pantalla (iPhone apaisado, 844×390)
 

@@ -26,6 +26,7 @@ test('mg416 (golf) trae «agitar»: el golpe se da con «¡Agita!», también en
   const rol = { rol: 0, pose: 'vertical', botones: [], mov: ['inclinar'] }, t = crearTabla({ 416: { roles: [rol] }, 5: { roles: [rol] } });
   assert.deepEqual(t.minijuego(416).mov, ['inclinar', 'agitar']);
   assert.equal(controlesDe(t.minijuego('416', 0)).agitar, true);
+  assert.match(t.minijuego(416).pista, /hacia atrás/);
   assert.deepEqual(t.minijuego(5).mov, ['inclinar']);
   assert.deepEqual(rol.mov, ['inclinar']);   // no toca los datos
 });

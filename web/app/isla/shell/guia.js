@@ -1,5 +1,5 @@
 // Isla Aventura · guía de controles sobre la pantalla de instrucciones de un minijuego: qué pide y con qué se hace en el control de cada persona.
-// Sale de la misma tabla que la entrada (input/tabla.js + input/mando.js + TECLAS): aquí no hay nada escrito por minijuego. Íconos y textos propios.
+// Sale de la misma tabla que la entrada (input/tabla.js + input/mando.js + TECLAS): aquí no hay nada escrito por minijuego (la pista va en la tabla). Íconos y textos propios.
 //   const g = montarGuia({ host, entrada, jugadores: [{ n: 1, control: 'gamepad', familia: () => 'playstation' }] }); g.destroy()
 import { B, nombreBoton } from '../../shell/mando.js';
 import { stickAgita, sticksIguales, giraAparte } from '../../shell/mando/isla.js';
@@ -59,6 +59,8 @@ export function filasDe(min, control, familia = 'generico') {
 }
 // Pista de cómo se sostiene: solo importa con un Wii Remote o el celular en la mano
 export const poseDe = (min, control) => (control === 'celular' || control === 'wiimote' ? POSE[min.pose] : null);
+// La pista de la tabla habla de nuestros controles; con un Wii Remote o el celular en la mano el gesto es el de la consola
+export const pistaDe = (min, control) => (control === 'celular' || control === 'wiimote' ? null : min.pista ?? null);
 
 const CSS = `
 .isla-guia{position:absolute;left:56px;right:56px;top:max(8px,env(safe-area-inset-top));z-index:7;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;justify-content:center;
@@ -70,6 +72,7 @@ const CSS = `
 .isla-guia section{flex:0 0 auto;max-width:100%;padding:6px 10px 8px;border-radius:14px;background:rgba(255,255,255,.93);box-shadow:0 6px 18px rgba(0,0,0,.28);border-top:4px solid var(--jugador)}
 .isla-guia h2{margin:0 0 4px;font-size:1em;font-weight:800;white-space:nowrap}
 .isla-guia h2 small{display:block;font-size:.85em;font-weight:700;color:#4d6b7f}
+.isla-guia p{margin:5px 0 0;max-width:13em}
 .isla-guia dl{display:grid;grid-template-columns:auto auto;gap:3px 10px;margin:0;align-items:center}
 .isla-guia dt{color:#4d6b7f;white-space:nowrap}
 .isla-guia dd{margin:0;display:flex;flex-wrap:wrap;gap:3px;align-items:center}
@@ -114,7 +117,7 @@ export function montarGuia({ host, entrada, jugadores, doc = globalThis.document
       const min = entrada.asiento(j.n).minijuego;
       if (!min?.menu) return [];
       const familia = j.control === 'gamepad' ? iconos(j.mandoId?.() ?? '', j.familia?.()) : null;
-      return [{ n: j.n, mg: min.mg, control: NOMBRE_CONTROL[j.control], pose: poseDe(min, j.control), filas: filasDe(min, j.control, familia ?? undefined) }];
+      return [{ n: j.n, mg: min.mg, control: NOMBRE_CONTROL[j.control], pose: poseDe(min, j.control), filas: filasDe(min, j.control, familia ?? undefined), pista: pistaDe(min, j.control) }];
     });
     const clave = JSON.stringify(tarjetas);
     if (clave === antes) return;
@@ -127,6 +130,7 @@ export function montarGuia({ host, entrada, jugadores, doc = globalThis.document
       const dl = el('dl');
       for (const f of c.filas) { const dd = el('dd'); dd.append(...f.como.map(ficha)); dl.append(el('dt', f.que), dd); }
       s.append(h2, dl);
+      if (c.pista) s.append(el('p', c.pista));
       return s;
     }), cerrar);
   };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { validarRol } from '../input/tabla.js';
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {} };
-const { filasDe, fichaMando, iconos, poseDe } = await import('./guia.js');
+const { filasDe, fichaMando, iconos, poseDe, pistaDe } = await import('./guia.js');
 const rol = (pose, botones = [], mov = []) => validarRol({ rol: 0, cont: 0, pose, botones, mov });
 const texto = (filas) => filas.map((f) => [f.que, f.como.map((x) => x.t)]);
 
@@ -32,4 +32,11 @@ test('cada control dice solo lo que pide el minijuego', () => {
   assert.deepEqual(texto(filasDe(rol('lado', [], ['inclinar']), 'teclado')), [['Inclinar', ['A', 'D', 'W', 'S']]]);
   assert.equal(poseDe(lado, 'wiimote'), 'De lado');
   assert.equal(poseDe(lado, 'gamepad'), null);
+});
+
+test('la pista de la tabla sale con pantalla, mando y teclado, no con el celular ni el Wii Remote', () => {
+  const m = { ...rol('vertical', [], ['inclinar']), pista: 'Así' };
+  for (const c of ['tactil', 'gamepad', 'teclado']) assert.equal(pistaDe(m, c), 'Así');
+  for (const c of ['celular', 'wiimote']) assert.equal(pistaDe(m, c), null);
+  assert.equal(pistaDe(rol('vertical'), 'tactil'), null);
 });
