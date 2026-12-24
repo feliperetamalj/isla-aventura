@@ -3,7 +3,7 @@
 # Uso: [VERSION=5.3] armar-arbol.sh [carpeta del repo con pipeline/isla/recomp] [destino=~/isla-recomp-build/web]
 #   VERSION=5.3 (por defecto): base v5.1 + dibujo por pase + giro + 200 Hz, sin el audio a tiempo real; huellas de la referencia v4–v5.1.
 #   VERSION=5.4: la 5.3 + audio a tiempo real (0002 y 0011-dma) + su costo (0003 y 0004) + los 60 cuadros con imagen y sonido completos
-#   (audio/0005 y 0006) + derivadas del TEV (gl/0005); referencia de huellas propia (v5.4).
+#   (audio/0005 a 0007) + derivadas del TEV (gl/0005); referencia de huellas propia (v5.4).
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
 # recompiler/recomp.py en el árbol; solo cambia OSSelectThread.
@@ -42,7 +42,8 @@ else
     audio/0004-espera-cola.patch                                                                 # isla-audio-astra (espera ociosa; traductor)
     audio/0005-reloj-en-manejador.patch                                                          # isla-recomp (sin salto dentro de un manejador)
     audio/0006-espera-irq.patch                                                                  # isla-audio-astra (primero el fin de DMA pendiente)
-    gl/0005-tev-derivadas.patch)                                                                 # isla-opus56 (derivadas del TEV)
+    gl/0005-tev-derivadas.patch                                                                  # isla-opus56 (derivadas del TEV)
+    audio/0007-espera-cero-por-cuadro.patch)                                                     # isla-recomp (nada del reloj fuera del estado)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"

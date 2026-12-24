@@ -101,7 +101,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
     juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
   - **v5.4** (en pruebas) = lo mismo + audio/0002 + 0011-dma-espera-acotada + audio/0003-reloj-web + audio/0004-espera-cola +
-    audio/0005-reloj-en-manejador + audio/0006-espera-irq + gl/0005-tev-derivadas. El 0012 toca las mismas líneas que el 0002, por eso hay un
+    audio/0005-reloj-en-manejador + audio/0006-espera-irq + audio/0007-espera-cero-por-cuadro + gl/0005-tev-derivadas. El 0012 toca las mismas líneas que el 0002, por eso hay un
     0012 para cada árbol. audio/0005 y 0006 cambian el reloj: huellas propias (`isla-es-pila-unica-v54.txt`), no las de la v5.2.
   - Por qué 0005 y 0006: hasta el 0004 el reloj virtual saltaba dentro del manejador que mezcla el audio y el juego copiaba la imagen dos
     veces en un retrazado y ninguna en el siguiente. Con los dos (Node, tablero, cuadros 401–1000): 600 de 600 retrazados con una copia y
