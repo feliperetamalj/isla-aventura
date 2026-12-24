@@ -3493,11 +3493,20 @@ archivo se envió después al servidor de prueba, con una cuenta nueva.
 | Humano | Maestro | Equilibrio de regalos |
 | CPU, con un humano en otro asiento | Avanzado y Experto | Equilibrio de regalos |
 
-En los seis casos la cuenta de partidas del juego pasó de 0 a 1. Falta
-una partida entera jugada por una persona en el navegador, desde el
-comienzo hasta el aviso del logro.
+En los seis casos la cuenta de partidas del juego pasó de 0 a 1.
 
-Los archivos traen 17 marcas de minijuegos (§ 3.4) tras esa partida. El
+[Juego real en Node, partida natural] Una persona simulada y tres CPU en
+Avanzado jugaron una partida entera desde el arranque directo, sin tocar
+la memoria (`partida-humanos.mjs`, semilla 1, motor 5.3). La persona usó
+solo los controles de la pantalla táctil. La partida se retomó dos veces
+desde un estado exportado y duró 283 217 cuadros, 13 rondas y 14
+minijuegos, sin trabas. Ganó la persona. El servidor de prueba aceptó el
+`wiiparty.bin` que escribió el juego y dio Equilibrio de regalos, Nivel
+Experto y Calentando motores. El archivo tiene 14 marcas de minijuegos,
+tantas como los que se jugaron. Falta verlo en el navegador, hasta el
+aviso del logro.
+
+Los seis archivos de la CPU traen 17 marcas de minijuegos (§ 3.4). El
 sitio suma tres logros que no son desbloqueos del original: 10 y 25
 minijuegos distintos, contados en las 88 marcas, y terminar una partida
 en línea. Este último sale del resultado por consenso, no del guardado.
