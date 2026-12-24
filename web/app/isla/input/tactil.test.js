@@ -6,8 +6,8 @@ import { validarRol } from './tabla.js';
 
 const rol = (pose, botones = [], mov = []) => validarRol({ rol: 0, cont: 0, pose, botones, mov });
 
-test('sin minijuego (tablero y menús): cruceta, A, B y el dedo apunta', () => {
-  assert.deepEqual(controlesDe(null), { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true });
+test('sin minijuego (tablero y menús): cruceta, A, B, − (mapa del tablero) y el dedo apunta', () => {
+  assert.deepEqual(controlesDe(null), { palanca: 'cruz', botones: ['A', 'B', '−'], agitar: false, apuntar: true });
 });
 
 test('cada minijuego muestra solo lo que usa', () => {

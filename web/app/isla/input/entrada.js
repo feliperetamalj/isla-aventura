@@ -38,10 +38,10 @@ export const CRUZ_VERTICAL = Object.freeze({ arriba: 'UP', abajo: 'DOWN', izq: '
 const DE_PANTALLA = Object.freeze({ UP: 'arriba', DOWN: 'abajo', LEFT: 'izq', RIGHT: 'der' });
 export const POSES = Object.freeze(['vertical', 'lado', 'apuntar']);
 // Teclado y mouse (shell/controles/isla.js lo muestra; un teclado = un asiento). Las flechas son la cruceta (direcciones de pantalla), Enter y el
-// clic izquierdo A, Shift y el clic derecho B, Z y X los botones 1 y 2, Espacio agita (sostenido) y A/D W/S inclinan y Q/E giran la muñeca
+// clic izquierdo A, Shift y el clic derecho B, Z y X los botones 1 y 2, M el − (mapa del tablero), Espacio agita (sostenido) y A/D W/S inclinan y Q/E giran la muñeca
 export const TECLAS = Object.freeze({
   ArrowUp: ['cruz', 'arriba'], ArrowDown: ['cruz', 'abajo'], ArrowLeft: ['cruz', 'izq'], ArrowRight: ['cruz', 'der'],
-  Enter: ['boton', 'A'], ShiftLeft: ['boton', 'B'], ShiftRight: ['boton', 'B'], KeyZ: ['boton', 'ONE'], KeyX: ['boton', 'TWO'],
+  Enter: ['boton', 'A'], ShiftLeft: ['boton', 'B'], ShiftRight: ['boton', 'B'], KeyZ: ['boton', 'ONE'], KeyX: ['boton', 'TWO'], KeyM: ['boton', 'MINUS'],
   Space: ['agitar'], KeyA: ['inclinar', 'izq'], KeyD: ['inclinar', 'der'], KeyW: ['inclinar', 'adelante'], KeyS: ['inclinar', 'atras'], KeyQ: ['girar', -1], KeyE: ['girar', 1],
 });
 export const MOUSE = Object.freeze({ 0: 'A', 2: 'B' });   // botón del mouse → botón del Wii Remote; el movimiento es el puntero

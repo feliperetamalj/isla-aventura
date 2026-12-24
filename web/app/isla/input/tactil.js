@@ -4,18 +4,18 @@
 // La palanca es lo que el minijuego pide con el cuerpo: cruceta (direcciones de pantalla; de lado se giran solas), inclinar el mando (analógica)
 // o girar la muñeca. Botones: A, B, 1, 2 y «¡Agita!» (cada toque = una sacudida completa, sostenido = sacudida seguida). En los minijuegos de agitar
 // sin otros botones, «¡Agita!» es grande y tocar o deslizar el dedo en cualquier parte también agita. Sin minijuego (tablero, instrucciones y
-// menús): cruceta, A y B y el dedo apunta. El esquema cambia solo con cada minijuego (entrada.alCambiar), con una transición corta.
+// menús): cruceta, A, B y − (en el tablero abre y cierra el mapa, y salta la presentación) y el dedo apunta. El esquema cambia solo con cada minijuego (entrada.alCambiar), con una transición corta.
 import { crearBotonTactil } from '../../touch/botones.js';
 import { vibrar } from '../../touch/haptica.js';
 import { punteroDe } from './entrada.js';
 
 export const UMBRAL = 0.45;   // la palanca como cruceta: más que esto en un eje = esa flecha
 export const DESLIZAR_PX = 48;   // en los de agitar, cada tanto de dedo deslizado = una sacudida
-const NOMBRE_BOTON = Object.freeze({ A: 'A', B: 'B', 1: 'ONE', 2: 'TWO' });
+const NOMBRE_BOTON = Object.freeze({ A: 'A', B: 'B', 1: 'ONE', 2: 'TWO', '−': 'MINUS' });
 
 // Qué se muestra para un minijuego ({ pose, botones, mov } de tabla.js o null)
 export function controlesDe(min) {
-  if (!min) return { palanca: 'cruz', botones: ['A', 'B'], agitar: false, apuntar: true, soloAgitar: false };
+  if (!min) return { palanca: 'cruz', botones: ['A', 'B', '−'], agitar: false, apuntar: true, soloAgitar: false };
   const palanca = min.botones.includes('cruz') ? 'cruz' : min.mov.includes('inclinar') ? 'inclinar' : min.mov.includes('girar') ? 'girar' : null;
   let botones = min.botones.filter((b) => b !== 'cruz');
   const agitar = min.mov.includes('agitar');
@@ -64,7 +64,7 @@ export function montarTactil({ host, entrada, asiento, area = () => host.getBoun
   // botones en arco a la izquierda del pulgar derecho: A y 2 (los principales) abajo a la derecha, B y 1 (a su izquierda, como en el mando de lado) un poco más arriba;
   // ningún minijuego pide A con 1 o 2, así que comparten sitio
   const SITIO = [{ right: 34, bottom: 28 }, { right: 128, bottom: 70 }, { right: 34, bottom: 128 }, { right: 138, bottom: 168 }];
-  const SLOT = { A: 0, 2: 0, B: 1, 1: 1 };
+  const SLOT = { A: 0, 2: 0, B: 1, 1: 1, '−': 3 };
   const botones = {}, offs = [];
   for (const [txt, bit] of Object.entries(NOMBRE_BOTON)) {
     const b = el('button', 'it-boton', txt); b.type = 'button'; b.setAttribute('aria-label', `Botón ${txt}`);

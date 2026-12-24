@@ -144,7 +144,7 @@ test('cuatro asientos independientes', () => {
   assert.deepEqual([1, 2, 3, 4].map((i) => botones(e.reportes(i, 0, T0)[0])), [0x800, 0x400, 0x200, 0x100]);
 });
 
-test('teclado: flechas = cruceta de pantalla, Enter = A, Shift = B, Z = 1, X = 2, y la repetición del teclado no cuenta', async () => {
+test('teclado: flechas = cruceta de pantalla, Enter = A, Shift = B, Z = 1, X = 2, M = −, y la repetición del teclado no cuenta', async () => {
   const { TECLAS } = await import('./entrada.js');
   const e = crearEntradaIsla(), a = e.asiento(1);
   const m = (c) => botones(e.reportes(1, c, T0)[0]);
@@ -153,7 +153,7 @@ test('teclado: flechas = cruceta de pantalla, Enter = A, Shift = B, Z = 1, X = 2
   a.tecla('Enter', false);
   assert.equal(m(1), 0);
   let c = 2;
-  for (const [code, bit] of [['ShiftLeft', BOTON.B], ['KeyZ', BOTON.uno], ['KeyX', BOTON.dos], ['ArrowUp', BOTON.arriba], ['ArrowLeft', BOTON.izquierda]]) {
+  for (const [code, bit] of [['ShiftLeft', BOTON.B], ['KeyZ', BOTON.uno], ['KeyX', BOTON.dos], ['KeyM', BOTON.menos], ['ArrowUp', BOTON.arriba], ['ArrowLeft', BOTON.izquierda]]) {
     a.tecla(code, true);
     assert.equal(m(c++), bit, code);
     a.tecla(code, false);
