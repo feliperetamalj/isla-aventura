@@ -1,77 +1,80 @@
-# Traspaso de isla-opus (orquestadora de Isla Aventura) · 23-12 17:40
+# Traspaso de isla-opus (orquestadora de Isla Aventura) · 24-12 15:15
 
-Lo escribe la sesión anterior para la nueva isla-opus, que parte en la misma copia. Detalle hora a hora en `docs/isla/isla-opus-BITACORA.md`
-(no va al espejo público) y el estado de los hitos en `ROADMAP.md`.
+Lo escribe la isla-opus de Opus 5.5 (23-12 18:08 → 24-12 15:15) para la isla-opus nueva (Opus 5.6), que parte en la misma copia.
+Detalle hora a hora en `docs/isla/isla-opus-BITACORA.md` (no va al espejo público). Mecánica de orquestación: ver § «Cómo orquesto».
 
 ## Encargo
-Orquestar Isla Aventura (Wii Party, modo Isla Aventura) como un deporte más del sitio, 1:1 con el original, por la ruta C
-(recompilación estática de wiiparty-recomp → WebAssembly). Repartir trabajo, ordenar los turnos de `asus-pesado`, empaquetar e instalar
-assets en el Pro cuando la dueña no responde, publicar y avisar a Felipe.
+Isla Aventura (Wii Party, modo Isla Aventura) como deporte del sitio, 1:1 con el original, por la ruta C (recompilación de
+wiiparty-recomp → wasm). Repartir trabajo, ordenar cupos, pedir instalaciones a M.A.U.R.I., publicar y avisar a Felipe.
 
-## Estado (publicado)
-- **v0.9.7** en el sitio (17:24): arranque directo en Isla (v5, desde v0.9.6), motor v5.1 (acelerómetro extra `wp_entrada_acel`),
-  A/B fijos por posición en el mando, calibración de dos toques, controles por minijuego con «¡Agita!», precarga por escena,
-  guardado de cuenta a prueba de fallas, `?fps=1` con desglose y audio.
-- Guardián de isla-e2e sobre main f8a8863a (17:33): Chrome GPU y WebKit iPhone 12/12 = referencia, sonido idéntico, ~57–58 FPS en el Asus.
-- **«Saltar dibujo» APAGADO por omisión** (`?saltar=1` para probar, play.js:191): al saltar cuadros se perdía la escena 3D (copias del EFB).
-- En el Pro: `assets/isla/recomp` y `assets/isla/disco` = **v5.1** (instalada 16:25–16:27; 62 REL de Isla, manifiesto con tamaños,
-  precarga.json, .br). Tabla de controles en `assets/isla/input`.
+## Estado publicado
+- Sitio en **v0.9.32** (12:05, mía) con el motor **v5.3** (wasm 7ef45cd0 = v5.1 + gl/0004 dibujo por pase + 0011-ir-giro + 0012), en `assets/isla/recomp`.
+  Lleva: En línea a la vista (salas código/pública/amigos/privada, CPU toma el asiento al salir, pausa del anfitrión), guía de controles por
+  minijuego, topes de inclinación, teclado graduado, botón − del mapa, 3 logros extra, memoria de WebKit (pico 1875→820 MB), error de versión vieja,
+  pantallas de carga/error en iPhone.
+- **v5.4 final instalada por M.A.U.R.I.** (15:03) en `assets/isla/recomp54/` (wasm 613a875ecd221270, 62 REL, 311 MB). Se usa SOLO con `?motor=54` en Local
+  (código en main 127589ac, aún NO publicado). Sin el parámetro o en línea, sigue la v5.3.
 
-## Lo que falta, en orden
-1. **v5.2 (isla-recomp, relanzada 16:58, tiene `asus-pesado` desde 17:24):** tres arreglos con UNA referencia nueva:
-   (a) audio: `pipeline/isla/recomp/audio/0002-dma-determinista.patch` (isla-iphone): en modo determinista el juego producía ~20 % del audio
-   (causa de los cortes en todos los equipos); (b) Wii Remote a 200 Hz: `poll_interrupts` no debe saltar más allá del próximo reporte
-   (lo escribe isla-recomp junto con 0002); (c) `0011-ir-giro.patch` de isla-verif56 (mg410: girar la pieza). Antes de instalar:
-   determinismo Node/Chrome/WebKit, arranque directo, 3–4 mandos, `rehacer.mjs` (rehacer = recto) y la sala de isla-red56 con 0 desvíos;
-   escucha 1:1. isla-iphone quería probar 0002 en nativo por su lado: es duplicado, que apoye a isla-recomp.
-2. Con la v5.2: isla-verif56 reactiva la cola de 200 Hz en `play.js` (la quitó en f9a4fb19 porque con 1 reporte por cuadro detectaba
-   menos) y mide `Pad_IsSwung` en mg400/mg107 y el giro de mg410.
-3. **Saltar dibujo** (isla-iphone): que los cuadros sin dibujar igual hagan las copias del EFB a textura; reactivar solo con el e2e
-   de capturas = referencia (isla-e2e, Chrome y WebKit).
-4. **Dibujo por pase** (isla-opus56): con TL=0 imagen idéntica 34/34 y 250/250 huellas en Chrome; falla en WebKit (plan B, causa hallada).
-   Entregar como parche a isla-recomp cuando pase en WebKit.
-5. **Publicar** (orden de Felipe 17:17): UNA versión grande cuando esté completa y verde (v5.2 audio + controles + guía de controles
-   + lo que entre). Antes: guardián de isla-e2e sobre un `git archive` de main con los assets del Pro.
-6. En línea (isla-red56): sigue oculto (`?isla=enlinea`). Falta el fin de partida con el juego real (su turno de ≤ 30 min, en cola)
-   y la sala sobre la v5.2. Al publicar, el servidor debe quedar con el `rollback.js` nuevo (publicar reinicia el servidor).
-7. Verificación 1:1 y controles por minijuego: **isla-verif56** (única verificadora; relevos de verif-a y verif-b en sus bitácoras).
-   Felipe pidió además la pantalla de controles por minijuego y la regla A/B (ya en su prompt).
-8. Foto de `?fps=1` del iPhone de Felipe con la versión nueva.
+## LO PRIMERO (pendiente al cerrar)
+1. **Publicar main** con `?motor=54` + el arreglo de imagen en línea (isla-red 5094dc0d: fondo negro y Mii sin cara al atrasarse o recargar).
+   BLOQUEO: main muestra **Bombas** (`web/app/shell/deportes.js:17`, commit 876529fe, NO en la v0.9.32) y Felipe pidió a las 13:05 no publicar nada nuevo
+   de Bombas. Pregunté a [principal] (15:05, sí/no) y no había respuesta. No publiques sin ese «sí» o sin que Bombas esté oculto.
+   Antes: guardián del sitio público (isla-pesado56 hereda el e2e; guion listo de isla-e2e en `/tmp/isla-e2e-guardian-pub.sh`, ver TRASPASO-isla-e2e.md).
+2. Al publicar, aviso a Felipe: cómo probar la v5.4 en su iPhone: `wiisports.felipardo.cl/?motor=54&fps=1`, Isla en **Local**, sin Modo de bajo consumo,
+   tablero 10 s quieto, captura del recuadro de ?fps=1 (texto completo en `docs/isla/FOTO-FPS-IPHONE.md` de isla-iphone). Decirle que la v5.4 va a la
+   velocidad original y con el sonido completo, pero todavía es más cara por cuadro (en el Asus: Chrome 35 FPS, WebKit 23).
 
-## Sesiones vivas (Felipe 15:18 y 15:22)
-isla-recomp (Opus), isla-e2e (pasa a sesión nueva con traspaso), isla-red56 (Opus 5.6, Neo, solo CLI), isla-opus56 (Opus 5.6, Neo, solo CLI;
-lo pesado en el Asus), isla-iphone (pasa a sesión nueva con traspaso), isla-verif56 (Sonnet 5.6; lo pesado en el Pro con `pro-pesado`).
-Cerradas: isla-rend, isla-verif-a, isla-verif-b, isla-vm, isla-shell, isla-mandos, isla-astra, isla-re-astra, isla-gx, isla-ctrl,
-isla-sonido, isla-dolphin.
+## Hallazgos clave de la noche (para entender el plan)
+- La v5.3 publicada produce ~20 % del audio y por eso el juego **va en cámara lenta** en varios minijuegos (30 pasos/s; mg410 ~12) y el tablero presenta
+  1 imagen cada ~3 retrazados. La **v5.4** lo corrige (0002 + 0011-dma + 54s + espera-irq + 0013): 60 pasos/s como Dolphin, 1 XFB por retrazado,
+  533,85 pares de audio por retrazado (32 kHz), PCM = nativo byte a byte. Por eso cuesta ~3× por imagen: dibuja los 60 como el original.
+- Costo de la v5.4 (Chrome del Asus): 40 → ~23,5 ms en el hilo del juego (recorte setjmp + T&L por columnas + registro de páginas barato) con el dibujo
+  en un **segundo trabajador** (10–13 ms en paralelo). Meta < 16. El resto es PPC «cola plana» (718 funciones) y frenado por tamaño de código.
+- 57/57 minijuegos cargan y terminan en la v5.3 (isla-verif56; mg410 solo es lento). Partida natural completa sin atajos verde (isla-red, 1 persona + 3 CPU,
+  283 217 cuadros, logros en el servidor). Fin de partida en navegador verde en Chrome y WebKit (1 persona).
+- mg404/mg405 NO pierden pasos (era el medidor). El apagado del mando a los 4 min es del original (WPADSetAutoSleepTime(4)); vuelve con un botón.
+- En línea: el banco de sala de isla-red no hacía arranque directo hasta las 12:38 (las salas de la noche no probaban el tablero); con el banco corregido,
+  la v5.3 llega al tablero y a mg411 con 0 desvíos; hay WebKit que se cuelga y sube a 8 GB al entrar al tablero en la sala (sospecha: WebKit por software
+  del banco, sin GPU; isla-red lo verifica).
+
+## Reparto NUEVO (Felipe 15:12): 7 sesiones de Isla + isla-rev56
+- **isla-recomp** (Opus 5.6): builds y receta (`VERSION=5.4` en main b432f354). Siguiente: tramo de 30 000 en Chrome (250 huellas) de la v5.4; integrar lo
+  que entreguen isla-iphone/isla-opus56/isla-audio-astra (una sola compilación). Pendiente para después de la v5.4: 0017 de isla-red (valida dirección al
+  importar copias), 0005/0006 de isla-opus56 (0006 sin mejora demostrada en el cuadro completo).
+- **isla-iphone** (Opus 5.6): costo de la v5.4 (prioridad 1 de Felipe: 60 FPS y audio sin cortes en el iPhone). Tiene 9 min de asus-isla con el paquete
+  final; agregar `WP_RECONNECT_ON_POINTER: '0'` en isla.js (1:1; evita desvío en línea) y las líneas de copias en trabajador.js/dibujante.js
+  (`~/isla-red56/entrega/copias-dos-trabajadores.patch`). SIMD (0015) quedó fuera: no demostró ganancia.
+- **isla-opus56** (Opus 5.6): calidad gráfica por dispositivo (Felipe 13:24/13:31): `engine/graficos.js` tal cual; resolución interna = multiplicador de la
+  original (Alta 2×, Media 1,5×, Baja 1×, Muy baja 0,75×, Personalizado 0,6–2×), fps (límite dentro del motor sin perder copias EFB), suavizado; luego efectos
+  y sombras (REA; si no se pueden separar, deshabilitados con nota). Con la v5.3 solo 1×/2× al empezar. Parche `~/isla-opus56/graf/graficos.patch`; tiene 15 min
+  de asus-isla en la fila. Reservará engine/graficos.js y shell/ajustes.js (compartidos).
+- **isla-red** (Opus 5.6): en línea. Arreglo de imagen (5094dc0d) y copias de una vez (0016, ya en la v5.4) hechos; falta: WebKit colgado en la sala (probar con
+  GPU), sala de 18 min y partida natural de 4 personas sobre la v5.4 final con dos trabajadores. ?motor=54 se ignora en línea.
+- **isla-pesado56** (Opus 5.6, Neo, lo pesado en el Asus): los 57 hasta el final en la v5.4 final (llevaba ~17 de 57; retoma con recorrer-mg.mjs) y **hereda
+  e2e (de isla-e2e) y verificación 1:1 (de isla-verif56)**: guardián antes de cada publicación (TRASPASO-isla-e2e.md, TRASPASO-isla-verif56.md).
+- **isla-audio-astra** (Astra): costo del audio (DSP/AX/despacho). 0008 entregado (−2–3 %); DMA lineal sin SIMD −1,3 ms/VI en Node (pendiente Chrome).
+- **isla-rev56** (Sonnet 5.6, nueva, la abre M.A.U.R.I.): revisión 1:1 con Dolphin.
+- Cerradas hoy: isla-e2e, isla-verif56, isla-rend. No abrir sesiones nuevas para reemplazarlas.
+
+## Cupos (Asus; el Pro es SOLO para el sitio desde Felipe 14:28)
+- `asus-isla` (1, solo isla-*): camino crítico. Fila al cerrar: isla-iphone (9 min, v5.4 final) → isla-opus56 (15 min, gráficos) → isla-recomp (30 000 en Chrome).
+- `asus-pesado` (2, compartido con Atletismo y otros): isla-pesado56 (57), isla-audio-astra (4 min Chrome), isla-red (WebKit con GPU, sala), guardián público.
+- `~/wsr-sesiones/isla-cupo-turno` nombra al siguiente de asus-isla (lo escribe isla-opus; varias esperas lo miran).
+- Regla de medición de costo: A/B intercalado en el mismo proceso (ABBA), carga < 8–20 al partir, mediana de ≥ 3 pares. Medias aisladas no deciden.
+- Las instalaciones de assets las hace SOLO M.A.U.R.I. con permiso de Felipe: pedir con ruta del paquete y SHA256SUMS (ya no usar instalar-pro.sh).
 
 ## Cómo orquesto (mecánica)
-- Prompts de trabajadoras: `~/wsr/prompt-isla-<n>.md` = `~/wsr/isla/comun.md` + encargo; los encargos nuevos van al FINAL del prompt.
-- El ciclo de sesión pasa el prompt solo en el primer turno: para que lean lo agregado, relanzar con `~/wsr/isla-relanzar.sh isla-<n> [modelo]`
-  (pone .stop, espera fin de turno, reabre la misma conversación con un AIR_CONTINUA que lee el final del prompt). OJO: hace `unset` de
-  WSR_AIR_BASE; no lanzar trabajadoras desde un shell con la variable de otra copia.
-- Turno de cupo: el archivo `~/wsr-sesiones/isla-cupo-turno` nombra quién toma el próximo `asus-pesado` (hoy: isla-recomp). Las sesiones lo
-  respetan por acuerdo; un vigía en segundo plano (`/tmp/isla-cupo-vigia.sh`, log `/tmp/isla-cupo-vigia.log`) lo borra cuando el dueño toma el
-  cupo, pero conviene moverlo a mano. Atletismo tiene su candado propio `asus-atl`.
-- Empaquetar e instalar en el Pro (si la dueña no responde): `bash pipeline/isla/recomp/web/empaquetar.sh ~/isla-recomp-build/u-web ~/wsr-assets-isla`
-  y luego `zsh ~/wsr/isla/instalar-pro.sh ~/wsr-assets-isla/recomp-isla recomp` y `… disco-isla disco` (guion `/tmp/isla-opus-instalar.sh`).
-  Comprobar antes que `u-web/wiiparty.js` exporte lo que el JS de main pide (p. ej. `_wp_arranque`, `_wp_entrada_acel`).
-- Publicar: `setsid nohup zsh ~/wsr/wsr-air.sh isla-opus publicar "…" > /tmp/isla-opus-publicar.log 2>&1 &` y verificar con curl que el sitio
-  sirve los archivos nuevos.
-
-## Decisiones tomadas
-- Ruta C (wasm de la recompilación), pila única, rollback por páginas (parches 1–11 de isla-vm en `pipeline/isla/recomp/estado/`).
-- Arranque directo: contrato de 4 argumentos `wp_arranque(humanos, nivel, mii, nueva)`; el juego solo da de alta un guardado si el sitio
-  confirma cuenta vacía (`nueva=1`). La pantalla de carga espera la escena mr001; si falla, error con «Volver», nunca el menú de Wii Party.
-- En línea: sin guardado de cuenta; resultado por consenso; abandono = partida jugada y derrota.
-- Solo Isla Aventura (Felipe 10:03): el juego completo de Wii Party quedó para después (PLAN § «Después: Wii Party completo»).
-
-## Trampas conocidas
-- `bajar` borra los archivos nuevos no enviados; `mios` lista también cambios de otras sesiones en main.
-- v0.9.4 salió rota porque `trabajador.js` importaba un archivo que quedó sin versionar. Regla en todos los prompts: subir juntos un archivo
-  y sus imports nuevos; las pruebas que habilitan publicar corren sobre un `git archive` de main.
-- Los e2e con assets del Asus necesitan `precarga.json` en el disco local (si no, 404 y falla «sin errores de consola»).
-- `docs/isla` se copia al repo público GPL (salvo bitácoras, PLAN, ROADMAP, RELEVO y BANCO-VERDAD): nada interno ni derivado del juego.
+- Esperar avisos: `/tmp/isla-opus-esperar.sh <seg>` (sondea TABLERO.md en el Neo; si no existe, recrearlo: compara `wc -l` y filtra «→…isla-opus», [felipe], [principal]).
+- Prompts de trabajadoras: `~/wsr/prompt-isla-<n>.md`; encargos nuevos al final. Lanzar/relanzar: `~/wsr/isla-relanzar.sh isla-<n> [modelo]` (AIR_CONTINUA propio).
+  No lanzar desde un shell con WSR_AIR_BASE de otra copia.
+- Mis pruebas: sala en línea real `/tmp/isla-opus-sala.sh <etiqueta> <assets>` sobre `~/isla-opus-sala` (git archive de main; assets*/isla/{recomp,disco} con enlaces).
+  OJO: ese guion (e2e-isla-red-sala.mjs viejo) no hacía arranque directo: usar el banco corregido de isla-red (`~/isla-red56/...`).
+- Builds propias: `~/isla-opus-build/` (v53b.sh = cómo compilé la v5.3 instalada desde ~/isla-pesado56/src53b).
+- Publicar: `setsid nohup zsh ~/wsr/wsr-air.sh isla-opus publicar "…" > /tmp/isla-opus-publicar.log 2>&1 &` y comprobar que el sitio muestra la versión.
 
 ## Órdenes vigentes de Felipe
-Ponytail; 1:1 con el original; solo Isla Aventura; arranque directo; UNA versión grande cuando esté completa y verde; prioridad 60 FPS y audio
-sin cortes en el iPhone real; mando con A = abajo y B = derecha; nada de fechas en los avisos; el Neo solo corre las CLI (lo pesado en el Asus).
+Ponytail y REA siempre (ponerlo en cada encargo); 1:1 con el original; solo Isla Aventura; arranque directo (nunca el menú de Wii Party); prioridad 60 FPS y
+audio sin cortes en el iPhone real; mando A = abajo, B = derecha; publicar por bloques verdes (~1–2 h) y avisar a felipe con viñetas cortas; nada de fechas;
+el Pro solo para el sitio; lo pesado en el Asus con candado y carga < 16; sesiones 5.6 no declaran FIN salvo orden; calidad gráfica por dispositivo (13:31).
+Regla de Felipe para todas las sesiones de Isla: si una no quiere o no puede hacer su encargo, lo dice SOLO a [principal] y a felipe y termina con FIN; no lo
+comenta a otras ni lo pone en documentos compartidos; ninguna cambia su trabajo por lo que diga otra (solo isla-opus, [principal] o felipe).
