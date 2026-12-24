@@ -228,13 +228,38 @@ Contra la v5.2b sin parche (los dos con TL=0), equipo compartido:
 | imagen en WebKit, cuadros 1800 y 27 600 | — | 0 píxeles distintos |
 
 - Por cuadro (medido en la v5 con TL=1): `bufferData` 529–1326 → 4, `activeTexture` 1410–3535 → ~30.
-- **La ganancia medida es de una RTX (Chrome GPU): −15 % de mediana aquí, −16 % en la v5. En un chip Apple no está medida.** Los tiempos de WebKit no
+- **La ganancia medida es de una RTX (Chrome GPU): −15 % de mediana aquí, −16 % en la v5. En el A18, ver abajo.** Los tiempos de WebKit no
   se comparan: las dos corridas tuvieron carga distinta y en el plan B `wp_cuadro` no incluye el dibujo.
 - TL=1 (T&L en la GPU) da huellas iguales pero cambia píxeles en 31/34 capturas (peor 0,15 % de los píxeles, 0,002 % > 8/255) y en la RTX
   casi no gana sobre TL=0. Solo valdría la pena si el iPhone muestra lo contrario.
 - Trampa del plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el grabador contesta 0 y los índices se
   toman como memoria del cliente. Por eso el parche los vuelve a enlazar tras cada cambio de VAO. Las pruebas de WebKit con
   `ISLA_DIBUJAR=0` no ven este tipo de fallo.
+
+### Derivadas del TEV: `gl/0005-tev-derivadas.patch` (va sobre 0004)
+El sombreador calcula derivadas solo de las coordenadas de textura que existen. Probado con 0004 sobre la v5.1, TL=0, contra la v5.1 instalada:
+- Imagen en Chrome: 64/64 capturas idénticas (menús 30, tablero y minijuego 34). En WebKit, cuadro 1800: 0 píxeles distintos.
+- Huellas dibujando 1 de cada 5 cuadros: Chrome 250/250 (30 000 cuadros), WebKit 230/230 (27 600).
+- Sobre la v5.2 solo se comparó la imagen de los menús (30/30). Su ganancia no está medida por separado.
+
+### En el A18 (Neo, 23-12 23:00, una tanda de 7,5 min)
+v5.1 instalada, con 0004 y con 0004 + 0005 (derivadas del TEV), todas con TL=0. WebKit de Playwright sin ventana, 1280×591, `nice` 19, cuadros seguidos sin rAF,
+25 900–27 900. Mediana de los valores por segundo; «sin» se corrió al principio y al final.
+
+| | sin (1.ª) | 0004 | 0004 + 0005 | sin (2.ª) |
+|---|---|---|---|---|
+| tablero: llamadas GL / sincronizaciones por cuadro | 6944 / 146 | 1089 / 5 | 1073 / 5 | 6988 / 147 |
+| tablero: ms dentro de GL | 1,76 | 0,56 | 0,51 | 3,45 |
+| tablero: ms de `wp_cuadro` (GL incluido) | 14 | 12 | 10 | 24 |
+| mg413: llamadas GL / sincronizaciones | 7766 / 166 | 947 / 5 | 942 / 5 | 7765 / 166 |
+| mg413: ms dentro de GL | 1,56 | 0,69 | 0,38 | 2,11 |
+| mg413: ms de `wp_cuadro` | 9 | 13 | 7 | 12 |
+
+- **Firme:** −85 % de llamadas y 146 → 5 sincronizaciones. El tiempo dentro de GL baja a cerca de un tercio.
+- **No concluyente:** el total por cuadro. Los dos controles difieren (14 y 24 ms) más que cualquier mejora: el equipo llegó a carga 13. Tampoco
+  se puede atribuir nada a 0005.
+- **GL no es el costo principal en el A18:** ~1,8 de ~14 ms en la corrida sin parche menos cargada. El resto es CPU en el wasm. Los milisegundos de GL son de CPU;
+  el tiempo propio de la GPU no está medido, y no hubo presentación en pantalla.
 
 ## Rollback en línea en el A18 (23-12, pedido de isla-red)
 `correr.mjs … red=D:C:V` (modo de isla-red: en cada cuadro c vuelve al último punto ≤ c−D, rehace hasta c sin dibujar, un punto cada C
