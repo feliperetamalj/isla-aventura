@@ -97,7 +97,8 @@ export function renderIslaPlay(app, params = {}) {
     asientos.forEach((a, i) => {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
-      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa) as.rm(m); }));
+      // + y HOME son del sitio (onRemote): el + que cierra el menú no debe abrir además la pausa propia del juego
+      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
       else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
       else if (a.control === 'teclado') teclas.push(as);
       else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
@@ -174,6 +175,9 @@ export function renderIslaPlay(app, params = {}) {
     else if (ev.tipo === 'escena') {
       const escena = ev.escena ?? String(ev.rel ?? '').replace(/\.rel$/, '');   // el simulador manda { rel: 'mg4NN.rel' }
       if (escena === 'mr001') tableroVisto = true;
+      // terminó la partida (o se salió por la pausa del juego) y el juego volvió al menú de Wii Party: aquí solo hay Isla (MAPA § 6.2, SceneStack_Pop tras el
+      // diálogo final). El guardado ya se escribió antes de ese diálogo. En línea la sala cierra antes, en los resultados.
+      else if (escena === 'menu' && tableroVisto && !enLinea) { app.go('isla'); return; }
       if (hechoArranque && escena === 'mr001') { hechoArranque = false; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
       if (escena !== 'mr001') partidaNueva();
       entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0, escena === 'inst');
