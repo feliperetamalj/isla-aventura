@@ -260,9 +260,8 @@ export function renderIslaPlay(app, params = {}) {
         const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
         for (let c = 0; c < 4; c++) {   // canal c del juego ← asiento orden[c]
           const n = asientos[orden[c]]?.humano ? orden[c] + 1 : 0;
-          // shortcut: sin la cola de 200 Hz (entrada.acel): el motor manda ~1 reporte por retrazado, solo usa la primera muestra y detecta
-          // menos agitado que con el pico del cuadro. Volver a pasarla cuando mande 3 o más (docs/isla/isla-verif56-BITACORA.md).
-          isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null);
+          // el tercero son las muestras de 200 Hz del acelerómetro (celular y Wii Remote): con ellas el juego cuenta las sacudidas reales
+          isla.entrada(c, n ? entrada.paquete(n, cuadro, ahora) : null, n ? entrada.acel(n, cuadro, ahora) : null);
         }
         const t0 = ahora;
         const dibujar = enLinea || !SALTAR || !reloj.otro();
