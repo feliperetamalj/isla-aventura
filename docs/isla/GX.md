@@ -230,7 +230,28 @@ gx.alimentar(bytes);
 - Comandos partidos entre trozos del FIFO (para el gancho en vivo de la VM).
 - Rendimiento en el iPhone (WebKit, perfil iPhone): pendiente de medir con escenas reales.
 
-## GX en un segundo trabajador (diseño, 24-12; sin prototipo todavía)
+## Calidad del dibujo por equipo (24-12)
+
+Los presets del sitio (`engine/graficos.js`: Alta, Media, Baja, Muy baja y Personalizado) llegan al motor por `wp_graficos(escala, muestras,
+cada)`, exportada en `gx_render_gl.cpp`. El sitio la llama al empezar y en cada cambio del panel (`shell/graficos-isla.js` → `isla.graficos`
+→ el trabajador que dibuja). Rige desde el cuadro siguiente.
+
+- **escala**: multiplica la resolución interna del original (EFB de 640×528), con decimales (0,5 a 6). Las copias a textura y al XFB
+  escalan igual y los recortes se redondean por borde (`round(der·e) − round(izq·e)`), para que no queden costuras.
+- **muestras**: suavizado MSAA. Se dibuja en dos renderbuffers multimuestra y se resuelve a las texturas del EFB justo antes de cada copia;
+  la profundidad, solo si la copia es de profundidad. Si el equipo no puede, sigue sin suavizado.
+- **cada**: cada cuántos retrazados se muestra una imagen nueva (2 = 30 por segundo). La imagen que sobra no se copia al XFB y, si el juego
+  borra enseguida toda la zona dibujada, lo que faltaba mandar a la GPU se descarta. Las copias a textura se hacen siempre: no hay fondos
+  negros ni caras perdidas, no usa guardar/restaurar y sirve igual en línea. La CPU sigue haciendo el T&L de todos los cuadros.
+- La memoria del juego no cambia, así que las huellas son las mismas en todas las calidades.
+- Un motor sin `wp_graficos` usa `WP_SCALE` (1 o 2, fija al empezar) y el panel muestra apagado lo demás, con una nota.
+- Cambio en vivo: lo que el juego copió a textura antes del cambio (p. ej. las caras de los Mii) queda con la resolución anterior hasta que
+  el juego lo vuelve a copiar (al cambiar de escena). No falta nada ni cambia el encuadre.
+- Probado (isla-graf55, 24-12, tablero con arranque directo, Chrome con GPU): huellas iguales con todos los presets, también con el dibujo en
+  el segundo trabajador; sin calidad pedida, la imagen es idéntica byte a byte a la del motor anterior; a 30 fps se repite la imagen anterior
+  (sin fondos negros ni caras perdidas). Capturas y números en `isla-graf55-BITACORA.md`.
+
+## GX en un segundo trabajador (diseño del 24-12; hecho por isla-iphone, `?motor=54`, RENDIMIENTO.md § Dos trabajadores)
 **Cuánto daría.** Perfil de Chrome con GPU en el tablero (v5.4 con el recorte de `setjmp`, 600 retrazados, una corrida con perfilador): 33,6 ms por
 retrazado, de los que ~12,6 son GX que puede irse (interpretar el FIFO, T&L e iluminación, texturas, llamadas GL, presentar) y ~0,5 se quedan
 (`gx::push`). Al juego le queda además recorrer los comandos sin dibujar (0,5–2 ms) y copiar páginas (~1 ms). [Inferido] Juego: 33,6 → 22–24 ms;

@@ -32,3 +32,13 @@ test('el motivo del error va en la primera línea aunque la pila no lo traiga (S
   const r = await iniciar("get _wp_leer() { const e = new Error('se rompió'); e.stack = 'iniciar@x.js:1:1'; throw e; }", null);
   assert.equal(r.error, 'Error: se rompió\niniciar@x.js:1:1');
 });
+
+test('la calidad del dibujo llega al motor; uno anterior, sin wp_graficos, sigue igual', async () => {
+  const pedir = async () => { await globalThis.onmessage({ data: { id: 2, tipo: 'graficos', escala: 1.25, muestras: 4, cada: 2 } }); return respuestas.pop(); };
+  await iniciar('_wp_graficos: (...a) => { globalThis.calidad = a; }', null);
+  assert.equal((await pedir()).completo, true);
+  assert.deepEqual(globalThis.calidad, [1.25, 4, 2]);
+  await iniciar('', null);
+  const r = await pedir();
+  assert.equal(r.ok, true); assert.equal(r.completo, false);
+});

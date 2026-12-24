@@ -3,7 +3,7 @@
 // perezosos (XHR síncrono, permitido en trabajadores) y el dibujo en un OffscreenCanvas (WebGL2, video_web.cpp).
 // Sin WebGL2 en el trabajador, el dibujo va a un lienzo grabador cuyas llamadas GL se mandan a la página con cada respuesta
 // (../gx/gl-remoto.js).
-// Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, huella, guardar, restaurar, olvidarAntes.
+// Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, graficos, huella, guardar, restaurar, olvidarAntes.
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
@@ -351,6 +351,12 @@ const acciones = {
     if (grabador) grabador.tamano(ancho, alto);
     else if (M.canvas) { M.canvas.width = ancho; M.canvas.height = alto; }
     return {};
+  },
+  // un motor anterior a wp_graficos sigue como partió (WP_SCALE)
+  graficos: async ({ escala, muestras, cada }) => {
+    if (dibujante) await alDibujante({ tipo: 'graficos', escala, muestras, cada });
+    else M._wp_graficos?.(escala, muestras, cada);
+    return { completo: !!M._wp_graficos };
   },
   huella: () => ({ huella: huella() }),
   copiasSaltadas: () => ({ n: M._wp_copias_saltadas ? M._wp_copias_saltadas() : 0 }),   // pruebas: copias del EFB a textura no hechas (dibujo apagado)

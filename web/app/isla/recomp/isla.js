@@ -29,6 +29,7 @@ export async function crearIsla({
   alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
   arranque = null,                // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva}: entra directo al tablero de Isla (ESTADO-WASM § 4)
   alEvento = () => {},             // {tipo:'error'|'nueva'|'fin', …}
+  graficos = null,                // {escala, muestras, cada}: calidad del dibujo (shell/graficos-isla.js); null = la original
   senal = null,                   // AbortSignal: corta el trabajador aunque todavía esté cargando (salir de la pantalla de carga)
 } = {}) {
   if (senal?.aborted) throw new Error('cancelado');
@@ -95,18 +96,21 @@ export async function crearIsla({
     else alEvento({ tipo: 'error', error: 'este navegador no tiene WebGL2: el juego corre sin imagen' });
   }
   const lienzo = modo === 'trabajador' ? canvas.transferControlToOffscreen() : null;
-  const envFinal = { ...ENV, WP_NET_LANGUAGE: idioma, ...(sesion ? { WP_INPUT_REPLAY: '/sesion.wpin' } : {}), ...env };
+  const envFinal = { ...ENV, WP_NET_LANGUAGE: idioma, ...(sesion ? { WP_INPUT_REPLAY: '/sesion.wpin' } : {}),
+    ...(graficos ? { WP_SCALE: graficos.escala >= 1.5 ? '2' : '1' } : {}), ...env };   // un motor sin wp_graficos: escala entera, fija al empezar
   const abs = (u) => new URL(u, location.href).href;
   // copias: lo transferido queda desprendido y quien llama conserva sus bytes
   const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
   const inicio = await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
     archivos: pares, diagnostico, precargas, arranque }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
+  const calidad = graficos ? await llamar('graficos', graficos) : null;
   const salida = sonido ? await crearSalida({ contexto: sonido }).catch((e) => { console.warn('isla: sin sonido', e); return null; }) : null;   // sin sonido se puede jugar
 
   const entradas = [null, null, null, null];
   const aceles = [null, null, null, null];
   return {
     arranque: inicio.arranque === true,
+    calidadCompleta: calidad?.completo ?? null,   // false: motor anterior a wp_graficos (solo escala 1 o 2, fija al empezar)
     dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null,
     // muestra: Uint8Array(15) en el formato .wpin, o null = asiento desconectado; vale desde el próximo cuadro
     // acel (opcional): Int16Array(3 · n), n ≤ 4 muestras x, y, z (× 4096 = g) a 200 Hz para ese cuadro, de la más vieja a la más nueva
@@ -125,6 +129,8 @@ export async function crearIsla({
     },
     // tamaño del búfer de dibujo en píxeles (p. ej. el del lienzo en CSS × devicePixelRatio); el engine lo lee en cada cuadro
     tamano: (ancho, alto) => llamar('tamano', { ancho, alto }),
+    // la misma forma que la opción `graficos`; rige desde el cuadro siguiente (con calidadCompleta = false no cambia nada)
+    graficos: (g) => llamar('graficos', g),
     huella: async () => (await llamar('huella')).huella,
     copiasSaltadas: async () => (await llamar('copiasSaltadas')).n,   // solo pruebas
     leer: async (pedidos) => (await llamar('leer', { pedidos })).valores,   // solo pruebas: memoria del juego, big endian

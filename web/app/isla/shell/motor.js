@@ -77,7 +77,7 @@ export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.
  * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
-export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, senal = null, enLinea = false }) {
+export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, graficos = null, senal = null, enLinea = false }) {
   const v54 = !enLinea && quiere54(), base = v54 ? BASE_54 : BASE;
   if (!simulador && !quiereSimulador() && await hayWasm(base)) {
     if (await faltaSimd(base)) throw Object.assign(new Error('Isla Aventura necesita iOS 16.4 o un navegador más nuevo'), { navegadorViejo: true });
@@ -87,7 +87,7 @@ export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, a
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
-      const isla = await crearIsla({ base, ...(v54 ? { env: { WP_GX_REMOTO: '1' } } : {}), disco: DISCO, idioma: 'es', canvas, sonido, senal: corte.signal, archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
+      const isla = await crearIsla({ base, ...(v54 ? { env: { WP_GX_REMOTO: '1' } } : {}), disco: DISCO, idioma: 'es', canvas, sonido, graficos, senal: corte.signal, archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
       return { isla, simulado: false };
     } catch (e) { corte.abort(); console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }

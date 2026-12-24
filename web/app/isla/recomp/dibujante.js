@@ -32,6 +32,7 @@ const acciones = {
     return { ms, png: captura ? leer(M.canvas.getContext('webgl2')) : null };
   },
   tamano({ ancho, alto }) { M.canvas.width = ancho; M.canvas.height = alto; return {}; },
+  graficos({ escala, muestras, cada }) { M._wp_graficos?.(escala, muestras, cada); return {}; },
 };
 
 let turno = Promise.resolve();   // en orden: iniciar es asíncrono

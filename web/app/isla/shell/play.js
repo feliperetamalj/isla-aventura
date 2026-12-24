@@ -21,6 +21,8 @@ import { ordenDeJuego, rolesPorAsiento } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
 import { crearGuardado, enviarResultado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
+import { graficosIsla, limitesIsla } from './graficos-isla.js';
+import { onGraficos, limitar } from '../../engine/graficos.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 
@@ -81,6 +83,8 @@ export function renderIslaPlay(app, params = {}) {
     if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); factorUsado = k; isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
+  // la calidad gráfica del aparato (Ajustes y pausa), también con la partida andando
+  offs.push(onGraficos(() => isla?.graficos?.(graficosIsla())?.catch?.(() => {})), () => limitar(null));
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
 
   // ---- guardado por cuenta: se lee al empezar y vuelve al servidor en cada punto de guardado del juego
@@ -325,7 +329,7 @@ export function renderIslaPlay(app, params = {}) {
       // En línea (isla-astra 13:16): las cuatro pantallas piden lo MISMO (personas primero y los mismos Mii por il.start, nivel común, máximo base, alta sobre la NAND
       // canónica vacía de la sala: sin guardado de cuenta). Una pantalla que se reincorpora con un estado exportado ya trae el arranque hecho: no se pide.
       const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
-      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
+      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, graficos: graficosIsla(), senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed || loading.querySelector('[data-isla-error]')) { motor.isla.cerrar(); return; }   // falló mientras cargaba (p. ej. sin WebGL2): el error se queda, no se destapa un juego sin imagen
       ({ isla, simulado } = motor);
@@ -334,6 +338,7 @@ export function renderIslaPlay(app, params = {}) {
       if (!simulado) setTimeout(() => { aviso.hidden = true; }, 12000);
       btnPausa.hidden = false; listo = true;
       conectarControles();
+      if (!simulado) limitar(limitesIsla(isla.calidadCompleta));
       caja(); enviarUi();
       if (arranque && motor.isla.arranque) esperar(60000, () => alArranque(5));   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
       else quitarCarga();
