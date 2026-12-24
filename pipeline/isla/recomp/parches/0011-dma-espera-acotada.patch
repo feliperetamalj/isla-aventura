@@ -1,0 +1,42 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0 (ver ../LICENSE). Va después de audio/0002-dma-determinista. Con 0002, en modo determinista y con todos los hilos ociosos,
+poll_interrupts no salta más allá del fin del búfer DMA de audio: si ese fin ya pasó y el juego aún no escribió el búfer siguiente, el
+reloj virtual espera (así el juego entrega todo el audio). Normalmente lo destraba una interrupción que despierta un hilo (la espera más
+larga medida: 2787 sondeos en 45 000 cuadros del guion de Isla); si no queda ninguna, la espera no terminaba nunca (la sala en línea de
+la v5.2 se colgaba en un red.paso). Tras 65 536 sondeos ociosos seguidos sin avanzar se salta sin esa espera. Las corridas que no se
+colgaban quedan idénticas (375/375 huellas iguales a las de 0002). WP_LOG_DMA_WAITS=1 informa la espera más larga.
+
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index 9c1cbc5..47cf063 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -282,6 +282,8 @@ void retrace_done(std::chrono::microseconds period) {
+ }
+ }
+ 
++constexpr uint32_t kMaxDmaWaits = 1u << 16;   // la espera legítima más larga medida: 2787 sondeos (guion de Isla, 45 000 cuadros)
++
+ void poll_interrupts(Cpu& c) {
+     static const uint32_t interval = [] {
+         const char* setting = std::getenv("WP_POLL_INTERVAL");
+@@ -304,7 +306,19 @@ void poll_interrupts(Cpu& c) {
+             if (event != UINT64_MAX) {
+                 target = std::min(target, std::max(time_base_to_ns(event), vclock::now_ns()));
+             }
+-            target = std::min(target, std::max(dsp::next_event_ns(), vclock::now_ns()));   // fin del búfer DMA de audio
++            // fin del búfer DMA de audio (audio/0002): el reloj espera a que el juego escriba el búfer siguiente. Si nada lo va a
++            // destrabar (ninguna interrupción por entregar ni hilo que despierte), esa espera no termina nunca: tras kMaxDmaWaits sondeos
++            // ociosos seguidos sin avanzar se salta sin ella (parche 0011; la sala en línea de la v5.2 se colgaba así)
++            static uint32_t dma_waits = 0, dma_waits_max = 0;
++            int64_t now = vclock::now_ns(), dma = dsp::next_event_ns();
++            if (dma > now || dma_waits < kMaxDmaWaits) {
++                target = std::min(target, std::max(dma, now));
++            }
++            dma_waits = target <= now ? dma_waits + 1 : 0;
++            if (dma_waits > dma_waits_max && std::getenv("WP_LOG_DMA_WAITS")) {
++                dma_waits_max = dma_waits;
++                std::fprintf(stderr, "DMA waits %u\n", dma_waits_max);
++            }
+             vclock::jump_to_ns(target);
+         } else {
+             vclock::advance(kBusyStep);
