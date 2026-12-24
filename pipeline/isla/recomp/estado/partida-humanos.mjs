@@ -20,7 +20,7 @@ import zlib from 'node:zlib';
 import { crearSimWasm, estadoTablero } from './simwasm.mjs';
 import { crearEntradaIsla } from '../../../../web/app/isla/input/entrada.js';
 import { crearTabla } from '../../../../web/app/isla/input/tabla.js';
-import { controlesDe } from '../../../../web/app/isla/input/tactil.js';
+import { crearRobot } from './robot.mjs';
 import { vigilarPartida } from '../../../../web/app/isla/recomp/eventos.js';
 
 const [js, hTxt, semTxt, maxTxt = '500000'] = process.argv.slice(2);
@@ -40,39 +40,8 @@ const sim = await crearSimWasm({ js, disco: casa(process.env.DISCO ?? '~/WiiPart
 const M = sim.M, leer = M._wp_leer, u32 = (p) => leer(p, 4) >>> 0;
 const entrada = crearEntradaIsla({ asientos: 4, tabla: crearTabla(JSON.parse(fs.readFileSync(casa(process.env.TABLA ?? '~/wsr-assets-isla/input/minijuegos.json'), 'utf8'))) });
 
-// ---- robots
-function azar(s) { return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-const BOTON = { A: 'A', B: 'B', 1: 'ONE', 2: 'TWO' }, CRUZ = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-// el icono «Apunta a tu Mii y oprime A» sale al centro o en la esquina del asiento
-const SITIOS = [[0, -0.11], [-0.52, -0.35], [0.52, -0.35], [-0.52, 0.35], [0.52, 0.35]];
-// instrucciones: el menú lo maneja UNA persona (en 1 contra 3, quien juega solo) y solo sale con A sobre «Comenzar», abajo a la derecha
-const COMENZAR = [0.44, 0.72];
-function robot(n) {
-  const as = entrada.asiento(n + 1), r = azar(SEMILLA * 7919 + n * 104729 + sim.cuadroActual), entre = (a, b) => a + Math.floor(r() * (b - a));
-  const prox = {}, puestas = new Map();   // tecla sostenida → cuadro en que se suelta
-  let meta = [0, 0], p = [0, 0];
-  const cada = (k, f, a, b) => { if (prox[k] === undefined) prox[k] = f + entre(1, b); if (f < prox[k]) return false; prox[k] = f + entre(a, b); return true; };
-  const sostener = (code, f, dura) => { if (!puestas.has(code)) { as.tecla(code, true); puestas.set(code, f + dura); } };
-  return (f, escena) => {
-    for (const [c, hasta] of puestas) if (f >= hasta) { as.tecla(c, false); puestas.delete(c); }
-    const min = as.minijuego, jugando = min && !min.menu;
-    if (cada('meta', f, 30, 120)) meta = escena === 'inst' && r() < 0.5 ? COMENZAR : r() < 0.5 ? SITIOS[entre(0, 5)] : [r() * 1.6 - 0.8, r() * 1.4 - 0.7];
-    p = [p[0] + (meta[0] - p[0]) * 0.12, p[1] + (meta[1] - p[1]) * 0.12];
-    const c = controlesDe(min);
-    if (c.apuntar) as.puntero(p[0], p[1]); else as.puntero(null);
-    if (!jugando) {   // tablero, instrucciones y resultados: A
-      if (cada('A', f, escena === 'inst' ? 60 : 30, escena === 'inst' ? 180 : 100)) as.toque('A');
-      return;
-    }
-    for (const b of c.botones) if (cada(b, f, 8, 45)) as.toque(BOTON[b]);
-    if (c.palanca === 'cruz' && cada('cruz', f, 10, 50)) sostener(CRUZ[entre(0, 4)], f, entre(4, 40));
-    if (c.agitar && cada('Space', f, 20, 80)) sostener('Space', f, entre(10, 60));
-    if (c.palanca === 'inclinar' && cada('inc', f, 20, 70)) sostener(['KeyA', 'KeyD', 'KeyW', 'KeyS'][entre(0, 4)], f, entre(10, 60));
-    if (c.palanca === 'girar' && cada('gir', f, 20, 70)) sostener(['KeyQ', 'KeyE'][entre(0, 2)], f, entre(10, 60));
-  };
-}
 let robots, vigilar;
-const resembrar = () => { entrada.soltarTodo(); vigilar = vigilarPartida(leer); robots = Array.from({ length: H }, (_, n) => robot(n)); };
+const resembrar = () => { entrada.soltarTodo(); vigilar = vigilarPartida(leer); robots = Array.from({ length: H }, (_, n) => crearRobot(entrada, n, SEMILLA, sim.cuadroActual)); };
 
 // ---- arranque o seguir desde un punto
 const log = (t) => console.log(`[${nombre}] ${t}`);
@@ -106,6 +75,7 @@ function ponerEnPuerta() {
   log(`PUERTA: casillas ${antes} → 96`);
 }
 // después del resultado J1 cierra la gráfica (abajo ×6 y A) y responde el diálogo final (estado 26: arriba = otra partida; si no, vuelve al menú)
+// (sin puntero: en el diálogo manda sobre la cruceta, y apuntando fuera de los botones la A no hace nada)
 function responderFinal(f) {
   const as = entrada.asiento(1), k = f % 240, dialogo = estadoTablero(leer) === 26, tecla = dialogo && process.env.DESPUES === 'otra' ? 'ArrowUp' : 'ArrowDown';
   if (k < (dialogo ? 20 : 120)) { if (k % 20 === 0) as.tecla(tecla, true); if (k % 20 === 6) as.tecla(tecla, false); }
@@ -116,7 +86,7 @@ function guardados(d = nand) {
 }
 
 const t0 = performance.now(), seg = () => (performance.now() - t0) / 1000, minijuegos = new Map();
-let escena = null, desde = sim.cuadroActual, marca = '', fin = null, cuadrosFin = 0, ultimoPunto = sim.cuadroActual;
+let escena = null, desde = sim.cuadroActual, marca = '', fin = null, cuadrosFin = 0, ultimoPunto = sim.cuadroActual, puntoPuerta = false;   // una sola vez: guardar vuelve a avisar la escena
 const salir = (codigo, texto) => {
   log(`${texto} · cuadro ${sim.cuadroActual} · huella ${sim.huella().toString(16)} · ${seg().toFixed(0)} s · memoria ${(M.HEAPU8.length / 1048576).toFixed(0)} MB, proceso ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB · guardado ${guardados().join(', ') || 'no'}`);
   log(`minijuegos: ${[...minijuegos].map(([k, v]) => `${k} ${v.join('/')}`).join(' · ') || 'ninguno'}`);
@@ -133,9 +103,10 @@ while (sim.cuadroActual < MAX) {
       if (/^mg/.test(escena ?? '') && ev.escena !== escena) { const v = minijuegos.get(escena) ?? []; v.push(f - desde); minijuegos.set(escena, v); }
       if (ev.escena !== escena) log(`${f}: ${escena ?? '-'} (${f - desde}) → ${ev.escena}${ev.mg ? ` mg${ev.mg} roles ${JSON.stringify(ev.roles)}` : ''} · ${avance()}`);
       escena = ev.escena; desde = f; marca = '';
+      if (puerta && !puntoPuerta && process.env.PUERTA === '1' && escena === 'mr001' && minijuegos.size && fin === null) { puntoPuerta = true; ultimoPunto = -Infinity; }   // de vuelta con todos en la puerta: guarda ese momento
       if (!puerta && /^mg/.test(escena)) { puerta = true; ponerEnPuerta(); }
       entrada.fijarMinijuego(ev.mg ?? null, ev.roles ?? 0, ev.escena === 'inst');   // como play.js
-    } else if (ev.tipo === 'fin') { fin = f; respondiendo = true; entrada.soltarTodo(); log(`${f}: FIN puestos ${JSON.stringify(ev.puesto)} · guardado ${guardados().join(', ') || 'no'}`); }
+    } else if (ev.tipo === 'fin') { fin = f; respondiendo = true; entrada.soltarTodo(); entrada.asiento(1).puntero(null); log(`${f}: FIN puestos ${JSON.stringify(ev.puesto)} · guardado ${guardados().join(', ') || 'no'}`); }
     else { if (ev.tipo === 'nueva') respondiendo = false; log(`${f}: ${ev.tipo}`); }
   }
   // después del resultado, la escena «menu» es la salida del diálogo final: el sitio vuelve ahí a su menú (play.js)
