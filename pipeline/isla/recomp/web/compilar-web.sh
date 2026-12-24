@@ -4,7 +4,8 @@
 # Uso: compilar-web.sh [REL separados por ;]   (por defecto los del guion de Isla; vacío = los 115). Árbol: ~/isla-recomp-build/web.
 # Con asus-pesado tomado por fuera; un build a la vez, -j4, nice 10, tope de 8 GB.
 set -euo pipefail
-B=$HOME/isla-recomp-build; S=$B/web; AQUI=$(cd "$(dirname "$0")" && pwd)
+B=$HOME/isla-recomp-build; S=${WP_ARBOL:-$B/web}; U=${WP_SALIDA:-$B/u-web};   # WP_ARBOL / WP_SALIDA: otra carpeta
+ AQUI=$(cd "$(dirname "$0")" && pwd)
 MODS=${1-boot;inst;loading;menu;mg100;mg405;mr001;mr011;mg446;mg304;mg438}
 TOPE=(systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 nice -n 10)
 [ -e "$S/build/wiiparty/generated" ] || { mkdir -p "$S/build/wiiparty"; ln -s "$B/unapila/build/wiiparty/generated" "$S/build/wiiparty/generated"; }
@@ -17,8 +18,8 @@ LF+=" -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -s
 LF+=" -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 -sEXPORTED_FUNCTIONS=$EXPORTA"
 LF+=" -sEXPORTED_RUNTIME_METHODS=ccall,FS,HEAPU8 --pre-js=$AQUI/pre-web.js"
 # en dos pasos: con EXPORTED_FUNCTIONS las pruebas de compilación de CMake fallan
-emcmake cmake -S "$S" -B "$B/u-web" -G Ninja -DCMAKE_BUILD_TYPE=Release -DWP_FETCH_SDL3=OFF -DWP_CODE_OPT=-O2 \
+emcmake cmake -S "$S" -B "$U" -G Ninja -DCMAKE_BUILD_TYPE=Release -DWP_FETCH_SDL3=OFF -DWP_CODE_OPT=-O2 \
   "-DWP_MODULES=$MODS" -DWP_DYNAMIC_MODULES=ON "-DCMAKE_CXX_FLAGS=$CF" "-DCMAKE_C_FLAGS=$CF" > /dev/null
-emcmake cmake -S "$S" -B "$B/u-web" "-DCMAKE_EXE_LINKER_FLAGS=$LF" > /dev/null
-"${TOPE[@]}" ninja -C "$B/u-web" -j4 wiiparty
-ls -la "$B/u-web/wiiparty.wasm" "$B/u-web/rel"
+emcmake cmake -S "$S" -B "$U" "-DCMAKE_EXE_LINKER_FLAGS=$LF" > /dev/null
+"${TOPE[@]}" ninja -C "$U" -j4 wiiparty
+ls -la "$U/wiiparty.wasm" "$U/rel"

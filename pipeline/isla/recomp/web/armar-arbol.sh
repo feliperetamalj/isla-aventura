@@ -20,6 +20,9 @@ PARCHES=(
   parches/0010-acel-200hz.patch                                                                  # isla-recomp (acelerómetro a 200 Hz)
   audio/0002-dma-determinista.patch                                                              # isla-iphone (audio a tiempo real)
   parches/0011-dma-espera-acotada.patch                                                          # isla-recomp (sin cuelgue con 0002)
+  gl/0004-dibujo-por-pase.patch                                                                  # isla-opus56 (WebGL2 por pase)
+  parches/0011-ir-giro.patch                                                                     # isla-verif56 (puntero IR que gira)
+  parches/0012-acel-200hz-salto.patch                                                            # isla-verif56 (reportes a 200 Hz en reposo)
 )
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
