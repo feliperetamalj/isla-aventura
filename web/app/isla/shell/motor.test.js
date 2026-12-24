@@ -37,7 +37,7 @@ test('navegador sin SIMD: si el paquete lo exige, se avisa sin bajar el motor; s
     WebAssembly.validate = () => false;
     sitio(['simd']);
     await assert.rejects(crearMotor(opciones), viejo);
-    assert.deepEqual(pedidos, ['/assets/isla/recomp/wiiparty.wasm', '/assets/isla/recomp/necesita.json'], 'solo el HEAD del motor y la marca');
+    assert.deepEqual(pedidos, ['/assets/isla/recomp54/wiiparty.wasm', '/assets/isla/recomp54/necesita.json'], 'solo el HEAD del motor y la marca');
     for (const n of [null, []]) { sitio(n); await assert.rejects(crearMotor(opciones), (e) => !e.navegadorViejo && /no pudo arrancar/.test(e.message)); }
   } finally { WebAssembly.validate = validate; }
 });
@@ -59,26 +59,28 @@ test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin 
   } finally { process.off('unhandledRejection', anotar); globalThis.AudioContext = antes; }
 });
 
-test('?motor=54: solo en local cambia el motor y pide los dos trabajadores; sin el parámetro o en línea, el publicado', async () => {
+test('en local, el motor nuevo con los dos trabajadores; en línea, con ?motor=53 o si no está instalado, el de siempre', async () => {
   const antes = { fetch: globalThis.fetch, location: globalThis.location, Worker: globalThis.Worker };
   let pedidos, iniciar;
   globalThis.Worker = class {
     postMessage(m) { if (m.tipo === 'iniciar') { iniciar = m; queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true } })); } }
     terminate() {}
   };
-  const pide = async (search, extra = {}) => {
+  const pide = async (search, extra = {}, instalado = true) => {
     pedidos = [];
-    globalThis.fetch = async (u) => { pedidos.push(u); return { ok: true, json: async () => ({}) }; };
+    globalThis.fetch = async (u) => { pedidos.push(u); return { ok: instalado || !u.includes('recomp54'), json: async () => ({}) }; };
     globalThis.location = { search, href: `https://sitio.prueba/${search}` };
     await crearMotor({ ...opciones, ...extra });
-    return { base: new URL(iniciar.base).pathname, disco: new URL(iniciar.disco).pathname, remoto: iniciar.env.WP_GX_REMOTO, otros: pedidos.filter((u) => u.includes('recomp54')).length };
+    return { base: new URL(iniciar.base).pathname, disco: new URL(iniciar.disco).pathname, remoto: iniciar.env.WP_GX_REMOTO };
   };
   try {
-    const publicado = { base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', remoto: undefined, otros: 0 };
-    assert.deepEqual(await pide(''), publicado);
+    const publicado = { base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', remoto: undefined }, nuevo = { ...publicado, base: '/assets/isla/recomp54/', remoto: '1' };
+    assert.deepEqual(await pide(''), nuevo);
+    assert.deepEqual(await pide('?motor=54&fps=1'), nuevo);
     assert.deepEqual(await pide('?motor=53'), publicado);
     assert.deepEqual(await pide('?motor=54', { enLinea: true }), publicado);
-    assert.deepEqual(await pide('?motor=54&fps=1'), { base: '/assets/isla/recomp54/', disco: '/assets/isla/disco/', remoto: '1', otros: 2 });
+    assert.deepEqual(await pide('', { enLinea: true }), publicado);
+    assert.deepEqual(await pide('', {}, false), publicado);
   } finally { Object.assign(globalThis, antes); if (!antes.location) delete globalThis.location; if (!antes.Worker) delete globalThis.Worker; }
 });
 
