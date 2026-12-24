@@ -168,21 +168,25 @@ test('teclado: flechas = cruceta de pantalla, Enter = A, Shift = B, Z = 1, X = 2
 test('teclado: A/D inclinan, W/S inclinan adelante/atrás, Q/E giran y Espacio agita mientras se sostiene', () => {
   const e = crearEntradaIsla(), a = e.asiento(1);
   e.fijarPose('lado');
+  let c = 0;
+  const pasar = (n) => { let r; for (let i = 0; i < n; i++) r = e.reportes(1, c++, T0); return acc(r[0]); };   // la tecla inclina de a poco: 6° por cuadro
   a.tecla('KeyD', true);
-  const [, y, z] = acc(e.reportes(1, 0, T0)[0]);
+  const poco = acc(e.reportes(1, c++, T0).at(-1))[1];
+  assert.ok(poco > 512 && poco < 512 + 15, `un toque de un cuadro = 6° (y=${poco})`);
+  const [, y, z] = pasar(12);
   assert.ok(y > 512 + 60, `y=${y}`); assert.ok(z < 0x268 - 20);
   a.tecla('KeyD', false); a.tecla('KeyA', true); a.tecla('KeyD', true);
-  assert.deepEqual(acc(e.reportes(1, 1, T0)[0]), [512, 512, 0x268], 'A y D a la vez se anulan');
+  assert.deepEqual(pasar(12), [512, 512, 0x268], 'A y D a la vez se anulan');
   a.soltar();
   e.fijarPose('vertical');
   a.tecla('KeyE', true);
-  assert.ok(acc(e.reportes(1, 2, T0)[0])[0] > 512 + 60, 'girar a la derecha carga el eje x');
-  a.tecla('KeyE', false);
+  assert.ok(pasar(12)[0] > 512 + 60, 'girar a la derecha carga el eje x');
+  a.tecla('KeyE', false); pasar(12);
   a.tecla('Space', true);
-  const z2 = Array.from({ length: 6 }, (_, i) => acc(e.reportes(1, 10 + i, T0)[0])[2]);
+  const z2 = Array.from({ length: 6 }, (_, i) => acc(e.reportes(1, 100 + i, T0)[0])[2]);
   assert.ok(Math.max(...z2) - Math.min(...z2) > 4 * 104);
   a.tecla('Space', false);
-  assert.equal(acc(e.reportes(1, 30, T0)[0])[2], 0x268);
+  assert.equal(acc(e.reportes(1, 130, T0)[0])[2], 0x268);
 });
 
 test('mouse: clic izquierdo = A, derecho = B; punteroDe lleva el cursor al −1…1 de la pantalla', async () => {
@@ -356,6 +360,21 @@ test('la palanca a fondo llega a donde el minijuego deja de leer: 1 g en mg404, 
   assert.deepEqual([104, 109, 404].map((mg) => grados(mg, 1, lado)), [60, 45, 90]);
   assert.equal(grados(404, 1, () => a.inclinar(-1, 0)), -90);
   assert.equal(grados(403, 0, () => a.girar(1)), 90);
+});
+
+test('teclado graduado: a 6° por cuadro llega al tope del minijuego, se queda ahí y vuelve a cero al soltar; soltar() la corta', () => {
+  const tabla = crearTabla({ 404: { tipo: '4', nombre: 'de prueba', roles: [{ rol: 0, cont: 1, pose: 'lado', botones: [], mov: ['inclinar'] }] } });
+  const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);
+  e.fijarMinijuego(404, 0);
+  const grados = () => Math.round(Math.asin(a.muestra(1, T0).accel[1]) * 180 / Math.PI), seguidos = (n) => Array.from({ length: n }, grados);
+  a.tecla('KeyD', true);
+  assert.deepEqual(seguidos(3), [6, 12, 18]);
+  assert.equal(seguidos(20).at(-1), 90);
+  a.tecla('KeyD', false);
+  assert.deepEqual(seguidos(2), [84, 78]);
+  assert.equal(seguidos(20).at(-1), 0);
+  a.tecla('KeyA', true); seguidos(5); a.soltar();
+  assert.equal(grados(), 0);
 });
 
 test('vertical con inclinar (mg416): inclinar hacia el lado gira la muñeca; si ya viene girar, no se suman', () => {

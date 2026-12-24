@@ -14,7 +14,7 @@
 import { crearCelular } from '../../golf/input/celular.js';
 import { MUESTRAS_POR_CUADRO, REPOSO as REPOSO_DSU } from '../../golf/input/mando.js';
 import { registroWpad, BOTON, IR_NINGUNO } from '../../golf/sim/wsr/wpad.js';
-import { crearGesto } from './gesto.js';
+import { crearGesto, INCLINACION_MAX } from './gesto.js';
 import { irDePuntero, conIr } from './ir.js';
 import { empaquetar, colaAcel } from './muestra.js';
 
@@ -45,6 +45,7 @@ export const TECLAS = Object.freeze({
   Space: ['agitar'], KeyA: ['inclinar', 'izq'], KeyD: ['inclinar', 'der'], KeyW: ['inclinar', 'adelante'], KeyS: ['inclinar', 'atras'], KeyQ: ['girar', -1], KeyE: ['girar', 1],
 });
 export const MOUSE = Object.freeze({ 0: 'A', 2: 'B' });   // botón del mouse → botón del Wii Remote; el movimiento es el puntero
+export const PASO_DIGITAL = 6 * Math.PI / 180;   // tecla o cruceta: cuánto se inclina o gira por cuadro (360°/s, el ritmo del teclado del port, wiimote.cpp kTiltSpeed)
 const INCLINAR = { izq: [-1, 0], der: [1, 0], adelante: [0, 1], atras: [0, -1] };
 // Posición del mouse o del dedo sobre el área del juego → puntero −1…1 (x → derecha, y → abajo; ±1 = borde de la pantalla)
 export const punteroDe = (x, y, r) => [Math.max(-2, Math.min(2, ((x - r.left) / r.width) * 2 - 1)), Math.max(-2, Math.min(2, ((y - r.top) / r.height) * 2 - 1))];
@@ -68,7 +69,7 @@ export function crearAsiento(sala) {
   const cola = [];   // muestras { w, a } y cambios de botón { boton, down } del celular, en orden de llegada
   const teclas = new Set(), cuentas = new Map(), pulsos = new Map(), cruces = new Map();   // botones de otras fuentes: nombre → cuántas fuentes lo sostienen
   let nCola = 0, llenando = true, ultima = null, ultimaMuestra = -Infinity, previa = null;
-  let punt = null, inclinar = [0, 0], girar = 0, agitar = 0;
+  let punt = null, inclinar = [0, 0], girar = 0, agitar = 0, meta = [0, 0, 0], rampa = [0, 0, 0];
   const sacar = () => {   // la muestra más vieja; los botones que había antes se aplican al pasar
     while (cola.length) { const m = cola.shift(); if (m.boton) { cel.boton(m.boton, m.down); continue; } nCola--; return m; }
     return null;
@@ -118,8 +119,7 @@ export function crearAsiento(sala) {
       else if (t[0] === 'agitar') asiento.agitar(abajo);
       else {   // inclinar y girar: lo que sostienen las teclas ahora
         const d = [...teclas].map((c) => TECLAS[c]).filter((x) => x[0] === 'inclinar').reduce((a, x) => [a[0] + INCLINAR[x[1]][0], a[1] + INCLINAR[x[1]][1]], [0, 0]);
-        asiento.inclinar(d[0], d[1]);
-        asiento.girar([...teclas].map((c) => TECLAS[c]).filter((x) => x[0] === 'girar').reduce((a, x) => a + x[1], 0));
+        asiento.empujar(d[0], d[1], [...teclas].map((c) => TECLAS[c]).filter((x) => x[0] === 'girar').reduce((a, x) => a + x[1], 0));
       }
       return true;
     },
@@ -127,11 +127,12 @@ export function crearAsiento(sala) {
     mouse(boton, abajo) { if (MOUSE[boton]) asiento.boton(MOUSE[boton], abajo); },   // −1…1, +x derecha, +y abajo; ±1 = borde de la pantalla (null = fuera)
     inclinar(x, y) { inclinar = [x, y]; },   // −1…1
     girar(v) { girar = v; },
+    empujar(x, y, giro) { meta = [x, y, giro]; },   // teclas o cruceta (−1, 0 o 1): crece de a poco mientras se mantiene y vuelve al soltar
     agitar(on) { agitar = Math.max(0, agitar + (on ? 1 : -1)); },
     sacudir() { pulsoAg = CUADROS_SACUDIDA; },   // un golpe suelto (un toque del botón «¡Agita!»)
     get agitando() { return agitar > 0 || pulsoAg > 0; },
     // suelta todo, también lo que sostenía el celular o el Wii Remote: si se levanta en la pausa o sin conexión, ese aviso no llega
-    soltar() { cola.length = 0; nCola = 0; llenando = true; cel.botones(0); teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; gesto.soltar(); },
+    soltar() { cola.length = 0; nCola = 0; llenando = true; cel.botones(0); teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; meta = [0, 0, 0]; rampa = [0, 0, 0]; gesto.soltar(); },
     get puntoActual() { return punt; },
     get pose() { return sala.pose; },
     get minijuego() { return sala.min; },
@@ -154,7 +155,9 @@ export function crearAsiento(sala) {
       }
       while (cola.length) sacar();   // el celular dejó de mandar: se descarta lo viejo (los botones se aplican)
       nCola = 0; llenando = true; ultima = null;
-      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar, girar, agitar: conGesto && sacude, tope: sala.min?.tope }), sacude };
+      const tope = sala.min?.tope, tope1 = (v) => Math.max(-1, Math.min(1, v));
+      rampa = rampa.map((v, i) => { const paso = PASO_DIGITAL / (tope ?? (i < 2 ? INCLINACION_MAX : Math.PI / 3)); return v + Math.max(-paso, Math.min(paso, meta[i] - v)); });
+      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar: [tope1(inclinar[0] + rampa[0]), tope1(inclinar[1] + rampa[1])], girar: tope1(girar + rampa[2]), agitar: conGesto && sacude, tope }), sacude };
     },
     mascara() {
       let m = cel.mascara;
