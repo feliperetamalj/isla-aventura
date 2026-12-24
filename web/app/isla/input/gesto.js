@@ -17,9 +17,9 @@ export function crearGesto() {
   let pulso = 0, fase = 0;
   return {
     // inclinar = [x, y] en −1…1: x = hacia la derecha del jugador (en un mando de lado, el extremo de la punta sube); y = hacia adelante (la tele)
-    // girar = −1…1: giro de la muñeca sobre el eje largo, a la derecha > 0 (±60°). agitar = sostenido (sacude hasta soltar) o pulso() (un ciclo).
-    cuadro({ inclinar = [0, 0], girar = 0, agitar = false, pose = 'vertical' } = {}) {
-      const a = inclinar[0] * INCLINACION_MAX, b = inclinar[1] * INCLINACION_MAX, g = girar * (Math.PI / 3);
+    // girar = −1…1: giro de la muñeca sobre el eje largo, a la derecha > 0 (±60°). tope: hasta qué ángulo (rad) lee el minijuego, si pasa de esos (tabla.js). agitar = sostenido (sacude hasta soltar) o pulso() (un ciclo).
+    cuadro({ inclinar = [0, 0], girar = 0, agitar = false, pose = 'vertical', tope = null } = {}) {
+      const max = tope ?? INCLINACION_MAX, a = inclinar[0] * max, b = inclinar[1] * max, g = girar * (tope ?? Math.PI / 3);
       let rx, ry, rz;
       // en vertical, inclinar hacia el lado es girar la muñeca (palanca táctil y A/D); si ya viene girar, manda girar
       if (pose === 'lado') { ry = Math.sin(a); rx = -Math.sin(b); } else { rx = Math.sin(girar ? g : a); ry = Math.sin(b); }

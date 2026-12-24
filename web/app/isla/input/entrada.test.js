@@ -347,6 +347,17 @@ test('muestra con el celular: la muestra del cuadro con más sacudida (no se pie
   assert.ok(salida.some((v) => v[0] === 0 && v[1] === 1 && v[2] === 0), 'y el resto sale en reposo del celular (0, 1, 0 en el marco del Wii Remote)');
 });
 
+test('la palanca a fondo llega a donde el minijuego deja de leer: 1 g en mg404, 90° de giro en mg403, 60° en mg104; los demás, 45°', () => {
+  const de = (pose, mov) => ({ tipo: '4', nombre: 'de prueba', roles: [{ rol: 0, cont: 1, pose, botones: [], mov: [mov] }] });
+  const tabla = crearTabla({ 104: de('lado', 'inclinar'), 109: de('lado', 'inclinar'), 403: de('vertical', 'girar'), 404: de('lado', 'inclinar') });
+  const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);
+  const grados = (mg, eje, mover) => { e.fijarMinijuego(mg, 0); mover(); return Math.round(Math.asin(a.muestra(1, T0).accel[eje]) * 180 / Math.PI); };
+  const lado = () => a.inclinar(1, 0);
+  assert.deepEqual([104, 109, 404].map((mg) => grados(mg, 1, lado)), [60, 45, 90]);
+  assert.equal(grados(404, 1, () => a.inclinar(-1, 0)), -90);
+  assert.equal(grados(403, 0, () => a.girar(1)), 90);
+});
+
 test('vertical con inclinar (mg416): inclinar hacia el lado gira la muñeca; si ya viene girar, no se suman', () => {
   const tabla = crearTabla({ 9004: { tipo: '4', nombre: 'de prueba, inclinar', roles: [{ rol: 0, cont: 1, pose: 'vertical', botones: [], mov: ['inclinar'] }] } });
   const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);

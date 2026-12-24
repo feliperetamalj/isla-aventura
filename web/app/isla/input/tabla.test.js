@@ -22,6 +22,14 @@ test('quien apunta siempre tiene A (mg300: el juego espera que apunte a su Mii y
   assert.deepEqual(t.minijuego(5).botones, ['A', 'B']);
 });
 
+test('mg416 (golf) trae «agitar»: el golpe se da con «¡Agita!», también en la pantalla táctil; los demás de inclinar quedan como en el disco', () => {
+  const rol = { rol: 0, pose: 'vertical', botones: [], mov: ['inclinar'] }, t = crearTabla({ 416: { roles: [rol] }, 5: { roles: [rol] } });
+  assert.deepEqual(t.minijuego(416).mov, ['inclinar', 'agitar']);
+  assert.equal(controlesDe(t.minijuego('416', 0)).agitar, true);
+  assert.deepEqual(t.minijuego(5).mov, ['inclinar']);
+  assert.deepEqual(rol.mov, ['inclinar']);   // no toca los datos
+});
+
 test('validarRol rechaza poses, botones y movimientos que el juego no tiene', () => {
   for (const mal of [null, { pose: 'de cabeza', botones: [], mov: [] }, { pose: 'lado', botones: ['C'], mov: [] }, { pose: 'lado', botones: [], mov: ['saltar'] }, { pose: 'lado', botones: 'A', mov: [] }]) assert.throws(() => validarRol(mal), /inválido/);
   assert.throws(() => crearTabla({ 1: { roles: [{ pose: 'lado', botones: ['Z'], mov: [] }] } }));

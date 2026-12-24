@@ -154,7 +154,7 @@ export function crearAsiento(sala) {
       }
       while (cola.length) sacar();   // el celular dejó de mandar: se descarta lo viejo (los botones se aplican)
       nCola = 0; llenando = true; ultima = null;
-      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar, girar, agitar: conGesto && sacude }), sacude };
+      return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar, girar, agitar: conGesto && sacude, tope: sala.min?.tope }), sacude };
     },
     mascara() {
       let m = cel.mascara;

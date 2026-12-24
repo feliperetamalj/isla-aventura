@@ -6,6 +6,10 @@
 export const POSES = Object.freeze(['vertical', 'lado', 'apuntar']);
 const BOTONES = new Set(['A', 'B', '1', '2', 'cruz']), MOVS = new Set(['agitar', 'inclinar', 'girar']);
 
+// Minijuegos que leen la inclinación (o el giro, mg403) más allá del tope general de gesto.js (45° de lado, 60° de giro): hasta qué ángulo sigue creciendo
+// la respuesta en el código de cada uno. Sin esto, la palanca a fondo daba solo del 67 al 76 % de lo que da un Wii Remote.
+const TOPE_GRADOS = { 102: 65, 104: 60, 302: 90, 403: 90, 404: 90, 407: 90 };
+
 export function validarRol(r) {
   if (!r || !POSES.includes(r.pose) || !Array.isArray(r.botones) || !r.botones.every((b) => BOTONES.has(b)) || !Array.isArray(r.mov) || !r.mov.every((m) => MOVS.has(m))) {
     throw new Error(`rol de minijuego inválido: ${JSON.stringify(r)}`);
@@ -18,9 +22,12 @@ export function crearTabla(datos) {
   // Quien apunta siempre necesita A: antes de empezar, el juego espera que cada persona apunte a su Mii y oprima A. La tabla del disco solo trae lo que
   // se usa jugando (mg300, el equipo de tres: ninguno), y sin A en la pantalla táctil el minijuego no empezaba nunca.
   const conA = (r) => (r?.pose === 'apuntar' && !r.botones.includes('A') ? { ...r, botones: ['A', ...r.botones] } : r);
+  // «Desafío de golf» (mg416): el golpe es un tirón dentro de un mismo cuadro, que la palanca y el teclado no producen; se da con «¡Agita!».
+  const conGolpe = (mg, r) => (r && +mg === 416 && !r.mov.includes('agitar') ? { ...r, mov: [...r.mov, 'agitar'] } : r);
+  const conTope = (mg, r) => (r && TOPE_GRADOS[mg] ? { ...r, tope: TOPE_GRADOS[mg] * Math.PI / 180 } : r);
   return {
     // el rol pedido (rol 0 si el minijuego no tiene ese); null si el minijuego no está
-    minijuego(mg, rol = 0) { const m = datos?.[mg]; return m ? conA(m.roles.find((r) => r.rol === rol) ?? m.roles[0]) ?? null : null; },
+    minijuego(mg, rol = 0) { const m = datos?.[mg]; return m ? conTope(mg, conGolpe(mg, conA(m.roles.find((r) => r.rol === rol) ?? m.roles[0]))) ?? null : null; },
     get tamano() { return Object.keys(datos ?? {}).length; },
   };
 }
