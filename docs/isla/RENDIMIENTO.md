@@ -293,6 +293,10 @@ Candidatos, todos sin cambiar píxeles por diseño (lo que se quita no llega a l
 3. **Encolar el FIFO en un búfer fijo** y leer sus registros solo cuando cambian (ya lo sugería el perfil de más arriba).
 4. **Vértice más chico:** se mandan 144 bytes con 8 coordenadas de textura y se usan 1–2.
 
+**Candidatos 1 y 2 medidos (parche 0006, tanda 13 a, 08:18–08:23, Chrome del Asus, partida del guion, los dos caminos en el mismo proceso):** 0 vértices distintos entre los que quedan
+(43,3 millones entraron, 28,8 millones quedan) y **128,0 → 100,7 ns por vértice (−21 %)**. Es solo la parte de decodificar, transformar, luz y texturas; no incluye lo que se deja de mandar a GL. Si se
+usan casi todos los vértices puede salir más caro (al arranque, 1984 dibujos: 110,9 → 191,5 ns), porque la posición se decodifica dos veces. Faltan imagen, huellas, ms por cuadro y WebKit (parte b).
+
 **Descartado:** el T&L vectorizado (SIMD) da los mismos bits (13,7 millones de vértices) pero cuesta lo mismo: 235 contra 234 ns por vértice en Chrome.
 [Inferido] Con dibujos tan chicos, su preparación por dibujo se come lo que gana por vértice.
 

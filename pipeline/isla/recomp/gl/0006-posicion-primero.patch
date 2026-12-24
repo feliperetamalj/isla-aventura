@@ -1,4 +1,4 @@
-# isla-aventura (GPL-3.0) · incremental sobre 0005 · SIN PROBAR (tanda 13 pendiente: no instalar). Con el T&L en la CPU, primero la posición; luz y texturas solo
+# isla-aventura (GPL-3.0) · incremental sobre 0005 · FALTA imagen y huellas (tanda 13 b: no instalar). Con el T&L en la CPU, primero la posición; luz y texturas solo
 # de los vértices que toca un triángulo visible, y sin repetir la preparación de cada dibujo si no se escribió CP, BP ni XF.
 --- a/engine/src/gpu/gx.cpp
 +++ b/engine/src/gpu/gx.cpp
