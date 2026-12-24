@@ -17,7 +17,7 @@ test('crearTabla: busca por minijuego y rol (el 0 si el rol no está) y no inven
 test('quien apunta siempre tiene A (mg300: el juego espera que apunte a su Mii y oprima A), también en la pantalla táctil', () => {
   const t = crearTabla({ 300: { roles: [{ rol: 0, pose: 'vertical', botones: ['B'], mov: [] }, { rol: 2, pose: 'apuntar', botones: [], mov: [] }] }, 5: { roles: [{ rol: 0, pose: 'apuntar', botones: ['A', 'B'], mov: [] }] } });
   assert.deepEqual(t.minijuego(300, 2).botones, ['A']);
-  assert.deepEqual(controlesDe(t.minijuego(300, 2)).botones, ['A']);
+  assert.deepEqual(controlesDe(t.minijuego(300, 2)).botones, ['A', 'B', '−']);
   assert.deepEqual(t.minijuego(300, 0).botones, ['B']);   // los demás papeles quedan como en el disco
   assert.deepEqual(t.minijuego(5).botones, ['A', 'B']);
 });

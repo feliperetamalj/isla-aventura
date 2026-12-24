@@ -11,20 +11,20 @@ test('sin minijuego (tablero y menús): cruceta, A, B, − (mapa del tablero) y 
 });
 
 test('cada minijuego muestra solo lo que usa', () => {
-  assert.deepEqual(controlesDe(rol('lado', ['cruz'])), { palanca: 'cruz', botones: [], agitar: false, apuntar: false });
-  assert.deepEqual(controlesDe(rol('lado', [], ['inclinar'])), { palanca: 'inclinar', botones: [], agitar: false, apuntar: false });
-  assert.deepEqual(controlesDe(rol('vertical', [], ['agitar'])), { palanca: null, botones: [], agitar: true, apuntar: false });
-  assert.deepEqual(controlesDe(rol('apuntar', ['A'])), { palanca: null, botones: ['A'], agitar: false, apuntar: true });
-  assert.deepEqual(controlesDe(rol('lado', ['cruz', '2'])), { palanca: 'cruz', botones: ['2'], agitar: false, apuntar: false });
-  assert.deepEqual(controlesDe(rol('vertical', ['A'], ['girar'])), { palanca: 'girar', botones: ['A'], agitar: false, apuntar: false });
-  assert.deepEqual(controlesDe(rol('apuntar', ['A'], ['girar'])), { palanca: 'girar', botones: ['A'], agitar: false, apuntar: true }, 'apunta y gira con A apretado');
-  assert.deepEqual(controlesDe(rol('lado', ['1', '2'], ['inclinar'])), { palanca: 'inclinar', botones: ['1', '2'], agitar: false, apuntar: false });
-  assert.deepEqual(controlesDe(rol('vertical', ['A', 'B'], ['agitar', 'inclinar'])), { palanca: 'inclinar', botones: ['A', 'B'], agitar: true, apuntar: false });
+  assert.deepEqual(controlesDe(rol('lado', ['cruz'])), { palanca: 'cruz', botones: ['A', 'B', '−'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('lado', [], ['inclinar'])), { palanca: 'inclinar', botones: ['A', 'B', '−'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', [], ['agitar'])), { palanca: null, botones: ['A', 'B', '−'], agitar: true, apuntar: false });
+  assert.deepEqual(controlesDe(rol('apuntar', ['A'])), { palanca: null, botones: ['A', 'B', '−'], agitar: false, apuntar: true });
+  assert.deepEqual(controlesDe(rol('lado', ['cruz', '2'])), { palanca: 'cruz', botones: ['A', 'B', '−', '2'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', ['A'], ['girar'])), { palanca: 'girar', botones: ['A', 'B', '−'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('apuntar', ['A'], ['girar'])), { palanca: 'girar', botones: ['A', 'B', '−'], agitar: false, apuntar: true }, 'apunta y gira con A apretado');
+  assert.deepEqual(controlesDe(rol('lado', ['1', '2'], ['inclinar'])), { palanca: 'inclinar', botones: ['A', 'B', '−', '1', '2'], agitar: false, apuntar: false });
+  assert.deepEqual(controlesDe(rol('vertical', ['A', 'B'], ['agitar', 'inclinar'])), { palanca: 'inclinar', botones: ['A', 'B', '−'], agitar: true, apuntar: false });
 });
 
-test('en la pantalla de instrucciones siempre hay A, B, cruceta y puntero para manejar el menú', () => {
+test('en Wii Party siempre hay A, B y −; en la pantalla de instrucciones además cruceta y puntero para manejar el menú', () => {
   const m = { ...rol('lado', ['1', '2']), menu: true };
-  assert.deepEqual(controlesDe(m), { palanca: 'cruz', botones: ['A', 'B', '1', '2'], agitar: false, apuntar: true });
+  assert.deepEqual(controlesDe(m), { palanca: 'cruz', botones: ['A', 'B', '−', '1', '2'], agitar: false, apuntar: true });
 });
 
 test('la cruceta gana a inclinar y esta a girar cuando un minijuego pide varias', () => {

@@ -127,7 +127,7 @@ export function renderIslaPlay(app, params = {}) {
       if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !recienCerrada && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
       else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
       else if (a.control === 'teclado') teclas.push(as);
-      else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as, area: () => canvas.getBoundingClientRect() }); offs.push(() => t.destroy?.()); }
+      else if (a.control === 'tactil') { btnPausa.style.right = 'auto'; btnPausa.style.left = 'calc(50% + 6px)'; const t = montarTactil({ host: el, entrada, asiento: as, area: () => canvas.getBoundingClientRect() }); offs.push(() => t.destroy?.()); }
     });
     // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
     const tecla = (e, abajo) => { if (pausa || /^(Escape|p|P)$/.test(e.key)) return; for (const as of teclas) if (as.tecla(e.code, abajo)) e.preventDefault(); };

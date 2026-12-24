@@ -11,17 +11,18 @@ import { punteroDe } from './entrada.js';
 
 export const UMBRAL = 0.45;   // la palanca como cruceta: más que esto en un eje = esa flecha
 export const DESLIZAR_PX = 48;   // en los de agitar, cada tanto de dedo deslizado = una sacudida
+const SIEMPRE = Object.freeze(['A', 'B', '−']);   // en Wii Party siempre están A y B, y el − (mapa del tablero) chiquito arriba al centro junto a la pausa
 const NOMBRE_BOTON = Object.freeze({ A: 'A', B: 'B', 1: 'ONE', 2: 'TWO', '−': 'MINUS' });
 
 // Qué se muestra para un minijuego ({ pose, botones, mov } de tabla.js o null)
 export function controlesDe(min) {
-  if (!min) return { palanca: 'cruz', botones: ['A', 'B', '−'], agitar: false, apuntar: true, soloAgitar: false };
+  if (!min) return { palanca: 'cruz', botones: [...SIEMPRE], agitar: false, apuntar: true, soloAgitar: false };
   const palanca = min.botones.includes('cruz') ? 'cruz' : min.mov.includes('inclinar') ? 'inclinar' : min.mov.includes('girar') ? 'girar' : null;
-  let botones = min.botones.filter((b) => b !== 'cruz');
+  const botones = [...new Set([...SIEMPRE, ...min.botones.filter((b) => b !== 'cruz')])];
   const agitar = min.mov.includes('agitar');
-  // en la pantalla de instrucciones se practica y además se maneja el menú: A y B siempre, y cruceta si el minijuego no usa la palanca
-  if (min.menu) { botones = [...new Set(['A', 'B', ...botones])]; return { palanca: palanca ?? 'cruz', botones, agitar, apuntar: true, soloAgitar: false }; }
-  return { palanca, botones, agitar, apuntar: min.pose === 'apuntar', soloAgitar: agitar && !palanca && !botones.length };
+  // en la pantalla de instrucciones se practica y además se maneja el menú: cruceta si el minijuego no usa la palanca
+  if (min.menu) return { palanca: palanca ?? 'cruz', botones, agitar, apuntar: true, soloAgitar: false };
+  return { palanca, botones, agitar, apuntar: min.pose === 'apuntar', soloAgitar: agitar && !palanca && !min.botones.length };
 }
 // Desplazamiento del dedo desde el centro (px) → −1…1, recortado al radio
 export function vectorDe(dx, dy, radio) {
@@ -43,9 +44,11 @@ const CSS = `
 .isla-tactil .it-palanca{left:max(24px,env(safe-area-inset-left));bottom:max(24px,env(safe-area-inset-bottom));width:150px;height:150px;border-radius:50%}
 .isla-tactil .it-palanca i{width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 3px 10px rgba(0,0,0,.3);transform:translate(var(--x,0),var(--y,0));transition:transform 120ms cubic-bezier(.2,.9,.3,1.2)}
 .isla-tactil .it-palanca.activa i{transition:none}
-.isla-tactil .it-boton{width:84px;height:84px;border-radius:50%;transition:transform 140ms cubic-bezier(.2,.9,.3,1.2),background 80ms}
+.isla-tactil .it-boton{border-radius:50%;transition:transform 140ms cubic-bezier(.2,.9,.3,1.2),background 80ms}
 .isla-tactil .it-boton.is-down{transform:scale(.93);background:rgba(255,255,255,.5);transition-duration:40ms}
 .isla-tactil .it-agitar{width:auto;min-width:112px;padding:0 18px;border-radius:42px;font-size:1.05rem}
+.isla-tactil .it-menos{font-size:1.2rem}
+.isla-tactil .it-menos::before{content:'';position:absolute;inset:-6px}
 .isla-tactil .it-agitar.grande{width:168px;height:168px;min-width:0;padding:0;border-radius:50%;font-size:1.45rem;background:rgba(255,255,255,.34)}
 .isla-tactil .it-agitar.grande::after{content:'';position:absolute;inset:-6px;border-radius:50%;box-shadow:0 0 0 3px rgba(255,255,255,.55);opacity:0;pointer-events:none}
 .isla-tactil .it-agitar.grande.is-down::after{animation:it-onda 260ms ease-out}
@@ -61,13 +64,15 @@ export function montarTactil({ host, entrada, asiento, area = () => host.getBoun
   const el = (tag, cls, txt = '') => { const e = doc.createElement(tag); e.className = cls; if (txt) e.textContent = txt; return e; };
   const raiz = el('div', 'isla-tactil'), pal = el('div', 'it-palanca'), pomo = el('i', ''), cursor = el('div', 'it-cursor');
   pal.append(pomo); cursor.hidden = true; raiz.append(pal, cursor);
-  // botones en arco a la izquierda del pulgar derecho: A y 2 (los principales) abajo a la derecha, B y 1 (a su izquierda, como en el mando de lado) un poco más arriba;
-  // ningún minijuego pide A con 1 o 2, así que comparten sitio
-  const SITIO = [{ right: 34, bottom: 28 }, { right: 128, bottom: 70 }, { right: 34, bottom: 128 }, { right: 138, bottom: 168 }];
-  const SLOT = { A: 0, 2: 0, B: 1, 1: 1, '−': 3 };
+  // A y B siempre; botones en arco a la izquierda del pulgar derecho (nivel Fútbol: A el más grande abajo a la derecha, B a su izquierda, 2 y 1 encima).
+  // Medidas en px para un lado corto de 390 y se encogen o crecen con el celular (px = tamaño de referencia, tope 0.8×–1.2×); el − va chiquito arriba al centro, junto a la pausa
+  const esc = (n) => `clamp(${(n * 0.8).toFixed(0)}px,${(n / 3.9).toFixed(1)}vmin,${(n * 1.2).toFixed(0)}px)`;
+  const SITIO = { A: { right: 24, bottom: 24, tam: 80 }, B: { right: 116, bottom: 36, tam: 66 }, 2: { right: 30, bottom: 118, tam: 60 }, 1: { right: 112, bottom: 124, tam: 60 }, '−': { tam: 36 } };
   const botones = {}, offs = [];
   for (const [txt, bit] of Object.entries(NOMBRE_BOTON)) {
-    const b = el('button', 'it-boton', txt); b.type = 'button'; b.setAttribute('aria-label', `Botón ${txt}`);
+    const b = el('button', txt === '−' ? 'it-boton it-menos' : 'it-boton', txt); b.type = 'button'; b.setAttribute('aria-label', txt === '−' ? 'Botón menos (mapa)' : `Botón ${txt}`);
+    const t = SITIO[txt]; b.style.width = b.style.height = esc(t.tam);
+    if (txt === '−') { b.style.left = `calc(50% - ${esc(36)} - 6px)`; b.style.top = 'calc(17px + env(safe-area-inset-top))'; }   // la pausa (44 px de alto, a 10 px) queda a su derecha: centro a centro
     const c = crearBotonTactil(b, { alCambiar: (abajo) => asiento.boton(bit, abajo), clase: 'is-down', alApretar: () => vibrar(10) });
     botones[txt] = b; raiz.append(b); offs.push(() => c.soltar());
   }
@@ -125,11 +130,15 @@ export function montarTactil({ host, entrada, asiento, area = () => host.getBoun
     for (const [txt, b] of Object.entries(botones)) {
       const on = c.botones.includes(txt);
       b.hidden = !on;
-      if (on) { const s = SITIO[SLOT[txt]]; b.style.right = `calc(${s.right}px + env(safe-area-inset-right))`; b.style.bottom = `calc(${s.bottom}px + env(safe-area-inset-bottom))`; }
+      if (on && txt !== '−') { const s = SITIO[txt]; b.style.right = `calc(${esc(s.right)} + env(safe-area-inset-right))`; b.style.bottom = `calc(${esc(s.bottom)} + env(safe-area-inset-bottom))`; }
     }
     ag.classList.toggle('grande', c.soloAgitar);
-    ag.style.right = `calc(${c.soloAgitar ? 48 : 34}px + env(safe-area-inset-right))`; ag.style.bottom = `calc(${c.soloAgitar ? 40 : 28}px + env(safe-area-inset-bottom))`;
-    if (c.agitar && c.botones.length) ag.style.bottom = `calc(${SITIO[2].bottom}px + env(safe-area-inset-bottom))`;   // Agitar + botón (301): arriba de ellos
+    // solo agitar: el botón grande va a la izquierda (no hay palanca) y A y B quedan a la derecha; con otros botones, arriba de ellos (más alto si están 1 o 2)
+    const alto = c.botones.some((b) => b === '1' || b === '2');
+    ag.style.height = c.soloAgitar ? '' : esc(56);
+    ag.style.right = c.soloAgitar ? '' : `calc(${esc(24)} + env(safe-area-inset-right))`;
+    ag.style.left = c.soloAgitar ? `calc(${esc(48)} + env(safe-area-inset-left))` : '';
+    ag.style.bottom = `calc(${esc(c.soloAgitar ? 40 : alto ? 196 : 118)} + env(safe-area-inset-bottom))`;
     // transición corta entre esquemas: lo que queda a la vista entra con un pequeño rebote
     for (const n of [pal, ag, ...Object.values(botones)]) { n.classList.remove('it-entra'); if (!n.hidden) { void n.offsetWidth; n.classList.add('it-entra'); } }
   }
