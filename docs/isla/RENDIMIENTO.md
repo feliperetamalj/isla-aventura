@@ -261,6 +261,41 @@ v5.1 instalada, con 0004 y con 0004 + 0005 (derivadas del TEV), todas con TL=0. 
 - **GL no es el costo principal en el A18:** ~1,8 de ~14 ms en la corrida sin parche menos cargada. El resto es CPU en el wasm. Los milisegundos de GL son de CPU;
   el tiempo propio de la GPU no está medido, y no hubo presentación en pantalla.
 
+## GX en CPU: dónde se va y qué sobra (24-12, isla-opus56)
+Perfil del trabajador de Chrome en el tablero (v5.4, 600 retrazados, captura de isla-audio-astra), tiempo propio. GX suma ~10 de 32,6 ms por retrazado
+(hay unas dos imágenes cada tres o cuatro retrazados). Es Chrome en el Asus con carga: sirve para el reparto, no como tiempo del iPhone.
+
+| Parte | ms/retrazado |
+|---|---|
+| Analizar el FIFO, con lo que el compilador metió ahí (transformar, proyectar, cull, índices) | 2,2 |
+| Luz y colores (incluye `lighting::begin`) | 2,4 |
+| Decodificar vértices (incluye formato y arreglos) | 2,2 |
+| Coordenadas de textura | 0,8 |
+| Encolar el FIFO (`push`, `vector::insert`, `record_display_list`) | 0,9 |
+| Armar lotes y pasarlos a GL | ~1,5–2 |
+
+Contado en las grabaciones FIFO de Dolphin (cuadros 2–4; `sobra.py`, cuenta trabajo, no tiempo):
+
+| Escena | Vértices | Dibujos | Vértices que se ven* | Luz que se usa | Dibujos sin cambio de estado |
+|---|---|---|---|---|---|
+| Tablero | 46 618 | 7946 | 76 % | 64 % | 86 % |
+| Fin de partida | 47 291 | 8366 | 76 % | 64 % | 85 % |
+| mg406 | 91 229 | 14 205 | 29 % | 24 % | 99 % |
+| mg428 | 95 211 | 17 993 | 45 % | 45 % | 98 % |
+| mg408 | 20 319 | 4033 | 61 % | 60 % | 93 % |
+
+\* Tocan al menos un triángulo que pasa el cull y no queda entero al otro lado de un borde de la pantalla.
+
+Candidatos, todos sin cambiar píxeles por diseño (lo que se quita no llega a la pantalla o es el mismo valor):
+1. **Primero la posición, después el resto.** Hoy se calculan luz y texturas de todos los vértices y recién después se descartan triángulos. Transformar y proyectar, descartar, y
+   terminar solo los vértices usados; si no queda ninguno, saltar el dibujo.
+2. **No repetir la preparación de cada dibujo** (`begin_*`, formato, luces) si no se escribió CP, BP ni XF desde el anterior. Los dibujos son chicos (5–6 vértices), así que pesa.
+3. **Encolar el FIFO en un búfer fijo** y leer sus registros solo cuando cambian (ya lo sugería el perfil de más arriba).
+4. **Vértice más chico:** se mandan 144 bytes con 8 coordenadas de textura y se usan 1–2.
+
+**Descartado:** el T&L vectorizado (SIMD) da los mismos bits (13,7 millones de vértices) pero cuesta lo mismo: 235 contra 234 ns por vértice en Chrome.
+[Inferido] Con dibujos tan chicos, su preparación por dibujo se come lo que gana por vértice.
+
 ## Rollback en línea en el A18 (23-12, pedido de isla-red)
 `correr.mjs … red=D:C:V` (modo de isla-red: en cada cuadro c vuelve al último punto ≤ c−D, rehace hasta c sin dibujar, un punto cada C
 cuadros, olvida los de más de V). jsc del Neo, guion de Isla 29 400 cuadros, `WP_NO_RENDER=1`, build de medición v4 por REL sin el
