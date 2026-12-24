@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · la interrupción IPC pendiente se entrega antes de saltar el reloj ocioso. Cada entrega del decrementador deja el resto del
+# sondeo para el siguiente; si el siguiente saltaba hasta la próxima alarma, volvía a ganar el decrementador y la IPC esperaba al retrazado:
+# el juego leía un paquete de los mandos por cuadro, la cola se llenaba y con 4 mandos WPAD cortaba uno. Ahora la cola no pasa de 4 (sesión c4),
+# salvo ~1 s al cargar el menú.
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index 1f09e42..4c8f005 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -334,6 +334,11 @@ void poll_interrupts(Cpu& c) {
+                 dma_waits_max = g_dma_waits;
+                 std::fprintf(stderr, "DMA waits %u\n", dma_waits_max);
+             }
++            // una interrupción IPC ya pendiente se entrega ahora: si en cada salto vencía antes el decrementador, su entrega dejaba el
++            // sondeo a medias y la IPC esperaba al retrazado (un paquete de los mandos por cuadro; con 4 mandos, desconexión)
++            if ((c.msr & kMsrExternalInterrupt) && ipc::interrupt_pending()) {
++                target = std::min(target, now);
++            }
+             // acelerómetro a 200 Hz (0012): sin esto el salto pasa de largo y sale un solo reporte por retrazado
+             target = std::min(target, wiimote::next_queued_report_ns(vclock::now_ns()));
+             vclock::jump_to_ns(target);
