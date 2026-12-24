@@ -25,8 +25,10 @@ const EQUIPOS = 0x80235d94;
 // cuadros en una misma escena (a 60/s) que cuentan como traba. mg410, mg415 y mg440 tienen un reloj de 5 min (18 000 pasos del juego) y, si nadie cumple el
 // objetivo, terminan recién ahí: 18 000 cuadros al ritmo del original, más si el motor no da un paso por retrazado (mira «ritmo»)
 const TOPE = 46000, MEDIR = +(process.env.MEDIR ?? 0);
-// retrazo objetivo del bucle principal (Gfx_EndFrame): cambia una vez por paso del juego. ritmo = pasos por segundo; el original da 60 / divisor
-const OBJETIVO = 0x802f5e44, FPS = 0x802f5ed0;
+// Pasos del juego, leídos de lo que deja Gfx_EndFrame: OBJETIVO es el retrazado que esperó (no cuenta pasos: si el juego se salta uno, avanza 2) y BUFER es el
+// búfer de pantalla, que cambia una vez por paso. Entre dos lecturas: objetivo igual = 0 pasos; búfer cambiado = 1; objetivo movido con el mismo búfer = 2 (la
+// lectura cae en la pausa del motor y a veces ve el paso recién en la siguiente). ritmo = pasos por segundo; el original da 60 / divisor
+const OBJETIVO = 0x802f5e44, BUFER = 0x802f5e38, FPS = 0x802f5ed0;
 fs.mkdirSync(SALIDA, { recursive: true });
 const datos = JSON.parse(fs.readFileSync(casa(process.env.TABLA ?? '~/wsr-assets-isla/input/minijuegos.json'), 'utf8'));
 const libro = path.join(SALIDA, 'recorrido.jsonl'), sorteo = path.join(SALIDA, `sorteo-s${SEMILLA}${PERSONAS === 4 ? '' : `-p${PERSONAS}`}.estado`);
@@ -38,7 +40,7 @@ const sim = await crearSimWasm({ js, disco: casa(process.env.DISCO ?? '~/WiiPart
 const M = sim.M, u32 = (p) => M._wp_leer(p, 4) >>> 0, poner = (p, v) => { for (let b = 0; b < 4; b++) M._wp_escribir8(p + b, (v >>> (24 - 8 * b)) & 0xff); };
 const entrada = crearEntradaIsla({ asientos: 4, tabla: crearTabla(datos) }), t0 = performance.now(), seg = () => (performance.now() - t0) / 1000;
 
-let robots, vigilar, escena, ev, objetivo = 0, ritmos = {};
+let robots, vigilar, escena, ev, objetivo = 0, bufer = 0, ritmos = {};
 // ritmos[escena] = [pasos, cuadros, los que pide el juego]
 const ritmo = (n) => { const x = ritmos[n]; return x ? [+(60 * x[0] / x[1]).toFixed(1), x[2]] : null; };
 const sembrar = () => { entrada.soltarTodo(); vigilar = vigilarPartida(M._wp_leer); escena = null; robots = [0, 1, 2, 3].slice(0, PERSONAS).map((n) => crearRobot(entrada, n, SEMILLA, sim.cuadroActual)); };
@@ -46,7 +48,7 @@ function cuadro() {   // un cuadro con todas las personas; devuelve el aviso de 
   const f = sim.cuadroActual;
   for (const r of robots) r(f, escena);
   sim.cuadro([1, 2, 3, 4].map((n) => (n <= PERSONAS ? entrada.paquete(n, f, (f * 1000) / 60) : null)), true);
-  const o = u32(OBJETIVO), x = ritmos[escena] ??= [0, 0, 0]; if (o !== objetivo) { objetivo = o; x[0]++; } x[1]++; x[2] = u32(FPS);
+  const o = u32(OBJETIVO), x = ritmos[escena] ??= [0, 0, 0]; const b = u32(BUFER); if (o !== objetivo) x[0] += b !== bufer ? 1 : 2; objetivo = o; bufer = b; x[1]++; x[2] = u32(FPS);
   ev = null;
   for (const e of vigilar()) if (e.tipo === 'escena') { ev = e; escena = e.escena; entrada.fijarMinijuego(e.mg ?? null, e.roles ?? 0, e.escena === 'inst'); }
   return ev;
