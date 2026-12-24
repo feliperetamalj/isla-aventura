@@ -3476,8 +3476,26 @@ anterior. Los 14 archivos completos se recuperaron byte por byte.
 Volver a guardar el último archivo y repetir la revisión no duplicó los
 logros. En otra cuenta, recibir ese archivo antes de su primera revisión
 generó un solo aviso de recuperación de cinco logros. Una tercera cuenta
-sin guardado siguió sin premios. Falta observar el recorrido continuo
-desde la victoria hasta el guardado de la cuenta.
+sin guardado siguió sin premios.
+
+[Juego real en Node, recorrido continuo] Se partió de una partida entera
+jugada por la CPU y detenida en los resultados, con J1 en primer lugar.
+Se cambiaron dos valores, quién es humano (control del asiento y cuenta de
+humanos) y el nivel de la CPU. El juego hizo el resto: cerró la gráfica con
+A, dio el premio y escribió `wiiparty.bin` antes de 520 cuadros. Cada
+archivo se envió después al servidor de prueba, con una cuenta nueva.
+
+| Gana | Nivel de la CPU | Logros de la cuenta |
+|---|---|---|
+| Humano | Intermedio | Equilibrio de regalos |
+| Humano | Avanzado | Equilibrio de regalos y Experto |
+| Humano | Experto | Equilibrio de regalos y Maestro |
+| Humano | Maestro | Equilibrio de regalos |
+| CPU, con un humano en otro asiento | Avanzado y Experto | Equilibrio de regalos |
+
+En los seis casos la cuenta de partidas del juego pasó de 0 a 1. Falta
+una partida entera jugada por una persona en el navegador, desde el
+comienzo hasta el aviso del logro.
 
 ---
 

@@ -51,11 +51,9 @@ export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }
     const t = total.get(userId);
     return t.partidas ? { partidas: t.partidas, victorias: t.victorias, derrotas: t.partidas - t.victorias, enLinea: t.enLinea, porPuesto: [t.v1, t.v2, t.v3, t.v4], mejor: t.mejor } : { partidas: 0, victorias: 0 };
   }
+  const filas = (n) => tabla.all(ocultos, n).map(({ user_id, username, name, mii, partidas, victorias, puesto }) => ({ userId: user_id, puesto, username, name: name ?? username, mii: parseMii(mii), partidas, victorias }));
   /** Lo que ve cada cuenta en el ranking en línea */
-  function top(limite = 20) {
-    const n = Number.isInteger(limite) ? Math.min(50, Math.max(1, limite)) : 20;
-    return tabla.all(ocultos, n).map(({ user_id, username, name, mii, partidas, victorias, puesto }) => ({ userId: user_id, puesto, username, name: name ?? username, mii: parseMii(mii), partidas, victorias }));
-  }
+  const top = (limite = 20) => filas(Number.isInteger(limite) ? Math.min(50, Math.max(1, limite)) : 20);
   /**
    * salas.js: el resultado por consenso de una partida en línea → una fila por persona (la CPU del juego no tiene cuenta).
    * Quien se fue y dejó su asiento a la CPU (sala.cpu) cuenta la partida como jugada y perdida (último puesto): irse no puede salir gratis.
@@ -84,7 +82,7 @@ export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }
       { method: 'GET', path: '/api/isla/ranking', auth: 'user',
         handler(c) {
           const limit = Number(c.query.get('limit') ?? 20), lista = top(limit);
-          const yo = top(50).find((f) => f.userId === c.user.user_id) ?? null;
+          const yo = filas(-1).find((f) => f.userId === c.user.user_id) ?? null;   // sin límite: el puesto propio se ve aunque pase del 50
           return { top: lista.map(({ userId, ...f }) => ({ ...f, me: userId === c.user.user_id })), yo: yo && (({ userId, ...f }) => f)(yo) };
         } },
       { method: 'POST', path: '/api/isla/partida', auth: 'user',

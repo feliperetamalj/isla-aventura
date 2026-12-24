@@ -1,7 +1,7 @@
 // Isla Aventura · el guardado de la cuenta no se pierde ni se pisa (guardado.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearGuardado } from './guardado.js';
+import { crearGuardado, enviarResultado } from './guardado.js';
 
 const b64 = (t) => btoa(t);
 const sinEspera = () => Promise.resolve();
@@ -107,4 +107,16 @@ test('con un envío dudoso, un 409 por lo que guardó OTRA pantalla sí congela'
   await g.cargar();
   await g.guardar(new Uint8Array([1]));
   assert.deepEqual([g.congelado, s.datos, avisos], [true, b64('otra pantalla'), ['desfasado']]);
+});
+
+test('el resultado local se reintenta con la red cortada, siempre con el mismo id, y se rinde si el servidor lo rechaza', async () => {
+  const r = { id: 'p1', puesto: 1, jugadores: 2 }, probar = async (falla) => {
+    const vistos = [], esperas = [];
+    const api = { islaPartida: async (x) => { vistos.push(x.id); const e = falla(vistos.length); if (e) throw e; } };
+    return [await enviarResultado(api, r, { esperar: async (ms) => { esperas.push(ms); } }), vistos.length, new Set(vistos).size, esperas];
+  };
+  assert.deepEqual(await probar(() => null), [true, 1, 1, []]);
+  assert.deepEqual(await probar((n) => (n < 3 ? new TypeError('red') : null)), [true, 3, 1, [1000, 4000]]);
+  assert.deepEqual(await probar(() => Object.assign(new Error(), { status: 503 })), [false, 4, 1, [1000, 4000, 15000]]);
+  assert.deepEqual(await probar(() => Object.assign(new Error(), { status: 400 })), [false, 1, 1, []], 'un 400 no se repite');
 });

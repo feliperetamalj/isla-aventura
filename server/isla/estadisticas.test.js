@@ -108,3 +108,14 @@ test('rutas: POST guarda el resultado local de la cuenta y GET /api/isla/ranking
   assert.equal(r.top[0].me, true);
   assert.equal(r.yo.victorias, 1);
 });
+
+test('ranking: la cuenta que va más abajo del 50.º ve su puesto', (t) => {
+  const { db, e } = nueva(t);
+  const ins = db.prepare("INSERT INTO players (user_id, username, first_seen) VALUES (?, ?, '2026-12-23')");
+  for (let u = 10; u < 70; u++) { ins.run(u, `c${u}`); e.registrar(u, { id: `il:${u}`, puesto: 1, jugadores: 2, modo: 'enlinea' }); }
+  e.registrar(1, { id: 'il:x', puesto: 4, jugadores: 2, modo: 'enlinea' });
+  const r = e.rutas[0].handler({ user: { user_id: 1 }, query: new URLSearchParams({ limit: '500' }) });
+  assert.equal(r.top.length, 50);
+  assert.equal(r.top.some((f) => f.me), false);
+  assert.deepEqual([r.yo.puesto, r.yo.partidas, r.yo.victorias, 'userId' in r.yo], [61, 1, 0, false]);
+});

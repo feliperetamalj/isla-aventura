@@ -5,7 +5,18 @@
 const aBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const aBase64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
 
-export function crearGuardado({ api, aviso = () => {}, esperar = (ms) => new Promise((r) => setTimeout(r, ms)), pausas = [400, 1500], pausasEnvio = [1000, 4000, 15000] }) {
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms)), PAUSAS_ENVIO = [1000, 4000, 15000];
+const pasajero = (e) => !e?.status || e.status >= 500 || e.status === 429;   // sin respuesta clara: red cortada, 5xx
+
+/** El resultado de una partida local → perfil, con los mismos reintentos. Repetirlo no cuenta dos veces: el servidor lo guarda por id y cuenta. */
+export async function enviarResultado(api, resultado, { esperar = dormir, pausas = PAUSAS_ENVIO } = {}) {
+  for (let i = 0; ; i++) {
+    try { await api.islaPartida(resultado); return true; } catch (e) { if (!pasajero(e) || i >= pausas.length) return false; }
+    await esperar(pausas[i]);
+  }
+}
+
+export function crearGuardado({ api, aviso = () => {}, esperar = dormir, pausas = [400, 1500], pausasEnvio = PAUSAS_ENVIO }) {
   let rev = 0, congelado = false, cola = Promise.resolve();
 
   /** → los bytes del guardado de la cuenta, o null SOLO si la cuenta de verdad no tiene (rev 0). Lanza si no se pudo saber. */
@@ -24,9 +35,8 @@ export function crearGuardado({ api, aviso = () => {}, esperar = (ms) => new Pro
     throw Object.assign(new Error('No se pudo leer tu guardado de Isla Aventura. Revisa tu conexión y vuelve a intentarlo.'), { causa });
   }
 
-  // envíos que fallaron sin respuesta clara (red cortada, 5xx): quizá el servidor sí los guardó y solo se perdió la respuesta
+  // envíos que fallaron sin respuesta clara (pasajero): quizá el servidor sí los guardó y solo se perdió la respuesta
   let dudosos = [];
-  const pasajero = (e) => !e?.status || e.status >= 500 || e.status === 429;
 
   async function enviar(datos) {
     for (let i = 0; !congelado; i++) {

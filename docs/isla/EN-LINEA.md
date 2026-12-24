@@ -40,6 +40,10 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). La referencia sube además
   una por minuto de juego (vuelta de la única persona tras recargar). Exportar la devuelve a esa huella y rehace hasta el presente:
   si con eso queda más de 300 cuadros atrás, se pone al día sola y no pide el estado de otra (que se atrasaría igual al subirlo).
+- **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso cada 0,5 s (`il.va {atraso}`). Si alguna va al día, la lenta pide el
+  estado de otra cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si van todas 12 cuadros o más
+  atrás, el servidor corre la hora de comienzo (`il.sigue {startsAt, ritmo}`, a lo más cada 2 s) y la partida va al ritmo de la que menos se
+  atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).

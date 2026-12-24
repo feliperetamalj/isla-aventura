@@ -19,7 +19,7 @@ import { montarCalibracion } from './calibrar.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego, rolesPorAsiento } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
-import { crearGuardado } from './guardado.js';
+import { crearGuardado, enviarResultado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
@@ -171,7 +171,7 @@ export function renderIslaPlay(app, params = {}) {
     contado = true;
     const personas = asientos.filter((a) => a.humano).length;
     const j1 = asientos[0], p1 = puestoDe(0);
-    if (j1?.humano && p1 && app.user) app.api.islaPartida({ id: idPartida, puesto: p1, jugadores: personas }).catch(() => {});
+    if (j1?.humano && p1 && app.user) enviarResultado(app.api, { id: idPartida, puesto: p1, jugadores: personas });
     registrarLocal(app, 'isla', asientos.flatMap((a, s) => (a.humano && s > 0 && puestoDe(s) ? [{ slot: a.slot, resultado: puestoDe(s) === 1 ? 'victoria' : 'derrota' }] : [])));
   }
   // fin de la partida en línea: resultado del servidor y salir

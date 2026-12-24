@@ -73,6 +73,7 @@ describe('desbloqueos: por la API', () => {
     assert.equal(l.json.rev, 2, 'queda la última revisión válida');
     r = await subir(guardado(['experto', 'maestro', 'equilibrio', 'cazatramposos']), 2);
     assert.equal(r.status, 200, r.text);
-    assert.deepEqual(await logrosIsla(), ['isla.cazatramposos', 'isla.equilibrio', 'isla.experto', 'isla.maestro', 'isla.platino']);
+    // sin el platino: depende de cuántos logros tenga Isla en el catálogo, no del guardado (lo prueba logros.test.js)
+    assert.deepEqual((await logrosIsla()).filter((id) => id !== 'isla.platino'), ['isla.cazatramposos', 'isla.equilibrio', 'isla.experto', 'isla.maestro']);
   });
 });
