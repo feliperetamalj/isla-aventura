@@ -26,6 +26,22 @@ test('con el juego en el sitio pero sin poder arrancarlo, el error explica el mo
   await assert.rejects(crearMotor(opciones), (e) => /no pudo arrancar/.test(e.message) && !e.sinJuego);
 });
 
+test('navegador sin SIMD: si el paquete lo exige, se avisa sin bajar el motor; si no lo exige (o no lo dice), el juego sigue', async () => {
+  const validate = WebAssembly.validate, pedidos = [];
+  const sitio = (necesita) => { pedidos.length = 0; globalThis.fetch = async (u) => { pedidos.push(u); return u.endsWith('necesita.json') ? { ok: !!necesita, json: async () => necesita } : { ok: true }; }; };
+  const viejo = (e) => e.navegadorViejo === true && /necesita iOS 16\.4 o un navegador más nuevo/.test(e.message);
+  try {
+    sitio(['simd']);
+    await assert.rejects(crearMotor(opciones), (e) => !e.navegadorViejo);
+    assert.ok(!pedidos.some((u) => u.endsWith('necesita.json')), 'con SIMD no se pide nada extra (y la sonda es un wasm válido)');
+    WebAssembly.validate = () => false;
+    sitio(['simd']);
+    await assert.rejects(crearMotor(opciones), viejo);
+    assert.deepEqual(pedidos, ['/assets/isla/recomp/wiiparty.wasm', '/assets/isla/recomp/necesita.json'], 'solo el HEAD del motor y la marca');
+    for (const n of [null, []]) { sitio(n); await assert.rejects(crearMotor(opciones), (e) => !e.navegadorViejo && /no pudo arrancar/.test(e.message)); }
+  } finally { WebAssembly.validate = validate; }
+});
+
 test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin dejar una excepción suelta (WebKit)', async () => {
   conWasm(true);
   let cerrado = false;

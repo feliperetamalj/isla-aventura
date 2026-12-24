@@ -311,9 +311,10 @@ export function renderIslaPlay(app, params = {}) {
     isla = null; irse();
     if (!loading.isConnected) el.append(loading);
     loading.style.overflowY = 'auto';   // apaisado no cabe entero: se desliza
-    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', motivo(err)), h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', maxWidth: '100%', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, [err, err?.stack].filter(Boolean).join('\n'))),
+    const viejo = err?.navegadorViejo;   // no es una falla: sin detalles técnicos ni simulador, solo qué hacer
+    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', viejo ? motivo(err) : 'No se pudo abrir Isla Aventura'), h('p.mode-desc', viejo ? 'Actualiza el teléfono o el navegador y vuelve a entrar.' : motivo(err)), viejo ? null : h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', maxWidth: '100%', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, [err, err?.stack].filter(Boolean).join('\n'))),
       h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'var(--s3)' } }, h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
-        enLinea ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador')), enlaceCodigo()));
+        enLinea || viejo ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador')), enlaceCodigo()));
   }
   const arrancar = async (simulador = false) => {
     try {

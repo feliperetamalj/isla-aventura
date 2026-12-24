@@ -17,6 +17,10 @@ fi
 R=$A/recomp-$N; D=$A/disco-$N
 rm -rf "$R" "$D"; mkdir -p "$R/rel" "$D"
 cp "$U/wiiparty.js" "$U/wiiparty.wasm" "$R/"
+# necesita.json: lo que el motor exige del navegador. Si usa SIMD, el sitio avisa a los navegadores viejos antes de bajarlo (web/app/isla/shell/motor.js)
+OPT=${WASM_OPT:-$HOME/emsdk/upstream/bin/wasm-opt}
+"$OPT" "$R/wiiparty.wasm" --all-features -o /dev/null 2>/dev/null || { echo "wasm-opt no pudo leer wiiparty.wasm: no se sabe si usa SIMD" >&2; exit 1; }
+"$OPT" "$R/wiiparty.wasm" --all-features --disable-simd -o /dev/null >/dev/null 2>&1 || echo '["simd"]' > "$R/necesita.json"
 while read -r m; do cp "$U/rel/$m.wasm" "$R/rel/"; done < "$T/wasm.txt"
 (cd "$R/rel" && ls *.wasm | sed 's/\.wasm$//' | json > lista.json)
 while read -r f; do mkdir -p "$D/$(dirname "$f")"; ln "$DISCO/$f" "$D/$f"; done < "$T/archivos.txt"
