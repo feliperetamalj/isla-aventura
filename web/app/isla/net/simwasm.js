@@ -36,7 +36,19 @@ export function clasificarIsla(leer) {
   return { orden: [ganador, ...resto], puesto: asientos.map((i) => (i === ganador ? 1 : 2 + resto.filter((j) => distancia[j] < distancia[i]).length)), distancia };
 }
 
-export function simWasm(M, { audio = () => [] } = {}) {
+// texturas que el juego copió de la pantalla una sola vez (caras de los Mii, fondos): están solo en la GPU, así que el estado exportado no
+// las trae y quien lo carga las vería mal (motor: wp/gx_render.h § export_copies). Van detrás del estado: sus bytes, su largo y la marca
+const COPIAS = 0x49504f43;   // «COPI»
+export function leerCopias(M) {
+  const n = M._wp_copias_exportar?.();
+  if (!n) return null;
+  const p = M._wp_copias_exportadas();
+  return M.HEAPU8.slice(p, p + n);
+}
+
+// alDia(): con el dibujo en otro trabajador, si no va atrás (rollback.js avanzar)
+// copias(): las texturas de quien dibuja (Uint8Array, promesa si dibuja otro trabajador, o null si aquí no se pueden leer)
+export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M), alDia = () => true } = {}) {
   const faltan = ['_wp_entrada', '_wp_leer', '_wp_escribir8', '_wp_guardar', '_wp_restaurar', '_wp_olvidar_antes', '_wp_exportar', '_wp_exportado', '_wp_importar'].filter((fn) => !M[fn]);
   if (faltan.length) throw new Error(`Este build del juego todavía no juega en línea (le falta ${faltan.join(', ')})`);
   // por asiento 40 bytes: la muestra desde el 1 y así las muestras extra de acelerómetro (i16) quedan en el 16, alineadas
@@ -89,6 +101,7 @@ export function simWasm(M, { audio = () => [] } = {}) {
       if (!rehecho && !tapado) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
     perdio: () => perdio,   // el último cuadro corrió sin dibujar y se perdió una copia de una sola vez
+    alDia,
     sonido() { const p = pcm; pcm = []; return p; },
     arranque,
     tasa: () => M._wp_audio_tasa(),
@@ -106,12 +119,25 @@ export function simWasm(M, { audio = () => [] } = {}) {
       out.set(M.HEAPU8.subarray(ptr, ptr + tam), cab);
       return out;
     },
-    importar(b) {
+    // para subirlo: lo exportado y las texturas de esta pantalla (se leen en esta misma llamada, antes de seguir jugando). Por partes: juntarlas
+    // sería otra copia de 90 MB en el teléfono
+    async conCopias(b) {
+      const c = await leer();
+      if (!c?.length) return b;
+      const cola = new DataView(new ArrayBuffer(8));
+      cola.setUint32(0, c.length, true); cola.setUint32(4, COPIAS, true);
+      return [b, c, new Uint8Array(cola.buffer)];
+    },
+    importar(todo) {
+      const cola = new DataView(todo.buffer, todo.byteOffset, todo.byteLength), fin = todo.length - 8;
+      const deCopias = fin > 16 && cola.getUint32(fin + 4, true) === COPIAS ? cola.getUint32(fin, true) : 0;
+      const b = deCopias ? todo.subarray(0, fin - deCopias) : todo;
       const v = new DataView(b.buffer, b.byteOffset, b.byteLength), largo = v.getUint32(12, true), cab = 16 + largo;
       f = v.getUint32(0, true); pendientes = v.getUint32(4, true); tomados = v.getUint32(8, true);
       resultado = largo ? JSON.parse(new TextDecoder().decode(b.subarray(16, cab))) : null;
-      const tam = b.length - cab, ptr = M._malloc(tam);
-      M.HEAPU8.set(b.subarray(cab), ptr); M._wp_importar(ptr, tam); M._free(ptr);
+      const pasar = (datos, fn) => { const ptr = M._malloc(datos.length); M.HEAPU8.set(datos, ptr); M[fn](ptr, datos.length); M._free(ptr); };
+      pasar(b.subarray(cab), '_wp_importar');
+      if (deCopias && M._wp_copias_importar) pasar(todo.subarray(fin - deCopias, fin), '_wp_copias_importar');
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // el disco se lee con XHR síncrono en el trabajador: una pantalla lenta se atrasa y se pone al día

@@ -126,9 +126,13 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     },
     // simula hasta `hasta` (exclusivo), corrigiendo antes; para antes de un cuadro si el simulador espera un archivo (devuelve 'falta')
     avanzar(hasta) {
-      const r = corregir(hasta - f);
+      // alDia: el segundo trabajador no va atrás con el dibujo; si va, este paso no se dibuja. El que sigue, si trae un solo cuadro, necesita
+      // también el anterior dibujado: se rehace
+      const nuevos = hasta - f, ver = sim.alDia?.() ?? true;
+      if (ver && nuevos === 1 && dibujado !== f - 1) ensuciar(f - 1);
+      const r = corregir(ver ? nuevos : 0);
       if (r === 'viejo' || r === 'falta') return r;
-      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f, f >= hasta - 2); }
+      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f, ver && f >= hasta - 2); }
       frente = Math.max(frente, f);
       podar();
       return r;

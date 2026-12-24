@@ -20,8 +20,8 @@ const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] <
 
 // Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
 export const transporteHttp = (base = '') => ({
-  async subir({ partida, f }, bytes) {
-    const cuerpo = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  async subir({ partida, f }, bytes) {   // bytes: Uint8Array, o una lista de ellos
+    const cuerpo = await new Response(new Blob([].concat(bytes)).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
     await fetch(`${base}/api/isla/instantanea?partida=${partida}&f=${f}`, { method: 'POST', body: cuerpo, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
   },
   async bajar({ partida }) {
@@ -188,7 +188,10 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       const f = ultimoFinal, b = rb.exportar(f);
       // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
       // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
-      if (b) { alDia = false; dbg.subidas++; transporte.subir({ partida: partidaId, f }, b).catch(() => {}); }
+      if (!b) return;
+      alDia = false; dbg.subidas++;
+      const subir = (x) => { if (x !== b) dbg.copiasKB = x[1].length >> 10; return transporte.subir({ partida: partidaId, f }, x); };
+      (sim.conCopias ? sim.conCopias(b).then(subir) : subir(b)).catch(() => {});
     }),
     ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
     ws.on('il.pausa', enOrden((m) => {

@@ -43,6 +43,27 @@ test('exportar/importar conserva el resultado', async () => {
   assert.equal(destino.cuadroActual, 1);
 });
 
+// las texturas de una sola vez (caras, fondos) están solo en la GPU: van detrás del estado, y quien no las conoce carga el estado igual
+test('la instantánea lleva las texturas copiadas de la pantalla y las carga después del estado', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  const motor = (nuevo = true) => {
+    const HEAPU8 = new Uint8Array(512), hecho = [];
+    const M = { hecho, HEAPU8, _malloc: () => 256, _free() {}, _wp_entrada() {}, _wp_escribir8() {}, _wp_cuadro() {}, _wp_leer: () => 0, _wp_guardar: () => 0, _wp_restaurar() {}, _wp_olvidar_antes() {},
+      _wp_exportar: () => { HEAPU8.set([7, 8, 9], 64); return 3; }, _wp_exportado: () => 64, _wp_importar(p, n) { hecho.push(['estado', ...HEAPU8.subarray(p, p + n)]); } };
+    if (nuevo) Object.assign(M, { _wp_copias_exportar: () => { HEAPU8.set([1, 2, 3, 4], 128); return 4; }, _wp_copias_exportadas: () => 128, _wp_copias_importar(p, n) { hecho.push(['copias', ...HEAPU8.subarray(p, p + n)]); } });
+    return M;
+  };
+  const casos = [[{}, true, true], [{ copias: async () => Uint8Array.of(1, 2, 3, 4) }, true, true], [{ copias: () => null }, true, false], [{}, false, false]];
+  for (const [opciones, nuevo, lleva] of casos) {
+    const origen = simWasm(motor(nuevo), opciones), b = new Uint8Array(await new Blob([].concat(await origen.conCopias(origen.exportar()))).arrayBuffer());
+    for (const conoce of [true, false]) {
+      const M = motor(conoce);
+      simWasm(M).importar(b);
+      assert.deepEqual(M.hecho, [['estado', 7, 8, 9], ...(lleva && conoce ? [['copias', 1, 2, 3, 4]] : [])]);
+    }
+  }
+});
+
 test('arranque directo: no suena hasta que el tablero está enlazado', async () => {
   const { simWasm } = await import('./simwasm.js');
   let estado = 1, leer = () => 0;

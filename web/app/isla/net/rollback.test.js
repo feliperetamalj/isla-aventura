@@ -121,3 +121,19 @@ test('de a un cuadro por paso, un registro tardío no obliga a dibujar de nuevo 
   rb.registro(1, [10, NEUTRO]); rb.avanzar(15);
   assert.deepEqual(vistos, [10, 11, 13, 14]);
 });
+
+test('con el dibujo atrasado en otro trabajador el paso no se dibuja; el siguiente vuelve a dibujar también el cuadro anterior', () => {
+  const correr = (atraso) => {
+    const sim = simComoWasm({ semilla: 5, humanos: 2 }), cuadro = sim.cuadro, vistos = [];
+    let k = 0;
+    sim.cuadro = (e, rehecho, dibuja) => { if (dibuja) vistos.push(sim.cuadroActual); cuadro(e); };
+    sim.alDia = () => !atraso.includes(k);
+    const rb = crearRollbackIsla({ sim, humanos: 2 });
+    for (k = 1; k <= 12; k++) rb.avanzar(k);
+    return { vistos, huella: sim.huella() };
+  };
+  const a = correr([]), b = correr([6, 7]);   // los pasos 6 y 7 simulan los cuadros 5 y 6
+  assert.deepEqual(a.vistos, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(b.vistos, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
+  assert.equal(b.huella, a.huella);
+});
