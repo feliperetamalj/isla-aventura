@@ -59,6 +59,29 @@ test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin 
   } finally { process.off('unhandledRejection', anotar); globalThis.AudioContext = antes; }
 });
 
+test('?motor=54: solo en local cambia el motor y pide los dos trabajadores; sin el parámetro o en línea, el publicado', async () => {
+  const antes = { fetch: globalThis.fetch, location: globalThis.location, Worker: globalThis.Worker };
+  let pedidos, iniciar;
+  globalThis.Worker = class {
+    postMessage(m) { if (m.tipo === 'iniciar') { iniciar = m; queueMicrotask(() => this.onmessage({ data: { id: m.id, ok: true } })); } }
+    terminate() {}
+  };
+  const pide = async (search, extra = {}) => {
+    pedidos = [];
+    globalThis.fetch = async (u) => { pedidos.push(u); return { ok: true, json: async () => ({}) }; };
+    globalThis.location = { search, href: `https://sitio.prueba/${search}` };
+    await crearMotor({ ...opciones, ...extra });
+    return { base: new URL(iniciar.base).pathname, disco: new URL(iniciar.disco).pathname, remoto: iniciar.env.WP_GX_REMOTO, otros: pedidos.filter((u) => u.includes('recomp54')).length };
+  };
+  try {
+    const publicado = { base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', remoto: undefined, otros: 0 };
+    assert.deepEqual(await pide(''), publicado);
+    assert.deepEqual(await pide('?motor=53'), publicado);
+    assert.deepEqual(await pide('?motor=54', { enLinea: true }), publicado);
+    assert.deepEqual(await pide('?motor=54&fps=1'), { base: '/assets/isla/recomp54/', disco: '/assets/isla/disco/', remoto: '1', otros: 2 });
+  } finally { Object.assign(globalThis, antes); if (!antes.location) delete globalThis.location; if (!antes.Worker) delete globalThis.Worker; }
+});
+
 test('rutas de la NAND del guardado y de la base de Mii', () => {
   assert.equal(NAND_GUARDADO, 'title/00010000/53555045/data/wiiparty.bin');
   assert.equal(NAND_MII, 'shared2/menu/FaceLib/RFL_DB.dat');

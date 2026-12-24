@@ -233,7 +233,7 @@ export function renderIslaPlay(app, params = {}) {
       `rAF/cuadro ${f1(R.ticks / n)} · recup ${R.recup} · en vuelo ${R.ocupados} · botado ${Math.round(R.perdido)} ms · sin dibujar ${d ? `${d.saltados} (+${d.rehechos} rehechos)` : R.saltados}`];
     if (d) {
       lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)} ms ${Math.round(d.audioFr / seg / 100) / 10}k/s${d.cortes != null ? ` (cortes ${d.cortes}, cola ${d.cola}/${d.objetivo} ms)` : ''}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
-        d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` :
+        d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` : d.dibujoKB ? `2.º trabajador: dibujo ${f1(d.dibujoMs / n)} ms · ${Math.round(d.dibujoKB / n)} KB/cuadro` :
           `GL/cuadro ${Math.round(d.gl / n)} llam · ${Math.round(d.dibujos / n)} dib · ${f1(d.bytes / n / 1048576)} MB · sombr ${d.sombr}`,
         `sinc ${Math.round(d.sinc / n)}/cuadro ${f1(d.sincMs / n)} ms: ${Object.entries(d.sincNombres ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, v]) => `${k} ${f1(v / n)}`).join(', ')}`,
         `disco ${Math.round(d.disco / seg)}/s ${Math.round(d.discoKB / seg)} KB/s ${Math.round(d.discoMs)} ms${d.precarga ? ` +${d.precarga} prec` : ''} · ${d.dibujo ?? 'sin imagen'}${d.motivo ? ` (${d.motivo})` : ''}`,
@@ -325,7 +325,7 @@ export function renderIslaPlay(app, params = {}) {
       // En línea (isla-astra 13:16): las cuatro pantallas piden lo MISMO (personas primero y los mismos Mii por il.start, nivel común, máximo base, alta sobre la NAND
       // canónica vacía de la sala: sin guardado de cuenta). Una pantalla que se reincorpora con un estado exportado ya trae el arranque hecho: no se pide.
       const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
-      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
+      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed || loading.querySelector('[data-isla-error]')) { motor.isla.cerrar(); return; }   // falló mientras cargaba (p. ej. sin WebGL2): el error se queda, no se destapa un juego sin imagen
       ({ isla, simulado } = motor);

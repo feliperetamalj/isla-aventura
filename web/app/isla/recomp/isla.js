@@ -40,7 +40,7 @@ export async function crearIsla({
   let gl = null, reproductor = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
   const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
-  const D0 = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+  const D0 = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, dibujoMs: 0, dibujoKB: 0, disco: 0, discoKB: 0, discoMs: 0 });
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
     if (data.sinGraficos) { sinGraficos(); return; }

@@ -24,9 +24,37 @@ let entradaPtr = 0;
 let acelPtr = 0;
 let audioPtr = 0;
 let grabador = null;
+// Dibujo en un segundo trabajador (dibujante.js): cada mensaje espera su respuesta en orden; el juego se adelanta a lo más un cuadro
+let dibujante = null;
+const enDibujo = [];
+function alDibujante(datos, transferir) {
+  dibujante.postMessage(datos, transferir);
+  return new Promise((resolver, fallar) => enDibujo.push({ resolver, fallar }));
+}
+function crearDibujante() {
+  dibujante = new Worker(new URL('./dibujante.js', import.meta.url), { type: 'module' });
+  dibujante.onmessage = ({ data }) => {
+    if (data.sinGraficos) { postMessage(data); return; }
+    const p = enDibujo.shift();
+    if (data.ok) p.resolver(data); else p.fallar(new Error(data.error));
+  };
+  dibujante.onerror = (e) => { for (const p of enDibujo.splice(0)) p.fallar(new Error(e.message)); };
+}
+let ultimoDibujo = null, lienzoRemoto = null;
+async function mandarDibujo(captura) {
+  const n = M._wp_remoto_tam();
+  if (!n) return null;
+  const p = M._wp_remoto_datos(), datos = M.HEAPU8.slice(p, p + n).buffer;
+  M._wp_remoto_vaciar();
+  if (diag) diag.dibujoKB += n / 1024;
+  const anterior = ultimoDibujo;
+  ultimoDibujo = alDibujante({ tipo: 'cuadro', datos, captura }, [datos]).then((r) => { if (diag) diag.dibujoMs += r.ms; return r; });
+  ultimoDibujo.catch(() => {});   // lo ve quien espera el cuadro siguiente
+  return captura ? (await ultimoDibujo).png : (await anterior, null);
+}
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
 let diag = null;
-const nuevoDiag = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
+const nuevoDiag = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, dibujoMs: 0, dibujoKB: 0, disco: 0, discoKB: 0, discoMs: 0 });
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
 if (globalThis.XMLHttpRequest) {
   const ConReintentos = conReintentos(XMLHttpRequest);
@@ -201,6 +229,9 @@ const acciones = {
         return c;
       };
     }
+    const remoto = env?.WP_GX_REMOTO === '1' && canvas && !info ? canvas : null;   // en el plan B (la página dibuja) o sin imagen, un solo trabajador
+    env = { ...env, WP_GX_REMOTO: remoto ? '1' : '0' };
+    if (remoto) { crearDibujante(); canvas = null; }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
@@ -217,6 +248,7 @@ const acciones = {
       carpeta(NAND.slice(1) + ruta);
       M.FS.writeFile(NAND + ruta, new Uint8Array(bytes));
     }
+    if (remoto) await alDibujante({ tipo: 'iniciar', base, env: { ...env, WP_GX_REMOTO: '0' }, canvas: remoto, aspecto: M._wp_aspecto() }, [remoto]);
     firmaGuardado = firma();
     vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
     // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
@@ -314,7 +346,8 @@ const acciones = {
     }
     return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, guardado, eventos, transferir };
   },
-  tamano: ({ ancho, alto }) => {
+  tamano: async ({ ancho, alto }) => {
+    if (dibujante) { lienzoRemoto = { width: ancho, height: alto }; await alDibujante({ tipo: 'tamano', ancho, alto }); return {}; }
     if (grabador) grabador.tamano(ancho, alto);
     else if (M.canvas) { M.canvas.width = ancho; M.canvas.height = alto; }
     return {};
@@ -327,7 +360,7 @@ const acciones = {
   olvidarAntes: ({ punto }) => { M._wp_olvidar_antes(punto); return {}; },
 };
 // en línea (docs/isla/EN-LINEA.md): la red y su rollback corren aquí, sobre el juego síncrono; la página solo reenvía (net/enlinea.js)
-Object.assign(acciones, accionesRed(() => simWasm(M, { audio })));
+Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDibujo.length < 2 })));
 // en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
 const pasoRed = acciones['red.paso'];
 let escenaRed = null;
@@ -344,8 +377,14 @@ onmessage = async ({ data }) => {
     const { transferir = [], ...r } = await acciones[data.tipo](data);
     if (diag) {   // ?fps=1: lo acumulado desde la respuesta anterior (incluye el plan B: grabar)
       diag.trabajo += performance.now() - t;
-      r.diag = { ...diag, ancho: M?.canvas?.width ?? 0, alto: M?.canvas?.height ?? 0, gpu };
+      r.diag = { ...diag, ancho: (lienzoRemoto ?? M?.canvas)?.width ?? 0, alto: (lienzoRemoto ?? M?.canvas)?.height ?? 0, gpu };
       diag = nuevoDiag();
+    }
+    if (dibujante) {   // lo que se dibuja en esta llamada (cuadro, paso de la red…) va al otro trabajador
+      // en línea no se espera al dibujo: la respuesta lleva lo que va al servidor, en orden, y a los 200 ms sin paso la red manda la entrada quieta
+      const dibujo = mandarDibujo(data.captura), png = data.tipo.startsWith('red.') ? null : await dibujo;
+      if (data.tipo.startsWith('red.')) dibujo.catch(() => postMessage({ sinGraficos: true }));   // nadie espera este cuadro: la falla se avisa aparte
+      if (png) { r.png = png; transferir.push(png.rgba); }
     }
     if (grabador) {   // lo que se grabó en esta llamada (cuadro, iniciar, restaurar…) va con la respuesta
       const g = grabador.tomar();

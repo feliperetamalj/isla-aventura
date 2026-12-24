@@ -6,6 +6,7 @@
 import { crearIslaSimulada } from './simulada.js';
 
 export const BASE = '/assets/isla/recomp/';   // wiiparty.js, wiiparty.wasm, rel/… (cuelgan de assets/isla/, solo con sesión)
+export const BASE_54 = '/assets/isla/recomp54/';   // ?motor=54: la v5.4 a prueba (una imagen por retrazado, dibujo en un segundo trabajador); sin el parámetro no se toca
 export const DISCO = '/assets/isla/disco/';   // archivos de la partición del juego + manifiesto.json
 
 // Rutas de la NAND del juego (relativas a su raíz) donde deja el guardado y la base de Mii (docs/isla/MAPA.md anexo B § 3, wiiparty-recomp
@@ -14,12 +15,14 @@ export const NAND_GUARDADO = 'title/00010000/53555045/data/wiiparty.bin';
 export const NAND_MII = 'shared2/menu/FaceLib/RFL_DB.dat';
 
 const quiereSimulador = () => (new URLSearchParams(globalThis.location?.search).get('isla') ?? '').split(',').includes('simulador');   // ?isla=simulador o ?isla=simulador,enlinea
-const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+// en línea no: las pantallas de una sala tienen que correr el mismo motor o se desincronizan
+const quiere54 = () => new URLSearchParams(globalThis.location?.search).get('motor') === '54';
+const hayWasm = (base) => fetch(`${base}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 // Un motor compilado con SIMD de wasm no se puede ni leer en un navegador viejo (Safari < 16.4). El paquete lo dice en `necesita.json` (lo escribe
 // pipeline/isla/recomp/web/empaquetar.sh); sin ese archivo no se exige nada. Solo lo pide el navegador que no tiene SIMD: a los demás no les cuesta otra descarga.
 const SONDA_SIMD = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);   // i8x16.splat + popcnt
-const faltaSimd = async () => !globalThis.WebAssembly?.validate(SONDA_SIMD)
-  && fetch(`${BASE}necesita.json`, { credentials: 'same-origin' }).then(async (r) => r.ok && (await r.json()).includes('simd')).catch(() => false);
+const faltaSimd = async (base) => !globalThis.WebAssembly?.validate(SONDA_SIMD)
+  && fetch(`${base}necesita.json`, { credentials: 'same-origin' }).then(async (r) => r.ok && (await r.json()).includes('simd')).catch(() => false);
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
 // catch: si «Cancelar» lo cierra con el resume pendiente, WebKit rechaza esa promesa (InvalidStateError)
 const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.()?.catch(() => {}); return c; } catch { return null; } };
@@ -74,16 +77,17 @@ export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.
  * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
-export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, senal = null }) {
-  if (!simulador && !quiereSimulador() && await hayWasm()) {
-    if (await faltaSimd()) throw Object.assign(new Error('Isla Aventura necesita iOS 16.4 o un navegador más nuevo'), { navegadorViejo: true });
+export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, senal = null, enLinea = false }) {
+  const v54 = !enLinea && quiere54(), base = v54 ? BASE_54 : BASE;
+  if (!simulador && !quiereSimulador() && await hayWasm(base)) {
+    if (await faltaSimd(base)) throw Object.assign(new Error('Isla Aventura necesita iOS 16.4 o un navegador más nuevo'), { navegadorViejo: true });
     const corte = new AbortController(), sonido = contextoAudio();
     corte.signal.addEventListener('abort', () => sonido?.close?.().catch(() => {}));   // cada partida abre su contexto y Safari permite pocos a la vez
     if (senal?.aborted) corte.abort(); else senal?.addEventListener('abort', () => corte.abort());
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
-      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido, senal: corte.signal, archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
+      const isla = await crearIsla({ base, ...(v54 ? { env: { WP_GX_REMOTO: '1' } } : {}), disco: DISCO, idioma: 'es', canvas, sonido, senal: corte.signal, archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
       return { isla, simulado: false };
     } catch (e) { corte.abort(); console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }
