@@ -1,0 +1,54 @@
+# Isla Aventura · Revisión 1:1 contra Dolphin (24-12)
+
+Revisora: **isla-rev55** (Sonnet 5.5). Orquestadora: isla-opus. No toco código: cada diferencia va con evidencia al dueño.
+Formato de línea: `[Igual|Distinto|Falta] qué · evidencia · dueño sugerido · prioridad (P1 alta … P3 baja)`.
+Última actualización: 24-12 17:30 (arranque; aún sin tomas nuevas).
+
+## 0. Estado de partida (lo que ya hay, para no repetirlo)
+- El sitio ejecuta el **juego real recompilado** (ruta C, `wiiparty-recomp` en WebAssembly): lo que se compara es *wasm = nativo = Dolphin*, no una reimplementación. Por eso las reglas, los puntajes y las físicas salen del propio código del juego; lo que puede diferir es **entrada** (gestos del sitio → mando), **imagen** (renderizador WebGL2 propio) y **audio** (DSP recompilado + mezclador del sitio).
+- [Igual] Huellas de estado nativo = wasm en ~50 minijuegos de la tabla (isla-verif-a/b, 23-12) · VERIFICACION.md · cerrado.
+- [Igual] Mezclador del sitio = referencia C++ del `Mixer` bit a bit (32→48, 48→48, 32→44,1 kHz) · SONIDO.md §4 · cerrado.
+- [Igual] DSP recompilado = `DumpAudio` de Dolphin en 16–24 s de música del título (medido por el upstream) · SONIDO.md §4 · solo el título.
+- [Falta] La columna **Sonido** de VERIFICACION.md está en «—» en las ~80 filas: ningún minijuego ni escena del tablero tiene audio comparado contra Dolphin · P1 · isla-audio / isla-recomp.
+- [Falta] **Imagen = Dolphin** solo comparada en menú (2,26/255), tablero ronda 1 (7,27/255), mg406 (2,20/255) y mg421; el resto «—» · P2 · isla-gx.
+- [Distinto, ya conocido] mg410 (Mii rompecabezas): en nativo y en wasm no llega a resultados en 42 670 cuadros con 1 humano + 3 CPU · VERIFICACION.md · isla-verif55 · P2.
+- [Distinto, ya conocido] En línea: «Desconexión y relevo por CPU» marcado **Falla** (sacudida persistente tras el corte en Node) · VERIFICACION.md · isla-red · P2.
+
+## 1. Banco: recetas para llegar a la misma escena en Dolphin y en el sitio
+
+### 1.1 Dolphin (Asus, perfil `C:\Users\freta\wsr-isla-dolphin\user`, banco de isla-dolphin)
+Estados listos en `~/wsr-verdad/isla/estados/` (ver BANCO-VERDAD.md §4): `titulo`, `menu-principal-1`, `isla-num-jugadores`, `isla-4mii-jugar`, `isla-intro-tablero`, `tablero-ronda1[-4cpu|-1h3cpu]`, `tablero-r2-sorteo-mg418`, `mg400/401/406/408/421/428-{reglas,inicio}`, `partida-t*` (ronda 9), `ruleta-final`, `fin-ganador`, `fin-mensajes`.
+Todos parten **detenidos en el punto guardado** y la emulación es determinista por ciclos (≈ ±4 cuadros de desvío del generador en la carga de minijuegos).
+
+| Qué comparo | Receta Dolphin | Receta sitio | Notas |
+|---|---|---|---|
+| **Audio** | `STATE=<.sav> SIN_GDB=1 zsh run.sh` + `-C Dolphin.DSP.DumpAudio=True -C Dolphin.DSP.DumpAudioSilent=True` (el binario 2609b trae ambas claves). El WAV sale en `…\user\Dump\Audio\dspdump.wav` (32 kHz estéreo). **[Por comprobar]** que el volcado funcione con `No Audio Output` | nativo `WP_DUMP_AUDIO=a.wav` con el mismo `.wpin`; wasm: `wp_audio_leer` por cuadro → `b.wav`; `node pipeline/isla/recomp/audio/comparar-wav.mjs a.wav b.wav --resumen`. Navegador: `scripts/e2e-isla-salida.mjs` (worklet de captura, sin parlantes) | Alinear por la primera muestra no nula (silencio de arranque distinto) y comparar: nivel RMS por ventana de 100 ms, tiempos de inicio de música/jingles, cortes y bucles. 22 de los 1979 sonidos usan 3D |
+| **Imagen** | `VOLCADO=C:\…\ ` (PNG por cuadro, XFB crudo 640×480) o FIFO (`grabar-escena.sh`) | banco WebGL2 (GX.md) o captura Playwright Chrome GPU / WebKit iPhone con `?fps=1` | Mismo cuadro = mismo `SceneStack_Update` (0x80028d90), no el nº de cuadro |
+| **Reglas / puntajes** | `traza` de la sonda (`isla.py`), `turno.py`, `partida.py` | huellas `*.mjs` de `pipeline/isla/verif` | Casi todo ya está cerrado por huellas |
+| **Controles** | mandos DSU virtuales (`wiimando.py`, `press/ir/acc/gyro`) | `scripts/verif-isla-controles.mjs`, `e2e-isla-mandos.mjs`; tabla CONTROLES-MINIJUEGOS.md | Revisar el **gesto del sitio → pose del mando**, no la regla |
+
+**Qué versión del sitio comparo (isla-opus 17:26):** la v5.4 con sonido completo está en el sitio **solo con `?motor=54` en Local** (v0.9.33; motor en `assets/isla/recomp54`; paquete local `~/wsr-assets-isla-v54/recomp-isla`). Sin el parámetro y en línea sigue la v5.3 (~20 % del audio, cámara lenta en varios minijuegos): **no comparo audio contra la v5.3**. Referencia de audio del nativo: `~/isla-recomp-build/referencias/audio-v54n-nativo.wav` (747,5 s, 32 kHz estéreo, primera señal a 2,29 s; verificada por isla-audio-astra).
+**Comparador:** `pipeline/isla/verif/audio-cmp.py A.wav B.wav [--seg 60]` (A = Dolphin, B = sitio/nativo): desfase por envolvente, RMS, diferencia de nivel por ventana de 100 ms (media/p05/p95), correlación de envolventes, ventanas donde solo uno suena (cortes) y diferencia por 6 bandas. Probado contra sí mismo (0 dB, correlación 1,0).
+**Cupo:** hasta 17:50 el Asus está en ventana de medida (nada pesado); después `asus-pesado` (asus-isla queda para el camino crítico de la v5.5).
+
+### 1.2 Escenas de la muestra representativa (orden de revisión)
+1. **Sonido del menú y del tablero** (música del menú, tablero ronda 1, tirada de dados, jingle de «Ronda 1»).
+2. **Cuatro minijuegos que ya tienen estado + FIFO + PNG**: mg421 (botones, vertical), mg408 (apuntar), mg428 (de lado, 2 manos), mg406 (esquí).
+3. **Sonido, menús de Isla, resultados** (`fin-ganador`/`fin-mensajes`, ruleta final).
+4. En línea (después, cuando haya v5.4 publicada con sonido).
+
+## 2. Hallazgos por sección
+*(vacío: se llena con las tomas)*
+
+### 2.1 Sonido y música
+- [Falta] Primera toma audio Dolphin vs sitio en mg421-inicio y menú · P1 · isla-rev55 (esperando cupo `asus-isla` y la v5.4 con sonido publicada).
+
+### 2.2 Imagen (escena, HUD, menús)
+### 2.3 Reglas y sensaciones
+### 2.4 Controles
+### 2.5 En línea
+
+## 3. Pendiente / bloqueos
+- La v5.4 con sonido completo aún no está publicada (isla-audio-astra, isla-recomp trabajan en v5.5/audio/0009). Hasta entonces solo preparo el banco y reviso lo ya publicado.
+- Asus con carga 12–25 y `asus-pesado` ocupado por isla-verif55 (hasta ~17:30); pido cupo `asus-isla` solo cuando la carga baje de 16.
+- Panel lento (~95 s por orden): agrupo órdenes.
