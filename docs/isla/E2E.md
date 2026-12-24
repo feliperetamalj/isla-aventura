@@ -59,4 +59,5 @@ corre 9000 cuadros por omisión; y compara con otras firmas (`E2E_REF`, por omis
 - `fin` (no entra en `todo`): el final de una partida y lo que sigue, sin jugar una hora. `E2E_ESTADO=<.estado>` es el estado deflatado que escribe `pipeline/isla/recomp/estado/partida-humanos.mjs` (con `PUERTA=1`: los cuatro en la puerta) y tiene que ser del MISMO build que se sirve en `ISLA_ASSETS`.
   La página corre el juego hasta el cuadro 300, el trabajador recibe el estado (un parche solo de esta página le agrega las acciones `e2e.importar` y `e2e.tablero`; el sitio no cambia) y el resto es el sitio real: tablero hasta la meta, resultados, gráfica, avisos de desbloqueo, diálogo final.
   `E2E_DESPUES=otra|menu`: «otra partida» (el motor avisa `nueva` y entra a un minijuego) o «menú» (el sitio vuelve a la pantalla de Isla). Cada vuelta del diálogo deja una captura `fin-ciclo-NN.png`.
+`E2E_MANDO=1` (Chrome, fase `jugable`): el asiento 1 es un mando Xbox simulado en vez del teclado; con `E2E_GUIA` comprueba que la guía de controles muestre botones del mando y ninguna tecla.
 Nada del juego (guion, firmas, capturas) queda en git.
