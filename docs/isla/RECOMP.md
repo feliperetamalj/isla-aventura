@@ -126,9 +126,11 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   pista convertida, estirando ±5 %): menú WP_26, tablero WP_32 e instrucciones del minijuego WP_64 dan el mejor factor en 1,000
   (correlación 0,48–0,73; ±0,5 % ya cae a ≤ 0,18) y las distancias entre tramos coinciden al centésimo.
 - 0011 (sala en línea colgada con 0002): el 0002 deja el reloj quieto mientras el búfer DMA terminó y el juego no escribe el siguiente
-  (así sale todo el audio); si ninguna interrupción lo destraba, no termina nunca. 0011 la acota a 65 536 sondeos ociosos seguidos (la
-  más larga legítima medida: 2787). Huellas idénticas a 0002 (375/375): la referencia v5.2 sigue valiendo. Dejar correr el reloj siempre
-  (primer intento) devolvía el audio a ~60 búferes/s y rompía rehacer (D=0 ≠ D=2): descartado.
+  (así el juego mezcla todo el audio); si ninguna interrupción lo destraba, no termina nunca. 0011: tras 4096 sondeos ociosos seguidos sin
+  avanzar (la espera legítima más larga medida: 2787), ese fin vencido ya no se espera hasta el próximo retrazado. Huellas idénticas a
+  0002 (375/375): la referencia v5.2 sigue valiendo. Descartados: no esperar sin búfer en curso, y recargar el DMA como el hardware (el
+  juego vuelve a mezclar ~20 % del audio; el primero además rompía rehacer); un tope de 65 536 sondeos con una espera por salto trababa
+  WebKit ~34 s en la sala.
 - Para imágenes sirve el nativo con imagen (`nativo-gl`, fibras): la imagen del mismo cuadro no depende del orden de interrupciones
   mientras las huellas coincidan hasta ahí; si no, comparar por escena.
 
