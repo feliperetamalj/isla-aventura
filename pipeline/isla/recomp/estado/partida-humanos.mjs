@@ -1,5 +1,5 @@
 // Isla Aventura (GPL-3.0) · una partida ENTERA con 1–4 personas, sin navegador: arranque directo → tablero → minijuegos → resultados → lo que sigue.
-// Cada persona es un robot con semilla que usa la capa de entrada del SITIO (web/app/isla/input/entrada.js: teclas y puntero → la muestra de 15 bytes)
+// Cada persona es un robot con semilla que solo usa lo que la PANTALLA TÁCTIL ofrece en ese momento (controlesDe: el control más pobre) por la capa de entrada del SITIO (web/app/isla/input/entrada.js: teclas y puntero → la muestra de 15 bytes)
 // según la tabla de controles y los avisos de escena que usa play.js (recomp/eventos.js). Las CPU van sin mando, como en el sitio.
 // Busca trabas: escena o tablero que no avanza, minijuego que no termina, caída del wasm, partida que no llega a resultados, guardado que no se escribe.
 //   WP_DETERMINISTIC=1 WP_DETERMINISTIC_TURBO=1 WP_REL_DIR=<build>/rel node partida-humanos.mjs <wiiparty.js> <personas 1–4> <semilla> [cuadros máx.=500000]
@@ -20,6 +20,7 @@ import zlib from 'node:zlib';
 import { crearSimWasm, estadoTablero } from './simwasm.mjs';
 import { crearEntradaIsla } from '../../../../web/app/isla/input/entrada.js';
 import { crearTabla } from '../../../../web/app/isla/input/tabla.js';
+import { controlesDe } from '../../../../web/app/isla/input/tactil.js';
 import { vigilarPartida } from '../../../../web/app/isla/recomp/eventos.js';
 
 const [js, hTxt, semTxt, maxTxt = '500000'] = process.argv.slice(2);
@@ -57,17 +58,17 @@ function robot(n) {
     const min = as.minijuego, jugando = min && !min.menu;
     if (cada('meta', f, 30, 120)) meta = escena === 'inst' && r() < 0.5 ? COMENZAR : r() < 0.5 ? SITIOS[entre(0, 5)] : [r() * 1.6 - 0.8, r() * 1.4 - 0.7];
     p = [p[0] + (meta[0] - p[0]) * 0.12, p[1] + (meta[1] - p[1]) * 0.12];
-    as.puntero(p[0], p[1]);
-    if (!jugando) {   // tablero, instrucciones y resultados: A, y agitar de vez en cuando
+    const c = controlesDe(min);
+    if (c.apuntar) as.puntero(p[0], p[1]); else as.puntero(null);
+    if (!jugando) {   // tablero, instrucciones y resultados: A
       if (cada('A', f, escena === 'inst' ? 60 : 30, escena === 'inst' ? 180 : 100)) as.toque('A');
-      if (cada('agita', f, 120, 400)) as.sacudir();
       return;
     }
-    for (const b of min.botones) if (BOTON[b] && cada(b, f, 8, 45)) as.toque(BOTON[b]);
-    if (min.botones.includes('cruz') && cada('cruz', f, 10, 50)) sostener(CRUZ[entre(0, 4)], f, entre(4, 40));
-    if (min.mov.includes('agitar') && cada('Space', f, 20, 80)) sostener('Space', f, entre(10, 60));
-    if (min.mov.includes('inclinar') && cada('inc', f, 20, 70)) sostener(['KeyA', 'KeyD', 'KeyW', 'KeyS'][entre(0, 4)], f, entre(10, 60));
-    if (min.mov.includes('girar') && cada('gir', f, 20, 70)) sostener(['KeyQ', 'KeyE'][entre(0, 2)], f, entre(10, 60));
+    for (const b of c.botones) if (cada(b, f, 8, 45)) as.toque(BOTON[b]);
+    if (c.palanca === 'cruz' && cada('cruz', f, 10, 50)) sostener(CRUZ[entre(0, 4)], f, entre(4, 40));
+    if (c.agitar && cada('Space', f, 20, 80)) sostener('Space', f, entre(10, 60));
+    if (c.palanca === 'inclinar' && cada('inc', f, 20, 70)) sostener(['KeyA', 'KeyD', 'KeyW', 'KeyS'][entre(0, 4)], f, entre(10, 60));
+    if (c.palanca === 'girar' && cada('gir', f, 20, 70)) sostener(['KeyQ', 'KeyE'][entre(0, 2)], f, entre(10, 60));
   };
 }
 let robots, vigilar;
