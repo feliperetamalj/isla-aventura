@@ -111,7 +111,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   - 0016 (isla-red): las texturas que el juego copia de la pantalla una sola vez (caras de los Mii, fondos) viajan con el estado exportado
     (`wp_copias_exportar`, `wp_copias_exportadas`, `wp_copias_importar`). audio/0008 (isla-audio-astra): AX repartido en funciones; se
     regenera con `recompiler/dsp/recomp_dsp.py` y solo cambia `generated/dsp/ax.cpp`.
-  - **v5.5** (en pruebas) = v5.4 + audio/0009-dma-lineal + 0017-modulo-fijo-y-cola + 0018-calidad-grafica + 0019-copias-direccion-valida.
+  - **v5.5** (puertas completas el 24-12; 30 000 cuadros = nativo en Chrome y Node, con el mismo sonido) = v5.4 + audio/0009-dma-lineal + 0017-modulo-fijo-y-cola + 0018-calidad-grafica + 0019-copias-direccion-valida.
     Ninguno cambia el reloj ni el código traducido: sirve el mismo `build/wiiparty/{generated,symbols}` y valen las huellas de la v5.4.
   - 0017 (isla-iphone): el `Cpu` vive en la dirección fija 1024 y `recompiler/fix_cpu.py`, como lanzador del compilador, pone esa
     constante en el código del DOL. El módulo principal va sin `-fPIC` y con `-fvisibility=default` (los REL siguen con `-fPIC`) y se
