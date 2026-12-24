@@ -283,7 +283,7 @@ export function renderIslaPlay(app, params = {}) {
   // lo que ve el jugador: la primera línea del error, corta (la pila completa va en «Detalles técnicos»)
   const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].slice(0, 180);
   // arranque directo (arranque.js): el juego entra solo a Isla y la pantalla de carga tapa el aviso, el título y el menú de Wii Party hasta el estado 2
-  // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se juega con el juego normal). Sin soporte en la build: se destapa como siempre.
+  // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se vuelve). Una build sin soporte falla al iniciar (trabajador.js).
   // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001) y su primer dibujo. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
   let esperaArranque = null, hechoArranque = false, tableroVisto = false;
   // plazos del arranque en tiempo de juego corrido: con el celular bloqueado o en otra app el juego no avanza y el plazo tampoco

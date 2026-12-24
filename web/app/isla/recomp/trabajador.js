@@ -193,6 +193,8 @@ const acciones = {
     }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
+    // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
+    if (arranque && !(M._wp_arranque && M._wp_arranque_estado)) throw new Error('versión del juego desactualizada, recarga la página');
     // manifiesto: lista de rutas o {ruta: bytes}
     for (const [ruta, tamano] of Array.isArray(lista) ? lista.map((r) => [r, null]) : Object.entries(lista)) perezoso('disc/' + ruta, disco + ruta, { tamano });
     for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true, rel: nombre });
@@ -209,7 +211,7 @@ const acciones = {
     vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
     // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
     arranqueEstado = arranque ? -1 : null;
-    const directo = !!(arranque && M._wp_arranque && M._wp_arranque_estado);
+    const directo = !!arranque;
     silenciarHastaTablero = directo;
     if (directo) {
       if (arranque.nueva ? firmaGuardado : !firmaGuardado)
@@ -268,9 +270,9 @@ const acciones = {
     const ms = performance.now() - t;
     if (diag) diag.wasm += ms;
     const eventos = vigilar();
-    // {tipo:'arranque', estado} al cambiar: 1 esperando, 2 hecho; 3–6 no se pudo (sigue el título normal); 0 este build no lo tiene
+    // {tipo:'arranque', estado} al cambiar: 1 esperando, 2 hecho; 3–6 no se pudo (sigue el título normal)
     if (arranqueEstado !== null && arranqueEstado < 2) {
-      const e = M._wp_arranque_estado ? M._wp_arranque_estado() : 0;
+      const e = M._wp_arranque_estado();
       if (e !== arranqueEstado) { arranqueEstado = e; eventos.push({ tipo: 'arranque', estado: e }); }
       if (e !== 1) arranqueEstado = Math.max(e, 2);
     }
@@ -340,6 +342,7 @@ onmessage = async ({ data }) => {
     }
     postMessage({ id: data.id, ok: true, ...r }, transferir);
   } catch (e) {
-    postMessage({ id: data.id, ok: false, error: String(e?.stack ?? e) });
+    const pila = String(e?.stack ?? '');   // la de Safari no trae el mensaje, y la pantalla muestra la primera línea
+    postMessage({ id: data.id, ok: false, error: pila.includes(String(e)) ? pila : `${e}\n${pila}` });
   }
 };
