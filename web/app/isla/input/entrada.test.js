@@ -346,3 +346,14 @@ test('muestra con el celular: la muestra del cuadro con más sacudida (no se pie
   assert.deepEqual(pico, [-0.5, 2.5, 1]);
   assert.ok(salida.some((v) => v[0] === 0 && v[1] === 1 && v[2] === 0), 'y el resto sale en reposo del celular (0, 1, 0 en el marco del Wii Remote)');
 });
+
+test('vertical con inclinar (mg416): inclinar hacia el lado gira la muñeca; si ya viene girar, no se suman', () => {
+  const tabla = crearTabla({ 9004: { tipo: '4', nombre: 'de prueba, inclinar', roles: [{ rol: 0, cont: 1, pose: 'vertical', botones: [], mov: ['inclinar'] }] } });
+  const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);
+  e.fijarMinijuego(9004, 0);
+  a.inclinar(1, 0);
+  const solo = a.muestra(1, T0).accel[0];
+  assert.ok(solo > 0.7, `x = ${solo}`);
+  a.girar(1);
+  assert.ok(Math.abs(a.muestra(2, T0).accel[0] - Math.sin(Math.PI / 3)) < 1e-9);
+});

@@ -21,7 +21,8 @@ export function crearGesto() {
     cuadro({ inclinar = [0, 0], girar = 0, agitar = false, pose = 'vertical' } = {}) {
       const a = inclinar[0] * INCLINACION_MAX, b = inclinar[1] * INCLINACION_MAX, g = girar * (Math.PI / 3);
       let rx, ry, rz;
-      if (pose === 'lado') { ry = Math.sin(a); rx = -Math.sin(b); } else { rx = Math.sin(g); ry = Math.sin(b); }
+      // en vertical, inclinar hacia el lado es girar la muñeca (palanca táctil y A/D); si ya viene girar, manda girar
+      if (pose === 'lado') { ry = Math.sin(a); rx = -Math.sin(b); } else { rx = Math.sin(girar ? g : a); ry = Math.sin(b); }
       rz = Math.sqrt(Math.max(0, 1 - rx * rx - ry * ry));
       const sacude = agitar || pulso > 0;
       if (sacude) {
