@@ -96,7 +96,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   isla-sonido (audio/0001) + isla-rend (rend/1-memoria-fija) + 0008, en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
-- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4|5.5 web/armar-arbol.sh` (sin VERSION = 5.3). Las tres reproducen el árbol
+- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4|5.5|5.6 web/armar-arbol.sh` (sin VERSION = 5.3). Las cuatro reproducen el árbol
   compilado sin una línea de diferencia (engine, recompiler, games, tests).
   - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
     juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
@@ -119,6 +119,13 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   - 0018 (isla-graf55): `wp_graficos(escala, muestras, cada)` cambia la calidad del dibujo en vivo. 0019 (isla-red): al importar un estado
     se rechaza una copia de pantalla con dirección fuera de la memoria del juego. audio/0009 (isla-audio-astra): las escrituras del DMA
     del DSP se anotan por tramo y no de a una.
+  - **v5.6** (en pruebas) = v5.5 + 0020-funciones-bajo-el-tope-de-safari + pistas de rama. Mismas huellas que la v5.4.
+  - 0020 (isla-iphone): Safari nunca optimiza una función wasm de más de 100 000 bytes. El traductor de los REL parte las que estima sobre
+    85 000 en trozos llamados por una tabla (sin la tabla, wasm-opt los vuelve a juntar). Son 7 funciones en cuatro REL, los únicos que hay
+    que volver a traducir, con `build/wiiparty/{generated,symbols}` propio: `python3 -B recompiler/recomp_rel.py mr001 mg102 mg109 inst`.
+  - Pistas de rama (isla-iphone, recorte 13): `web/pistas.mjs` agrega a cada wasm la sección `metadata.code.branch_hint`, que marca los
+    caminos lentos; clang pierde los `[[unlikely]]` al generar wasm. El código no cambia ni un byte. Se piden al empaquetar, con
+    `PISTAS=1 web/empaquetar.sh`. Las leen Chrome 137 y Safari 16 en adelante; Node, con `--experimental-wasm-branch-hinting`.
   - Por qué 0005 y 0006: hasta el 0004 el reloj virtual saltaba dentro del manejador que mezcla el audio y el juego copiaba la imagen dos
     veces en un retrazado y ninguna en el siguiente. Con los dos (Node, tablero, cuadros 401–1000): 600 de 600 retrazados con una copia y
     533,85 pares de audio por retrazado (32 kHz).

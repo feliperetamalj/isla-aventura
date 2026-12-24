@@ -3,7 +3,8 @@
 # Isla + manifiesto.json), según el catálogo de isla-re-astra (pipeline/isla/estudio/catalogo.py, sacado de DOL, REL y FST).
 # Uso: empaquetar.sh [build=~/isla-recomp-build/u-web] [salida=~/wsr-assets-isla]  → <salida>/{recomp-isla,disco-isla}
 #      TODO=1 empaquetar.sh …  → el juego completo (los 115 REL y el disco entero) en <salida>/{recomp-todo,disco-todo}
-# Instalar: zsh ~/wsr/isla/instalar-pro.sh <salida>/recomp-isla recomp ; … <salida>/disco-isla disco
+#      PISTAS=1 empaquetar.sh …  → agrega las pistas de rama (pistas.mjs) al principal y a los REL del paquete; desde la v5.6
+# La instalación en el sitio se pide aparte: se entrega la carpeta con sus SHA256SUMS.
 set -euo pipefail
 U=${1:-$HOME/isla-recomp-build/u-web}; A=${2:-$HOME/wsr-assets-isla}; DISCO=$HOME/WiiPartyRE/disc
 CAT=${CATALOGO:-$(cd "$(dirname "$0")/../../estudio" && pwd)/catalogo.py}
@@ -22,6 +23,10 @@ OPT=${WASM_OPT:-$HOME/emsdk/upstream/bin/wasm-opt}
 "$OPT" "$R/wiiparty.wasm" --all-features -o /dev/null 2>/dev/null || { echo "wasm-opt no pudo leer wiiparty.wasm: no se sabe si usa SIMD" >&2; exit 1; }
 "$OPT" "$R/wiiparty.wasm" --all-features --disable-simd -o /dev/null >/dev/null 2>&1 || echo '["simd"]' > "$R/necesita.json"
 while read -r m; do cp "$U/rel/$m.wasm" "$R/rel/"; done < "$T/wasm.txt"
+# pistas de rama: solo una sección de metadatos, el código queda igual; va antes de comprimir y de sacar sumas
+if [ -n "${PISTAS:-}" ]; then
+  node "$(dirname "$0")/pistas.mjs" "$R" "$T/pistas"; cp "$T/pistas/wiiparty.wasm" "$R/"; cp "$T/pistas/rel"/*.wasm "$R/rel/"
+fi
 (cd "$R/rel" && ls *.wasm | sed 's/\.wasm$//' | json > lista.json)
 while read -r f; do mkdir -p "$D/$(dirname "$f")"; ln "$DISCO/$f" "$D/$f"; done < "$T/archivos.txt"
 # manifiesto {ruta: bytes}: el trabajador fija el largo de cada archivo sin pedir un HEAD (una ida y vuelta menos por archivo)
