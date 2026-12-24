@@ -17,6 +17,8 @@ import { vigilarPartida } from '../../../../web/app/isla/recomp/eventos.js';
 const [js, semTxt = '1', lista = 'todos'] = process.argv.slice(2), SEMILLA = +semTxt, casa = (p) => p.replace(/^~/, os.homedir());
 if (!js) { console.error('uso: node recorrer-mg.mjs <wiiparty.js> <semilla> [mg,mg…|todos]'); process.exit(2); }
 const SALIDA = casa(process.env.SALIDA ?? '/tmp/isla-recorrido'), SEGUNDOS = +(process.env.SEGUNDOS ?? Infinity), MG = 0x80235d8c, TIPO = 0x80235d90, JUGADOR = 0x80231980;
+// cuántos grupos tienen gente (u8; lo escribe el tablero en mr001+5c9cc): mg100 y mg110 lo recorren y, si sobra uno, el juego aborta
+const EQUIPOS = 0x80235d94;
 const TOPE = 26000;   // cuadros en una misma escena (a 60/s) que cuentan como traba
 fs.mkdirSync(SALIDA, { recursive: true });
 const datos = JSON.parse(fs.readFileSync(casa(process.env.TABLA ?? '~/wsr-assets-isla/input/minijuegos.json'), 'utf8'));
@@ -61,7 +63,7 @@ for (const mg of pedidos) {
   sim.importar(base); sembrar();
   poner(MG, +mg);
   const clase = datos[mg].tipo;
-  if (clase !== '4') { poner(TIPO, clase === '1c3' ? 2 : 3); (clase === '1c3' ? [1, 1, 0, 1] : [0, 1, -1, -1]).forEach((g, i) => poner(JUGADOR + 0x30 * i + 4, g)); }
+  if (clase !== '4') { poner(TIPO, clase === '1c3' ? 2 : 3); (clase === '1c3' ? [1, 1, 0, 1] : [0, 1, -1, -1]).forEach((g, i) => poner(JUGADOR + 0x30 * i + 4, g)); M._wp_escribir8(EQUIPOS, 2); }
   const s0 = seg(), r = { mg: +mg, nombre: datos[mg].nombre, semilla: SEMILLA, fin: null, roles: null, inst: 0, juego: 0 };
   let desde = sim.cuadroActual;
   try {
