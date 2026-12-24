@@ -263,7 +263,7 @@ v5.1 instalada, con 0004 y con 0004 + 0005 (derivadas del TEV), todas con TL=0. 
 
 ## GX en CPU: dónde se va y qué sobra (24-12, isla-opus56)
 Perfil del trabajador de Chrome en el tablero (v5.4, 600 retrazados, captura de isla-audio-astra), tiempo propio. GX suma ~10 de 32,6 ms por retrazado
-(hay unas dos imágenes cada tres o cuatro retrazados). Es Chrome en el Asus con carga: sirve para el reparto, no como tiempo del iPhone.
+(599 copias a pantalla en esos 600). Es Chrome en el Asus con carga: sirve para el reparto, no como tiempo del iPhone.
 
 | Parte | ms/retrazado |
 |---|---|
