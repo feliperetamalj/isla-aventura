@@ -96,6 +96,15 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   isla-sonido (audio/0001) + isla-rend (rend/1-memoria-fija) + 0008, en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
+- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4 web/armar-arbol.sh` (sin VERSION = 5.3, la instalada). Las dos reproducen el árbol
+  compilado sin una línea de diferencia (engine, recompiler, games, tests).
+  - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
+    juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
+  - **v5.4** (en pruebas) = lo mismo + audio/0002 + 0011-dma-espera-acotada + audio/0003-reloj-web + audio/0004-espera-cola: audio completo y
+    huellas de `isla-es-pila-unica-v52.txt`. El 0012 toca las mismas líneas que el 0002, por eso hay un 0012 para cada árbol.
+  - audio/0004 cambia el traductor: el árbol 5.4 lleva su propia copia de `build/wiiparty/{generated,symbols}` y se vuelve a correr
+    `recompiler/recomp.py` (con el `module_targets.csv` ya hecho basta una pasada). Contra el generado anterior cambian solo 3 líneas, en
+    OSSelectThread; los REL no se retraducen.
 - **Instalado en el Pro** (`web/empaquetar.sh` + `~/wsr/isla/instalar-pro.sh`, SHA256SUMS verificado), recortado a lo que usa Isla
   según `pipeline/isla/estudio/catalogo.py` (isla-re-astra; DOL, REL y FST): `assets/isla/recomp/` = principal + **62 REL** (349 MB) y
   `assets/isla/disco/` = **4359 archivos** (763 MB) + manifiesto.json. Probado antes de instalar: guion de 30 000 cuadros en Chrome GPU

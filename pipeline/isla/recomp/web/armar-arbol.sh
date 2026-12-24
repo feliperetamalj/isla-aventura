@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # Arma el árbol del build web (u-web) desde wiiparty-recomp 2bf022c y los parches GPL del repo, en orden.
-# Uso: armar-arbol.sh [carpeta del repo con pipeline/isla/recomp] [destino=~/isla-recomp-build/web]
+# Uso: [VERSION=5.3] armar-arbol.sh [carpeta del repo con pipeline/isla/recomp] [destino=~/isla-recomp-build/web]
+#   VERSION=5.3 (por defecto): base v5.1 + dibujo por pase + giro + 200 Hz, sin el audio a tiempo real; huellas de la referencia v4–v5.1.
+#   VERSION=5.4: la 5.3 + audio a tiempo real (0002 y 0011-dma) + su costo (0003 y 0004); huellas de la referencia v5.2.
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
+# La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
+# recompiler/recomp.py en el árbol; solo cambia OSSelectThread.
 set -euo pipefail
 REPO=${1:-$(cd "$(dirname "$0")/../../../.." && pwd)}; P=$REPO/pipeline/isla/recomp
-DEST=${2:-$HOME/isla-recomp-build/web}
+DEST=${2:-$HOME/isla-recomp-build/web}; VERSION=${VERSION:-5.3}
+case $VERSION in 5.3|5.4) ;; *) echo "VERSION=$VERSION: solo 5.3 o 5.4"; exit 2;; esac
 PARCHES=(
   parches/0001-emscripten-headless.patch parches/0002-tiempos-por-cuadro.patch parches/0003-null-render-load-tlut.patch
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
@@ -18,12 +23,23 @@ PARCHES=(
   parches/0008-nand-semilla.patch                                                                # isla-recomp
   parches/0009-bt-cola-reportes.patch                                                             # isla-recomp (3–4 mandos en pila única)
   parches/0010-acel-200hz.patch                                                                  # isla-recomp (acelerómetro a 200 Hz)
+)
+AUDIO=(
   audio/0002-dma-determinista.patch                                                              # isla-iphone (audio a tiempo real)
   parches/0011-dma-espera-acotada.patch                                                          # isla-recomp (sin cuelgue con 0002)
+)
+COMUNES=(
   gl/0004-dibujo-por-pase.patch                                                                  # isla-opus56 (WebGL2 por pase)
   parches/0011-ir-giro.patch                                                                     # isla-verif56 (puntero IR que gira)
-  parches/0012-acel-200hz-salto.patch                                                            # isla-verif56 (reportes a 200 Hz en reposo)
 )
+# 0012 (isla-verif56, reportes a 200 Hz en reposo) toca las mismas líneas que audio/0002: una versión para cada árbol
+if [ "$VERSION" = 5.3 ]; then
+  PARCHES+=("${COMUNES[@]}" parches/0012-acel-200hz-salto-sin-audio.patch)
+else
+  PARCHES+=("${AUDIO[@]}" "${COMUNES[@]}" parches/0012-acel-200hz-salto.patch
+    audio/0003-reloj-web.patch                                                                   # isla-audio-astra (sin reloj real en wasm)
+    audio/0004-espera-cola.patch)                                                                # isla-audio-astra (espera ociosa; traductor)
+fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
 cd "$DEST"; git checkout -q 2bf022c
