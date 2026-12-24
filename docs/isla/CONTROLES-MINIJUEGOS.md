@@ -23,3 +23,9 @@ Una sola tabla en el código: `web/app/isla/input/mando.js` (mando), `entrada.js
 
 Girar apuntando (un minijuego, mg410) necesita que el Wii Remote emulado incline los puntos IR: parche
 `pipeline/isla/recomp/parches/0011-ir-giro.patch`, pendiente de entrar en un build. Sin él no gira con ningún control.
+
+## Pantalla (iPhone apaisado, 844×390)
+
+Revisadas las 14 combinaciones distintas de todos los roles: solo lo que pide el minijuego, botones de 84 px o más, sin choques ni nada fuera de la pantalla.
+Palanca y botones pisan los bordes de la imagen (translúcidos). En los de apuntar se arrastra el dedo; en los de solo agitar, «¡Agita!» grande (también tocar o deslizar).
+Falta probarlas jugando en un iPhone real.
