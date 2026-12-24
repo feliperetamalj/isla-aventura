@@ -229,3 +229,32 @@ gx.alimentar(bytes);
 - Formato EFB RGB565_Z16 y compresión de z; reinterpretación del EFB al cambiar de formato de píxel.
 - Comandos partidos entre trozos del FIFO (para el gancho en vivo de la VM).
 - Rendimiento en el iPhone (WebKit, perfil iPhone): pendiente de medir con escenas reales.
+
+## GX en un segundo trabajador (diseño, 24-12; sin prototipo todavía)
+**Cuánto daría.** Perfil de Chrome con GPU en el tablero (v5.4 con el recorte de `setjmp`, 600 retrazados, una corrida con perfilador): 33,6 ms por
+retrazado, de los que ~12,6 son GX que puede irse (interpretar el FIFO, T&L e iluminación, texturas, llamadas GL, presentar) y ~0,5 se quedan
+(`gx::push`). Al juego le queda además recorrer los comandos sin dibujar (0,5–2 ms) y copiar páginas (~1 ms). [Inferido] Juego: 33,6 → 22–24 ms;
+trabajador del dibujo: ~14 ms. **Solo no llega a 16,7**: hace falta también bajar el código PPC. En el iPhone no está medido.
+
+**Qué vuelve del GX al juego** [Leído en el motor]. Solo la interrupción de «dibujo terminado» (BP 0x45). En modo determinista sale al interpretar el
+comando, no al terminar la GPU. No hay interrupción de token, y las copias del EFB a la RAM están apagadas en la web (`WP_EFB_RAM`). Con
+`wp_dibujar(0)` el juego ya corre así, con las mismas huellas. Por eso el juego sigue interpretando el FIFO sin dibujar y no espera nada del otro lado.
+
+**Qué se manda por cuadro** (mensaje con búferes transferidos; sin `SharedArrayBuffer`, así que no hacen falta COOP/COEP; Atletismo ya lo hace así,
+`atletismo/shell/dosHilos.js`):
+1. Los registros del GX al empezar el cuadro (el subsistema `gx` del punto de rollback, ~18 KB). Así un rollback no deja al otro lado con registros viejos.
+2. Los bytes del FIFO que consumió `process()`.
+3. Las páginas de 4 KB escritas desde el último envío. El registro de páginas del rollback ya las detecta; hay que marcar también las que repone `rewind`.
+4. La marca de presentar.
+
+El otro trabajador copia las páginas, carga los registros, interpreta el FIFO y presenta. Los cuadros rehechos corren sin dibujar, como hoy.
+Sin WebGL2 en trabajadores, el mismo módulo puede correr en la página y reemplazar la grabación de llamadas (plan B).
+
+**Módulo.** Para el prototipo, el mismo wasm dos veces. Para publicar, uno aparte solo con `engine/src/gpu`: el motor entero repetido gasta demasiada memoria.
+
+**Riesgos, en orden:**
+1. Una página que el GX lee y el juego vuelve a escribir en el mismo cuadro llegaría con el valor nuevo. Se mide antes de programar el resto; si
+   pasa, se corta el paquete en ese punto (Atletismo: 0 casos en la carrera, sí en las caras de los Mii).
+2. Las texturas copiadas del EFB viven en el lado del dibujo: un cuadro que copia no se puede saltar (mismo cuidado que `?saltar=1`).
+3. Memoria: una segunda copia de la RAM tocada, hasta ~90 MB.
+4. Hasta un cuadro más de retraso en la imagen. El PCM y las huellas salen del lado del juego y no deberían cambiar.
