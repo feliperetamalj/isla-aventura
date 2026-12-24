@@ -9,8 +9,13 @@ import numpy as np
 from scipy.signal import resample_poly, fftconvolve
 
 def leer(p, seg):
-    w = wave.open(p); sr = w.getframerate(); n = min(w.getnframes(), int(seg * sr))
-    x = np.frombuffer(w.readframes(n), dtype='<i2').reshape(-1, w.getnchannels()).astype(np.float32) / 32768
+    # lector propio: el WAV de Dolphin puede quedar con el tamaño de la cabecera en 0 si se cerró a la fuerza
+    b = open(p, 'rb').read()
+    ch, sr = int.from_bytes(b[22:24], 'little'), int.from_bytes(b[24:28], 'little')
+    i = b.find(b'data', 12) + 8
+    d = b[i:i + int(seg * sr) * ch * 2]
+    d = d[:len(d) // (2 * ch) * 2 * ch]
+    x = np.frombuffer(d, dtype='<i2').reshape(-1, ch).astype(np.float32) / 32768
     x = x.mean(1)
     if sr != 32000:
         from math import gcd
@@ -43,6 +48,8 @@ def main():
     m2 = min(len(la2), len(lb2)); la2, lb2 = la2[:m2], lb2[:m2]
     ok = (la2 > -60) | (lb2 > -60)
     d = (lb2 - la2)[ok]
+    r['pico'] = [round(float(abs(A).max()), 3), round(float(abs(B).max()), 3)]   # saturación (zumbador «crujido» en Básquet)
+    r['muestras_al_tope'] = [int((abs(A) >= 0.99).sum()), int((abs(B) >= 0.99).sum())]
     r['rms_dBFS'] = [round(float(db(np.sqrt((A ** 2).mean()))), 1), round(float(db(np.sqrt((B ** 2).mean()))), 1)]
     r['dif_nivel_dB'] = {'media': round(float(d.mean()), 2), 'p05': round(float(np.percentile(d, 5)), 2), 'p95': round(float(np.percentile(d, 95)), 2)} if len(d) else None
     r['correlacion_envolvente'] = round(float(np.corrcoef(la2, lb2)[0, 1]), 3) if m2 > 3 else None
