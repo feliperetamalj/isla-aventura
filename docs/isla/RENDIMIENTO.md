@@ -149,6 +149,18 @@ Estado de las propuestas (huellas iguales siempre):
 2. **Caché acotada en el trabajador web**: `web/app/isla/recomp/cache-acotada.js`, enganchada en `trabajador.js` en la v4.
 3. Medir en Safari del iPhone (Felipe, `?fps=1`): WebGL, audio y la página suman a esto.
 
+### Memoria en el navegador: WebKit (23-12 22:20, `rend/memoria-webkit.sh`)
+e2e de isla-recomp en el WebKit de Playwright (WPE en Linux x86, WebGL por software) sobre `git archive` de main con el arreglo del
+dibujo y el build v4 instalado; PSS sumado de los procesos que cuelgan del e2e (MiniBrowser + red ≈ 50 MB + la página con el
+trabajador del juego) cada 5 s. Huellas = nativo: 250/250 en 30 000 cuadros y 25/25 con dibujo.
+- **Sin dibujar, 30 000 cuadros (el guion a ~125 cuadros/s):** sierra que sube ~5 MB/s y cae de golpe con cada recolección
+  (1 391 → 664 MB); **piso tras recolectar ~660–700 MB**, picos de basura sin recoger hasta 1 510 MB. No crece entre sierras: la
+  descarga de REL y la caché acotada funcionan; lo que sube es basura de JS recolectable.
+- **Con dibujo, 3 000 cuadros (ritmo cercano al real):** sierra de **~820–940 MB**, pico 1 203 MB al arrancar.
+- Es una cota alta del iPhone (WebGL por software dentro del proceso de la página, x86). Safari de iOS recolecta ante presión de
+  memoria antes de cerrar la pestaña; si Felipe viera recargas, lo siguiente es bajar la basura por cuadro (~40 KB por cuadro sin
+  dibujo: candidatos los REL que se descargan, las respuestas del trabajador y el audio).
+
 ## Dibujo en la GPU del iPhone (23-12, prioridad de Felipe: «va muy lento en el iPhone 17 Pro Max»)
 Banco: `rend/banco-safari.mjs` sirve la app, el build y el disco sin caché y corre el juego con el mismo bucle que `shell/play.js`;
 cada segundo informa FPS, ms del juego en el trabajador (`wp_cuadro`) y ms de ida y vuelta (lo que muestra `?fps=1`). Se mide en el
@@ -246,5 +258,5 @@ parche 9.
 ## Pendiente
 - Felipe: Isla en el iPhone 17 Pro Max con `?fps=1` tras publicar el arreglo del dibujo (`webgl-rapido.js` + `WP_GPU_TL=0`).
 - Publicar la v4 (isla-opus) y medir memoria y FPS de una partida completa en Safari del iPhone (Felipe, `?fps=1`).
-- Memoria real en Safari del iPhone con el build web.
+- Memoria real en Safari del iPhone con el build web (WebKit de Linux: piso ~700 MB, sierra 820–940 MB con dibujo).
 - wasm-opt -O3 del monolito de 10 REL no cabe en el tope de 8 GB (~8,3 GB): se mide con enlace -O1 y se compara relativo.
