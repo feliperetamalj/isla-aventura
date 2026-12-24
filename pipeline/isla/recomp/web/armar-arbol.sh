@@ -3,10 +3,13 @@
 # Uso: [VERSION=5.3] armar-arbol.sh [carpeta del repo con pipeline/isla/recomp] [destino=~/isla-recomp-build/web]
 #   VERSION=5.3 (por defecto): base v5.1 + dibujo por pase + giro + 200 Hz, sin el audio a tiempo real; huellas de la referencia v4–v5.1.
 #   VERSION=5.4: la 5.3 + audio a tiempo real (0002 y 0011-dma) + su costo (0003 y 0004) + los 60 cuadros con imagen y sonido completos
-#   (audio/0005 a 0007) + derivadas del TEV (gl/0005) + IPC sin esperar al retrazado (0013) + sin setjmp (0014); referencia de huellas propia (v5.4).
+#   (audio/0005 a 0007) + derivadas del TEV (gl/0005) + IPC sin esperar al retrazado (0013) + sin setjmp (0014)
+#   + menos costo y dibujo en otro trabajador (0015; compilar con WP_OPT=v9) + copias de pantalla en el estado exportado (0016)
+#   + AX por partes (audio/0008); referencia de huellas propia (v5.4).
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
-# recompiler/recomp.py en el árbol; cambian OSSelectThread y, por el 0014, las funciones que guardan un salto (11 archivos).
+# recompiler/recomp.py y recomp_rel.py --all en el árbol: por el 0015 cambia la firma de todas las funciones, también en los REL.
+# Por el audio/0008, además, python3 -B recompiler/dsp/recomp_dsp.py (solo cambia generated/dsp/ax.cpp).
 set -euo pipefail
 REPO=${1:-$(cd "$(dirname "$0")/../../../.." && pwd)}; P=$REPO/pipeline/isla/recomp
 DEST=${2:-$HOME/isla-recomp-build/web}; VERSION=${VERSION:-5.3}
@@ -45,7 +48,10 @@ else
     gl/0005-tev-derivadas.patch                                                                  # isla-opus56 (derivadas del TEV)
     audio/0007-espera-cero-por-cuadro.patch                                                      # isla-recomp (nada del reloj fuera del estado)
     parches/0013-ipc-antes-de-saltar.patch                                                       # isla-recomp (4 mandos: IPC sin esperar al retrazado)
-    parches/0014-sin-setjmp-una-pila.patch)                                                      # isla-iphone (menos costo por cambio de hilo)
+    parches/0014-sin-setjmp-una-pila.patch                                                       # isla-iphone (menos costo por cambio de hilo)
+    parches/0015-ppc-y-dibujo-remoto.patch                                                       # isla-iphone (páginas, guardados y segundo trabajador)
+    parches/0016-copias-de-una-vez.patch                                                         # isla-red (copias de pantalla en el estado exportado)
+    audio/0008-ax-por-partes.patch)                                                              # isla-audio-astra (AX en funciones; traductor del DSP)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
