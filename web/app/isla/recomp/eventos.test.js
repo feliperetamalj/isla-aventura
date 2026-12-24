@@ -57,6 +57,7 @@ function memoriaEscena() {
   const N = 0x80600000, O = 0x80600100, REL = 0x80600200, OTRO = 0x80600300;
   w32(0x802f5d9c, N); w32(N, O); w32(O + 12, REL); w32(0x800030c8, OTRO); w32(OTRO + 4, REL);
   const leer = (p, n) => (n === 1 ? (m.get(p) ?? 0) : (m.get(p) ?? 0) | 0);
+  leer.inst = (byte) => { const B = 0x80600400, S = 0x80600500; w32(O + 0x10, B); w32(B + 8, S); w32(S + 0x1bc, 0x80600900); w8(S + 0x1c4, byte); };   // la escena de instrucciones o resultados
   leer.escena = (s, mg = 0, tipo = 0, grupos = [0, 1, 2, 3], canales = [0, 1, 2, 3]) => {
     w8(N + 4, s.length); [...s].forEach((c, i) => w8(N + 5 + i, c.charCodeAt(0)));
     w32(0x80235d8c, mg); w32(0x80235d90, tipo);
@@ -86,4 +87,17 @@ test('escena: un aviso por cambio; el minijuego con el rol de cada asiento; inst
     { tipo: 'escena', escena: 'mr001', mg: null, roles: null },
     { tipo: 'escena', escena: 'inst', mg: 100, roles: [0, 0, null, null] },
   ]);
+});
+
+test('escena: al volver de «Practicar» son instrucciones otra vez (con su minijuego); al volver de jugar, resultados', async () => {
+  const { vigilarEscena } = await import('./eventos.js');
+  const leer = memoriaEscena(), vigilar = vigilarEscena(leer);
+  const inst = (byte) => { leer.inst(byte); leer.escena('inst', 418, 5); return vigilar(); };
+  const mg = () => { leer.escena('mg418', 418, 5); return vigilar(); };
+  const conMg = [{ tipo: 'escena', escena: 'inst', mg: 418, roles: [0, 0, 0, 0] }];
+  assert.deepEqual(inst(1), conMg);
+  mg();
+  assert.deepEqual(inst(1), conMg, 'volvió de la práctica');
+  mg();
+  assert.deepEqual(inst(0), [{ tipo: 'escena', escena: 'inst', mg: null, roles: null }], 'resultados');
 });

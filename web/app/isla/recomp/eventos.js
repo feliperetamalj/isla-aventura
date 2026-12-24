@@ -22,13 +22,21 @@ function tarea(leer) {
 
 // Cambios de escena: una vez por cambio confirmado (las transiciones sin escena no cuentan). La escena «inst» lleva el minijuego que explica
 // (ahí se practica y se maneja su menú), pero también muestra los resultados del que se acaba de jugar: esa pasada va sin minijuego.
-// shortcut: se distingue por el orden (inst justo después de mgNNN), no por la memoria del juego.
+// Lo dice el propio juego: al volver de «Practicar» también se viene de mgNNN, pero son instrucciones otra vez. Mientras la escena se arma se usa el orden.
+// → true = instrucciones, false = resultados, null = aún no se sabe. [Leído y visto en memoria] inst@0x802f8a44: S = ptr(BSS+8), u8(S+0x1c4) = 1 si se entró
+// con la bandera 0x100 (del tablero) o 0x80 (de la práctica) de 0x802f5d4c; se escribe antes de crear la tarea ptr(S+0x1bc).
+function enInstrucciones(leer) {
+  let p = ESCENA;
+  for (const d of [0, 0x10, 8]) { p = leer(p, 4) >>> 0; if (!enMemoria(p)) return null; p += d; }
+  const S = leer(p, 4) >>> 0;
+  return enMemoria(S) && enMemoria(leer(S + 0x1bc, 4) >>> 0) ? leer(S + 0x1c4, 1) !== 0 : null;
+}
 export function vigilarEscena(leer) {
   let antes = null, jugado = null;
   return () => {
     const e = leerEscena(leer);
     if (!e) return [];
-    const resultados = e.escena === 'inst' && e.mg === jugado;
+    const resultados = e.escena === 'inst' && !(enInstrucciones(leer) ?? e.mg !== jugado);
     if (/^mg\d{3}$/.test(e.escena)) jugado = e.mg; else if (e.escena !== 'inst') jugado = null;
     const ev = { tipo: 'escena', escena: e.escena, mg: resultados ? null : e.mg ?? null, roles: resultados ? null : e.roles ?? null };
     const clave = JSON.stringify(ev);

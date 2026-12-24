@@ -8,7 +8,8 @@
 //     SEGUNDOS=s: al pasar s segundos, guarda en el próximo punto (solo en el tablero) y sale con 3 → repetir el mismo comando para seguir
 //     DIBUJAR=1: arma también el dibujo (sin DIBUJAR la partida es la misma y va mucho más rápido)
 //   Salidas: 0 terminó · 1 no terminó en el máximo · 3 cortada por tiempo · 4 traba o caída
-// El robot se resiembra en cada punto (semilla + cuadro), así que seguir desde un punto da la misma partida que correrla de una vez.
+// El robot se resiembra en cada punto (semilla + cuadro): seguir desde un punto da la misma partida que correrla de una vez (salvo el corte por tiempo,
+// que agrega un punto fuera de la cuenta para soltar el cupo pronto).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,6 +41,8 @@ function azar(s) { return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s 
 const BOTON = { A: 'A', B: 'B', 1: 'ONE', 2: 'TWO' }, CRUZ = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 // el icono «Apunta a tu Mii y oprime A» sale al centro o en la esquina del asiento
 const SITIOS = [[0, -0.11], [-0.52, -0.35], [0.52, -0.35], [-0.52, 0.35], [0.52, 0.35]];
+// instrucciones: el menú lo maneja UNA persona (en 1 contra 3, quien juega solo) y solo sale con A sobre «Comenzar», abajo a la derecha
+const COMENZAR = [0.44, 0.72];
 function robot(n) {
   const as = entrada.asiento(n + 1), r = azar(SEMILLA * 7919 + n * 104729 + sim.cuadroActual), entre = (a, b) => a + Math.floor(r() * (b - a));
   const prox = {}, puestas = new Map();   // tecla sostenida → cuadro en que se suelta
@@ -49,7 +52,7 @@ function robot(n) {
   return (f, escena) => {
     for (const [c, hasta] of puestas) if (f >= hasta) { as.tecla(c, false); puestas.delete(c); }
     const min = as.minijuego, jugando = min && !min.menu;
-    if (cada('meta', f, 30, 120)) meta = r() < 0.5 ? SITIOS[entre(0, 5)] : [r() * 1.6 - 0.8, r() * 1.4 - 0.7];
+    if (cada('meta', f, 30, 120)) meta = escena === 'inst' && r() < 0.5 ? COMENZAR : r() < 0.5 ? SITIOS[entre(0, 5)] : [r() * 1.6 - 0.8, r() * 1.4 - 0.7];
     p = [p[0] + (meta[0] - p[0]) * 0.12, p[1] + (meta[1] - p[1]) * 0.12];
     as.puntero(p[0], p[1]);
     if (!jugando) {   // tablero, instrucciones y resultados: A, y agitar de vez en cuando
@@ -120,7 +123,7 @@ while (sim.cuadroActual < MAX) {
     const tope = /^mg/.test(escena ?? '') ? TOPE.mg : TOPE[escena] ?? TOPE.otra;
     if (f - desde > tope) { const a4 = path.join(SALIDA, `traba-${nombre}-${f}.estado`); comprimir(a4); salir(4, `TRABA en ${escena}: ${f - desde} cuadros sin avanzar (${avance()}), estado en ${a4}`); }
   }
-  if (escena === 'mr001' && sim.cuadroActual - ultimoPunto >= PUNTO_CADA && fin === null) {
+  if (escena === 'mr001' && fin === null && (sim.cuadroActual - ultimoPunto >= PUNTO_CADA || seg() > SEGUNDOS)) {
     ultimoPunto = sim.cuadroActual;
     comprimir(archivo);
     resembrar();
