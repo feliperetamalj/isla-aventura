@@ -100,8 +100,12 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   compilado sin una línea de diferencia (engine, recompiler, games, tests).
   - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
     juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
-  - **v5.4** (en pruebas) = lo mismo + audio/0002 + 0011-dma-espera-acotada + audio/0003-reloj-web + audio/0004-espera-cola: audio completo y
-    huellas de `isla-es-pila-unica-v52.txt`. El 0012 toca las mismas líneas que el 0002, por eso hay un 0012 para cada árbol.
+  - **v5.4** (en pruebas) = lo mismo + audio/0002 + 0011-dma-espera-acotada + audio/0003-reloj-web + audio/0004-espera-cola +
+    audio/0005-reloj-en-manejador + audio/0006-espera-irq + gl/0005-tev-derivadas. El 0012 toca las mismas líneas que el 0002, por eso hay un
+    0012 para cada árbol. audio/0005 y 0006 cambian el reloj: huellas propias (`isla-es-pila-unica-v54.txt`), no las de la v5.2.
+  - Por qué 0005 y 0006: hasta el 0004 el reloj virtual saltaba dentro del manejador que mezcla el audio y el juego copiaba la imagen dos
+    veces en un retrazado y ninguna en el siguiente. Con los dos (Node, tablero, cuadros 401–1000): 600 de 600 retrazados con una copia y
+    533,85 pares de audio por retrazado (32 kHz).
   - audio/0004 cambia el traductor: el árbol 5.4 lleva su propia copia de `build/wiiparty/{generated,symbols}` y se vuelve a correr
     `recompiler/recomp.py` (con el `module_targets.csv` ya hecho basta una pasada). Contra el generado anterior cambian solo 3 líneas, en
     OSSelectThread; los REL no se retraducen.

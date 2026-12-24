@@ -2,7 +2,8 @@
 # Arma el árbol del build web (u-web) desde wiiparty-recomp 2bf022c y los parches GPL del repo, en orden.
 # Uso: [VERSION=5.3] armar-arbol.sh [carpeta del repo con pipeline/isla/recomp] [destino=~/isla-recomp-build/web]
 #   VERSION=5.3 (por defecto): base v5.1 + dibujo por pase + giro + 200 Hz, sin el audio a tiempo real; huellas de la referencia v4–v5.1.
-#   VERSION=5.4: la 5.3 + audio a tiempo real (0002 y 0011-dma) + su costo (0003 y 0004); huellas de la referencia v5.2.
+#   VERSION=5.4: la 5.3 + audio a tiempo real (0002 y 0011-dma) + su costo (0003 y 0004) + los 60 cuadros con imagen y sonido completos
+#   (audio/0005 y 0006) + derivadas del TEV (gl/0005); referencia de huellas propia (v5.4).
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
 # recompiler/recomp.py en el árbol; solo cambia OSSelectThread.
@@ -38,7 +39,10 @@ if [ "$VERSION" = 5.3 ]; then
 else
   PARCHES+=("${AUDIO[@]}" "${COMUNES[@]}" parches/0012-acel-200hz-salto.patch
     audio/0003-reloj-web.patch                                                                   # isla-audio-astra (sin reloj real en wasm)
-    audio/0004-espera-cola.patch)                                                                # isla-audio-astra (espera ociosa; traductor)
+    audio/0004-espera-cola.patch                                                                 # isla-audio-astra (espera ociosa; traductor)
+    audio/0005-reloj-en-manejador.patch                                                          # isla-recomp (sin salto dentro de un manejador)
+    audio/0006-espera-irq.patch                                                                  # isla-audio-astra (primero el fin de DMA pendiente)
+    gl/0005-tev-derivadas.patch)                                                                 # isla-opus56 (derivadas del TEV)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"

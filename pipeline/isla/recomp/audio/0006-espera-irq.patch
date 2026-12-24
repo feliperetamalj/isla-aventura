@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura (isla-audio-astra) · incremental sobre audio/0005: con una interrupción de fin de DMA de audio pendiente y las externas
+# habilitadas, el salto ocioso no avanza el reloj: primero se atiende y el juego escribe el búfer siguiente (533 pares por retrazado a 32 kHz).
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index c30eada..3c30e78 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -324,6 +324,11 @@ void poll_interrupts(Cpu& c) {
+             if (dma > now || dma != g_dma_skip) {
+                 target = std::min(target, std::max(dma, now));
+             }
++            // Dar paso al DMA pendiente antes de saltar a una alarma futura.
++            if (dma == INT64_MAX && (c.msr & kMsrExternalInterrupt) &&
++                g_dma_waits < kMaxDmaWaits && dsp::pending_interrupt() == dsp::kInterruptAudioDma) {
++                target = now;
++            }
+             g_dma_waits = target <= now ? g_dma_waits + 1 : 0;
+             if (g_dma_waits > dma_waits_max && std::getenv("WP_LOG_DMA_WAITS")) {
+                 dma_waits_max = g_dma_waits;
