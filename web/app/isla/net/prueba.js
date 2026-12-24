@@ -37,7 +37,10 @@ async function conWasm(start) {
     const [x, y] = p.escena === 'inst' ? COMENZAR : SITIOS[(Math.floor(k / 90) + yo) % SITIOS.length];
     return empaquetar({ buttons: (k + yo * 9) % 40 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: x, pointer_y: y, motion_valid: true, accel: [0, 0, 1] });
   };
+  // huecos: ratos de más de 3 s sin ningún tic (la página suspendida); si la prueba no la oye y no hay hueco, falló el enlace con el navegador
+  let tic = performance.now(); p.huecos = [];
   setInterval(async () => {
+    const ya = performance.now(); if (ya - tic > 3000) p.huecos.push(Math.round((ya - tic) / 1000)); tic = ya;
     if (ocupado) return;
     ocupado = true;
     const t = performance.now();
@@ -71,7 +74,7 @@ function conSimulador(start) {
 p.resumen = async () => {
   const dbgW = p.dbgWasm ? await p.dbgWasm() : null;
   const ms = p.pasoMs.slice().sort((a, b) => a - b);
-  return { yo: p.yo, cuadro: dbgW ? dbgW.cuadro : p.red?.rb.cuadro, fin: p.fin, finLocal: p.sim?.fin() ?? null, dbg: dbgW ?? (p.red && { ...p.red.dbg, stats: { ...p.red.rb.stats } }), avisos: [...new Set(p.avisos)], errores: p.errores, fallas: p.fallas, escena: p.escena ?? null,
+  return { yo: p.yo, cuadro: dbgW ? dbgW.cuadro : p.red?.rb.cuadro, fin: p.fin, finLocal: p.sim?.fin() ?? null, dbg: dbgW ?? (p.red && { ...p.red.dbg, stats: { ...p.red.rb.stats } }), avisos: [...new Set(p.avisos)], errores: p.errores, fallas: p.fallas, huecos: p.huecos ?? [], escena: p.escena ?? null,
     dibujo: p.motor?.dibujo ?? null, diag: p.motor?.diag() ?? null,   // diag: lo acumulado desde el resumen anterior
     paso: ms.length ? { prom: ms.reduce((a, b) => a + b, 0) / ms.length, p99: ms[Math.floor(ms.length * 0.99)], max: ms[ms.length - 1] } : null };
 };

@@ -37,6 +37,6 @@ export function accionesRed(crearSim, { transporte, ahora = () => performance.ti
     'red.ws'({ t, m, estado: e }) { if (e) estado = e; handlers.get(t)?.forEach((fn) => fn(m)); return respuesta(); },
     'red.paso'({ muestra }) { if (muestra) propio = muestra; red?.paso(); return respuesta(); },
     'red.pausa'({ quiere }) { red?.pausa(quiere); return respuesta(); },
-    'red.dbg'() { return { ...respuesta(), dbg: red && { ...red.dbg, fin: null, cuadro: red.rb.cuadro, stats: { ...red.rb.stats } } }; },   // e2e: lo que la red lleva medido
+    'red.dbg'() { return { dbg: red && { ...red.dbg, fin: null, cuadro: red.rb.cuadro, stats: { ...red.rb.stats } } }; },   // e2e: lo que la red lleva medido; sin respuesta(): quien pregunta no reenvía lo que saldría
   };
 }
