@@ -16,7 +16,8 @@ export const NAND_MII = 'shared2/menu/FaceLib/RFL_DB.dat';
 const quiereSimulador = () => (new URLSearchParams(globalThis.location?.search).get('isla') ?? '').split(',').includes('simulador');   // ?isla=simulador o ?isla=simulador,enlinea
 const hayWasm = () => fetch(`${BASE}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
-const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.(); return c; } catch { return null; } };
+// catch: si «Cancelar» lo cierra con el resume pendiente, WebKit rechaza esa promesa (InvalidStateError)
+const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.()?.catch(() => {}); return c; } catch { return null; } };
 
 // Cuántos píxeles de dibujo por píxel CSS pide la pantalla al motor. Original: 640×480 (16:9 ≈ 854×480). Con tope de 2× y 1920 de ancho un iPhone Pro Max
 // apaisado pedía ~1,7 Mpíxeles (5× el original): en pantallas táctiles el tope es 1280 de ancho. `?res=1` (o 0.75, 1.5…) fuerza el factor para comparar.

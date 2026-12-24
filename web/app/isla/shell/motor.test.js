@@ -26,6 +26,23 @@ test('con el juego en el sitio pero sin poder arrancarlo, el error explica el mo
   await assert.rejects(crearMotor(opciones), (e) => /no pudo arrancar/.test(e.message) && !e.sinJuego);
 });
 
+test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin dejar una excepción suelta (WebKit)', async () => {
+  conWasm(true);
+  let cerrado = false;
+  const sueltas = [], anotar = (e) => sueltas.push(e.message), antes = globalThis.AudioContext;
+  process.on('unhandledRejection', anotar);
+  globalThis.AudioContext = class {
+    resume() { return new Promise((_, no) => { this.rechazar = no; }); }
+    async close() { cerrado = true; this.rechazar(new Error('InvalidStateError')); }
+  };
+  try {
+    await assert.rejects(crearMotor({ ...opciones, senal: AbortSignal.abort() }));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(cerrado, true);
+    assert.deepEqual(sueltas, []);
+  } finally { process.off('unhandledRejection', anotar); globalThis.AudioContext = antes; }
+});
+
 test('rutas de la NAND del guardado y de la base de Mii', () => {
   assert.equal(NAND_GUARDADO, 'title/00010000/53555045/data/wiiparty.bin');
   assert.equal(NAND_MII, 'shared2/menu/FaceLib/RFL_DB.dat');
