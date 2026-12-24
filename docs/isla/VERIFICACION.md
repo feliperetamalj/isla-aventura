@@ -56,7 +56,7 @@ motor distribuido y el guardado por cuenta al cerrar la partida.
 | Selección de Mii y dificultad | — | — | — | — | — | — |
 | Presentación del tablero y reglas | — | — | — | — | — | — |
 | Inicio de ronda y sorteo ordinario | — | — | — | — | — | Banco WebGL2, ronda 1. Media de 7,27/255 en Chrome entre 104 candidatos. Falta alinear cámara y agua en el mismo cuadro. Distinguir el sorteo automático de la elección del último. |
-| Instrucciones y práctica | — | — | — | — | — | WebKit, H2. Instrucciones antes y después de mg413. Falta comprobar la práctica. |
+| Instrucciones y práctica | — | — | — | — | — | WebKit, H2. Instrucciones antes y después de mg413. Práctica (mg304, 4 personas): v5.1 en Node con la capa de entrada del sitio, «Practicar» → minijuego → + → instrucciones → «Comenzar» → minijuego; falta en navegador. |
 | Regreso al tablero y orden de juego | — | — | — | — | — | WebKit, H2. Vuelta al tablero en 30 129 tras mg413. Falta comprobar el orden. En Dolphin, tras mg426 se enlazaron inst y mr001. Comprobar la postura aunque siga presente el ID anterior. |
 | Tirada normal, dados extra y dobles | — | — | — | — | — | Dolphin, ronda 6. Se observaron 4 y 1 para J4 y dobles de 2 para J3. Falta capturar la tirada adicional antes del cruce. |
 | Casilla de avance | — | — | — | — | — | Dolphin, ronda 6. J4 llegó a una casilla de avance y apareció cinco casillas más adelante al cambiar el turno. |
