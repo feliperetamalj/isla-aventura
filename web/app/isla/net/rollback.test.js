@@ -86,3 +86,38 @@ test('acelerómetro extra: largo válido, se descarta al aquietar y un registro 
   assert.equal(correr(140), correr(90), 'tarde = a tiempo');
   assert.notEqual(correr(90), correr(2000), 'el extra cambia el juego');
 });
+
+test('fondo perdido: el cuadro sin dibujar que copió la pantalla se rehace dibujado, con el mismo estado y sin repetir sonido', () => {
+  const correr = (fondos) => {
+    const sim = simComoWasm({ semilla: 5, humanos: 2 }), cuadro = sim.cuadro, vistos = [], sonados = [];
+    let ultimo = -1, dibujado = true;
+    sim.cuadro = (e, rehecho, dibuja) => { ultimo = sim.cuadroActual; dibujado = dibuja; cuadro(e); if (dibuja) vistos.push(ultimo); if (!rehecho) sonados.push(ultimo); };
+    sim.perdio = () => !dibujado && fondos.includes(ultimo);
+    const rb = crearRollbackIsla({ sim, humanos: 2 });
+    rb.avanzar(13); rb.registro(1, [8, A(0)]); rb.avanzar(20);
+    return { vistos, sonados, huella: sim.huella(), stats: rb.stats };
+  };
+  const a = correr([]), b = correr([7, 10, 16]);
+  // siempre los dos últimos del paso: un cuadro del juego se dibuja a caballo entre dos
+  assert.deepEqual(a.vistos, [11, 12, 18, 19]);
+  // cada fondo, con su cuadro previo; el 10 se dibuja otra vez al rehacer desde el 5 por el registro del 8 (el 7 también, desde el mismo punto)
+  assert.deepEqual(b.vistos, [6, 7, 9, 10, 11, 12, 6, 7, 9, 10, 15, 16, 18, 19]);
+  assert.equal(b.huella, a.huella);
+  assert.deepEqual(b.sonados, a.sonados);
+  assert.equal(b.stats.fondos, 5);
+});
+
+test('de a un cuadro por paso, un registro tardío no obliga a dibujar de nuevo el anterior', () => {
+  const sim = simComoWasm({ semilla: 5, humanos: 2 }), cuadro = sim.cuadro, vistos = [];
+  let fondo = -1, ultimo = -1, dibujado = true;
+  sim.cuadro = (e, rehecho, dibuja) => { ultimo = sim.cuadroActual; dibujado = dibuja; cuadro(e); if (dibuja) vistos.push(ultimo); };
+  sim.perdio = () => !dibujado && ultimo === fondo;
+  const rb = crearRollbackIsla({ sim, humanos: 2 });
+  for (let k = 1; k <= 13; k++) rb.avanzar(k);
+  vistos.length = 0;
+  rb.registro(1, [9, A(0)]); rb.avanzar(14);
+  assert.deepEqual(vistos, [13]);
+  fondo = 11; vistos.length = 0;   // rehacer el 11 pisó lo del 13: se dibuja de nuevo
+  rb.registro(1, [10, NEUTRO]); rb.avanzar(15);
+  assert.deepEqual(vistos, [10, 11, 13, 14]);
+});

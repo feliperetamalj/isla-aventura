@@ -48,6 +48,10 @@ export function simWasm(M, { audio = () => [] } = {}) {
     M._wp_entrada_acel?.(s, p + MUESTRA, b ? (b.length - MUESTRA) / 6 : 0);   // en cada cuadro, también con 0
   };
   let f = 0, pendientes = 0, tomados = 0, pcm = [], resultado = null;
+  // copias de la pantalla a una textura en los últimos 8 cuadros sin dibujar: las que se repiten (3 de 8: la escena las hace seguido) las
+  // vuelve a hacer el próximo cuadro dibujado; una de más es de una sola vez (un fondo) y hay que rehacer ese cuadro (rollback.js redibujar)
+  const copias = [];
+  let perdio = false;
   // arranque directo (ESTADO-WASM § 4): 0 sin pedido, 1 esperando, 2 hecho, 3–5 siguió el título. Quien lo pidió no suena hasta el tablero
   const arranque = () => M._wp_arranque_estado?.() ?? 0;
   let tapado = arranque() === 1;   // quien se reincorpora con un estado exportado parte en 0 y no se tapa
@@ -68,8 +72,15 @@ export function simWasm(M, { audio = () => [] } = {}) {
       M._wp_dibujar?.(dibuja ? 1 : 0);
       relevar();
       for (let s = 0; s < N; s++) poner(s, entradas[s] ?? (tomados & (1 << s) ? QUIETO : null));
+      const antes = dibuja ? 0 : M._wp_copias_saltadas?.() ?? 0;
       M._wp_cuadro();
       f++;
+      perdio = false;
+      if (!dibuja && M._wp_copias_saltadas) {
+        const n = M._wp_copias_saltadas() - antes;
+        perdio = n > (copias.slice().sort((a, b) => b - a)[2] ?? 0);
+        copias.push(n); if (copias.length > 8) copias.shift();
+      }
       // el resultado queda pegado al estado (va en guardar/restaurar): el estado 22 puede durar menos que el paso entre huellas
       if (!resultado) resultado = clasificarIsla((d, n) => M._wp_leer(d, n));
       const trozos = audio();
@@ -77,6 +88,7 @@ export function simWasm(M, { audio = () => [] } = {}) {
       if (tapado) { const a = arranque(); tapado = a === 1 || (a === 2 && leerEscena((d, n) => M._wp_leer(d, n))?.escena !== 'mr001'); }
       if (!rehecho && !tapado) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
+    perdio: () => perdio,   // el último cuadro corrió sin dibujar y se perdió una copia de una sola vez
     sonido() { const p = pcm; pcm = []; return p; },
     arranque,
     tasa: () => M._wp_audio_tasa(),

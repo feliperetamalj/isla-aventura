@@ -172,6 +172,8 @@ WebKit iPhone, 50 ± 10 ms, 90 s, bot que pulsa A cada 40 cuadros): **0 desvíos
 pantalla, 75–200 rollbacks en ~5 200 cuadros, 10–16 registros movidos (arranque), 3 pantallas se pusieron al día con instantáneas
 (Chrome cargado, `paso()` hasta 1,7–3,3 s con 4 juegos a la vez en el Asus). Retardo adaptativo y cuantización no cambian nada del
 consenso entre Chrome y WebKit.
+Alcance (corregido el 24-12): esta corrida y las de 18 min de ese banco (`net/prueba.js`) corrieron sin imagen y sin el arranque directo, así
+que partían en el título y no se sabe si llegaron al tablero. Valen para la red y el consenso, no para el dibujo ni para el juego en la isla.
 
 **En el A18** (isla-rend 23-12, RENDIMIENTO § Rollback; jsc, sin dibujo, punto cada 2): sin rehacer 2,4 ms p50 y 6,9 p95 por cuadro;
 rehaciendo 2 cuadros 7,7 y 16,4. Con el dibujo (8–12 ms) un minijuego con objetivo 2 no cabe en 16,7 ms, así que el objetivo es **1**.

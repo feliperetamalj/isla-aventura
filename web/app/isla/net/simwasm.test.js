@@ -65,3 +65,17 @@ test('acelerómetro extra: wp_entrada_acel en cada cuadro con las muestras de ca
   sim.cuadro([new Uint8Array(15), agitando, null, null]);
   assert.deepEqual(vistos, [[0, 0, 0, []], [1, 0, 1, [1, 2, 3, 4, 5, 6]], [2, 0, 0, []], [3, 0, 0, []]]);
 });
+
+test('copias de la pantalla sin dibujar: avisa la de una sola vez, no las que se repiten', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  let dibujar = 1, saltadas = 0, copia = 0;
+  const sim = simWasm({ _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_leer: () => 0, _wp_dibujar: (v) => { dibujar = v; }, _wp_cuadro() { if (!dibujar) saltadas += copia; },
+    _wp_copias_saltadas: () => saltadas, _wp_escribir8() {}, _wp_guardar() {}, _wp_restaurar() {}, _wp_olvidar_antes() {}, _wp_exportar() {}, _wp_exportado() {}, _wp_importar() {} });
+  const cuadro = (n, dibuja = false) => { copia = n; sim.cuadro([null, null, null, null], false, dibuja); return sim.perdio(); };
+  assert.equal(cuadro(0), false);
+  assert.equal(cuadro(1), true, 'un fondo');
+  assert.equal(cuadro(1, true), false, 'dibujado no se pierde nada');
+  for (let i = 0; i < 8; i++) cuadro(i % 2);   // a 30 cuadros por segundo: uno sí y uno no
+  assert.equal(cuadro(1), false, 'la de siempre');
+  assert.equal(cuadro(2), true, 'la de siempre y un fondo');
+});

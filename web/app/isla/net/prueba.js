@@ -7,24 +7,36 @@ import { empaquetar } from '../input/muestra.js';
 
 const q = new URLSearchParams(location.search), carga = +(q.get('carga') ?? 0);
 const ws = new WSClient().connect();
-const p = { ws, sala: null, start: null, fin: null, avisos: [], errores: [], pasoMs: [], red: null, hello: false };
+const p = { ws, sala: null, start: null, fin: null, avisos: [], errores: [], fallas: [], pasoMs: [], red: null, hello: false };
 ws.on('hello', () => { p.hello = true; });
 ws.on('il.state', (m) => { p.sala = m.sala; });
 ws.on('error', (m) => p.errores.push(m.code ?? m.message));
 ws.on('il.fin', (m) => { p.fin = m; });
 ws.on('il.start', (start) => (q.get('motor') === 'wasm' ? conWasm(start) : conSimulador(start)));
-// con el juego real: crearIsla (trabajador, sin imagen ni sonido) y la red dentro del trabajador (net/enlinea.js → net/trabajadorRed.js)
+// con el juego real: crearIsla (trabajador, sin sonido) y la red dentro del trabajador (net/enlinea.js → net/trabajadorRed.js)
+// ?dibujar=1: con imagen; ?remoto=1: el dibujo en el segundo trabajador (recomp/dibujante.js); ?fps=1: con los contadores de isla.diag()
 async function conWasm(start) {
   p.start = start;
   const yo = p.yo = start.asientos.findIndex((a) => a.username === q.get('u'));
   const { crearIsla } = await import('../recomp/isla.js');
   const { islaEnLinea } = await import('./enlinea.js');
-  const motor = await crearIsla({ base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', canvas: null, sonido: null });
-  const isla = await islaEnLinea({ isla: motor, ws, start, yo, reanudar: !!start.reanudar, alEvento: (e) => { if (e.tipo === 'fin') p.fin = e.enLinea; else p.avisos.push(e.aviso?.tipo ?? e.tipo); } });
+  let canvas = null;
+  if (q.get('dibujar') === '1') document.body.append(canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }));
+  const motor = await crearIsla({ base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', canvas, sonido: null,
+    // como shell/play.js: directo al tablero, todas piden lo mismo (aquí con Mii invitados); quien se reincorpora ya lo trae en el estado
+    arranque: start.reanudar ? null : { humanos: start.humanos, nivel: start.nivel ?? 1, mii: [0, 1, 2, 3].map((c) => (c < start.humanos ? 0x10000 + c : 0)), nueva: true },
+    env: q.get('remoto') === '1' ? { WP_GX_REMOTO: '1' } : {}, alEvento: (e) => { if (e.tipo === 'error') p.fallas.push(e.error); } });
+  p.motor = motor;
+  const isla = await islaEnLinea({ isla: motor, ws, start, yo, reanudar: !!start.reanudar, alEvento: (e) => { if (e.tipo === 'escena') p.escena = e.escena; if (e.tipo === 'arranque' && e.estado >= 3) p.fallas.push(`no entró directo al tablero (estado ${e.estado})`); if (e.tipo === 'fin') p.fin = e.enLinea; else p.avisos.push(e.aviso?.tipo ?? e.tipo); } });
   p.isla = isla; p.pausa = (q) => isla.pausa(q);
   let f = 0, ocupado = false;
-  // bot: A cada 40 cuadros (avanza menús y lanza el dado), el puntero quieto por asiento: la entrada cambia poco, como una persona
-  const bot = (k) => empaquetar({ buttons: (k + yo * 9) % 40 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: -0.5 + yo * 0.3, pointer_y: 0, motion_valid: true, accel: [0, 0, 1] });
+  // bot: A cada 40 cuadros (avanza menús y lanza el dado); el puntero cambia de sitio cada 90, entre los del icono «Apunta a tu Mii» y, en las
+  // instrucciones, «Comenzar» (los de pipeline/isla/recomp/estado/robot.mjs): la entrada cambia poco, como una persona
+  const SITIOS = [[0, -0.11], [-0.52, -0.35], [0.52, -0.35], [-0.52, 0.35], [0.52, 0.35]], COMENZAR = [0.44, 0.72];
+  const bot = (k) => {
+    const [x, y] = p.escena === 'inst' ? COMENZAR : SITIOS[(Math.floor(k / 90) + yo) % SITIOS.length];
+    return empaquetar({ buttons: (k + yo * 9) % 40 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: x, pointer_y: y, motion_valid: true, accel: [0, 0, 1] });
+  };
   setInterval(async () => {
     if (ocupado) return;
     ocupado = true;
@@ -59,7 +71,8 @@ function conSimulador(start) {
 p.resumen = async () => {
   const dbgW = p.dbgWasm ? await p.dbgWasm() : null;
   const ms = p.pasoMs.slice().sort((a, b) => a - b);
-  return { yo: p.yo, cuadro: dbgW ? dbgW.cuadro : p.red?.rb.cuadro, fin: p.fin, finLocal: p.sim?.fin() ?? null, dbg: dbgW ?? (p.red && { ...p.red.dbg, stats: { ...p.red.rb.stats } }), avisos: [...new Set(p.avisos)], errores: p.errores, 
+  return { yo: p.yo, cuadro: dbgW ? dbgW.cuadro : p.red?.rb.cuadro, fin: p.fin, finLocal: p.sim?.fin() ?? null, dbg: dbgW ?? (p.red && { ...p.red.dbg, stats: { ...p.red.rb.stats } }), avisos: [...new Set(p.avisos)], errores: p.errores, fallas: p.fallas, escena: p.escena ?? null,
+    dibujo: p.motor?.dibujo ?? null, diag: p.motor?.diag() ?? null,   // diag: lo acumulado desde el resumen anterior
     paso: ms.length ? { prom: ms.reduce((a, b) => a + b, 0) / ms.length, p99: ms[Math.floor(ms.length * 0.99)], max: ms[ms.length - 1] } : null };
 };
 window.islaPrueba = p;

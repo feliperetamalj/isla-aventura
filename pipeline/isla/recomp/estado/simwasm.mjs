@@ -100,6 +100,7 @@ export async function crearSimWasm({ js, disco, nand, preludio = null, cuadrosPr
       relevar();
       for (let s = 0; s < N; s++) poner(s, entradas[s] ?? (tomados & (1 << s) ? QUIETO : null));
       M._wp_cuadro();
+      if (M._wp_remoto_tam?.()) M._wp_remoto_vaciar();   // WP_GX_REMOTO=1: aquí no hay segundo trabajador que tome el dibujo
       f++;
     },
     huella: () => (M._wp_huella(0) ^ Math.imul(M._wp_huella(1), 0x9e3779b1)) >>> 0,
