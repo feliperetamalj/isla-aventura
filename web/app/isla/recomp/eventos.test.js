@@ -65,7 +65,7 @@ function memoriaEscena() {
   return leer;
 }
 
-test('escena: un aviso por cambio; el minijuego con el rol de cada asiento; instrucciones y tablero sin minijuego', async () => {
+test('escena: un aviso por cambio; el minijuego con el rol de cada asiento; instrucciones con su minijuego; resultados y tablero sin él', async () => {
   const { vigilarEscena } = await import('./eventos.js');
   const leer = memoriaEscena(), vigilar = vigilarEscena(leer), avisos = [];
   const paso = (...a) => { leer.escena(...a); avisos.push(...vigilar()); };
@@ -74,12 +74,16 @@ test('escena: un aviso por cambio; el minijuego con el rol de cada asiento; inst
   paso('mg301', 301, 2, [1, 1, 0, 1]); paso('mg301', 301, 2, [1, 1, 0, 1]);
   paso('mg100', 100, 3, [-1, 0, 1, -1], [2, 1, 0, 3]);   // duelo; el jugador 0 usa el canal 2
   paso('mg405', 999, 0);                                  // el minijuego no coincide: transición, nada
+  paso('inst', 100, 3, [-1, 0, 1, -1], [2, 1, 0, 3]);   // resultados del recién jugado (misma escena que las instrucciones)
   paso('mr001');
+  paso('inst', 100, 3, [-1, 0, 1, -1], [2, 1, 0, 3]);   // otra vuelta: instrucciones del mismo minijuego
   assert.deepEqual(avisos, [
     { tipo: 'escena', escena: 'mr001', mg: null, roles: null },
-    { tipo: 'escena', escena: 'inst', mg: null, roles: null },
+    { tipo: 'escena', escena: 'inst', mg: 301, roles: [2, 2, 0, 2] },
     { tipo: 'escena', escena: 'mg301', mg: 301, roles: [2, 2, 0, 2] },
     { tipo: 'escena', escena: 'mg100', mg: 100, roles: [0, 0, null, null] },
+    { tipo: 'escena', escena: 'inst', mg: null, roles: null },
     { tipo: 'escena', escena: 'mr001', mg: null, roles: null },
+    { tipo: 'escena', escena: 'inst', mg: 100, roles: [0, 0, null, null] },
   ]);
 });

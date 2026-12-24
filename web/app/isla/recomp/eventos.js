@@ -3,8 +3,8 @@
 // cuadro (solo lecturas: no cambian las huellas). MAPA § 6.2 «Otra partida en la misma pantalla local» (isla-re-astra):
 //   {tipo:'nueva'}           el tablero entra a su introducción (tarea T de mr001 en estado 2 y ronda 0); una vez por introducción
 //   {tipo:'fin', puesto:[…]} los resultados de clasificarIsla (puesto por asiento, desde 1); una vez por partida
-//   {tipo:'escena', escena, mg, roles} cambió la escena (escena.js): mg = n.º del minijuego que se juega (null en el tablero, las instrucciones
-//                            y los menús) y roles = rol por asiento (0, 2 o null = mira); con esto la entrada cambia sola los controles (también en línea)
+//   {tipo:'escena', escena, mg, roles} cambió la escena (escena.js): mg = n.º del minijuego que se juega o se explica (null en el tablero, los menús
+//                            y los resultados) y roles = rol por asiento (0, 2 o null = mira); con esto la entrada cambia sola los controles (también en línea)
 import { clasificarIsla } from '../net/simwasm.js';
 import { leerEscena } from './escena.js';
 
@@ -20,15 +20,17 @@ function tarea(leer) {
   return S && ptr(S + 0x1c8);
 }
 
-// Cambios de escena: una vez por cambio confirmado (las transiciones sin escena no cuentan). Las instrucciones («inst») se manejan con el
-// puntero y A («Apunta a tu Mii y oprime A para comenzar»): son como el tablero; los controles del minijuego valen dentro de «mgNNN».
+// Cambios de escena: una vez por cambio confirmado (las transiciones sin escena no cuentan). La escena «inst» lleva el minijuego que explica
+// (ahí se practica y se maneja su menú), pero también muestra los resultados del que se acaba de jugar: esa pasada va sin minijuego.
+// shortcut: se distingue por el orden (inst justo después de mgNNN), no por la memoria del juego.
 export function vigilarEscena(leer) {
-  let antes = null;
+  let antes = null, jugado = null;
   return () => {
     const e = leerEscena(leer);
     if (!e) return [];
-    const jugando = /^mg\d{3}$/.test(e.escena);
-    const ev = { tipo: 'escena', escena: e.escena, mg: jugando ? e.mg : null, roles: jugando ? e.roles : null };
+    const resultados = e.escena === 'inst' && e.mg === jugado;
+    if (/^mg\d{3}$/.test(e.escena)) jugado = e.mg; else if (e.escena !== 'inst') jugado = null;
+    const ev = { tipo: 'escena', escena: e.escena, mg: resultados ? null : e.mg ?? null, roles: resultados ? null : e.roles ?? null };
     const clave = JSON.stringify(ev);
     if (clave === antes) return [];
     antes = clave;
