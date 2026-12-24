@@ -17,7 +17,7 @@ import { fisico } from '../input/mando.js';
 import { montarGuia } from './guia.js';
 import { montarCalibracion } from './calibrar.js';
 import { baseMiis } from './miis.js';
-import { ordenDeJuego } from './asientos.js';
+import { ordenDeJuego, rolesPorAsiento } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
 import { crearGuardado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
@@ -180,7 +180,7 @@ export function renderIslaPlay(app, params = {}) {
       else if (escena === 'menu' && tableroVisto && !enLinea) { app.go('isla'); return; }
       if (hechoArranque && escena === 'mr001') { hechoArranque = false; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
       if (escena !== 'mr001') partidaNueva();
-      entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), ev.roles ?? 0, escena === 'inst');
+      entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), rolesPorAsiento(ev.roles, orden) ?? 0, escena === 'inst');
     }
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));

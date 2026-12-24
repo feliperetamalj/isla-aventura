@@ -42,3 +42,6 @@ export function ordenDeJuego(asientos) {
   const idx = asientos.map((_, i) => i);
   return [...idx.filter((i) => asientos[i].humano), ...idx.filter((i) => !asientos[i].humano)];
 }
+
+/** Los roles del minijuego vienen por canal del juego (recomp/escena.js); los controles van por asiento. Un valor suelto o null vale para todos. */
+export const rolesPorAsiento = (roles, orden) => (Array.isArray(roles) ? orden.map((_, asiento) => roles[orden.indexOf(asiento)]) : roles);

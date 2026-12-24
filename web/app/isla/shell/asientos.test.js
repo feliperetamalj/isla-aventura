@@ -1,7 +1,7 @@
 // Isla Aventura · los 4 asientos de la preparación: quién es persona, con qué control y con qué Mii; el resto es la CPU del juego.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASIENTOS, ordenDeJuego, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
+import { ASIENTOS, ordenDeJuego, rolesPorAsiento, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
 import { normalizarAsientos, intercambiar, controlEn } from '../../fifa/shell/puestos.js';
 
 const persona = (slot) => (slot === 1 ? { nombre: 'Ana', mii: { id: 'ana' }, tipo: 'propio', username: 'ana' } : slot === 3 ? { nombre: 'Luis', mii: { id: 'luis' }, tipo: 'invitado' } : null);
@@ -68,4 +68,12 @@ test('orden de juego: las personas ocupan los primeros canales, las CPU van desp
   assert.deepEqual(ordenDeJuego(h(false, false, true, false)), [2, 0, 1, 3], 'una persona en J3 es el canal 1 del juego');
   assert.deepEqual(ordenDeJuego(h(true, false, true, true)), [0, 2, 3, 1], 'sin hueco entre las personas');
   assert.deepEqual(ordenDeJuego(h(true, true, true, true)), [0, 1, 2, 3]);
+});
+
+test('roles del minijuego: del canal del juego al asiento de cada persona, también con huecos', () => {
+  const orden = ordenDeJuego([true, false, true, false].map((humano) => ({ humano })));   // J1 y J3 = canales 0 y 1
+  assert.deepEqual(rolesPorAsiento([0, 0, null, null], orden), [0, null, 0, null], 'duelo J1 contra J3: juegan ellos, las CPU miran');
+  assert.deepEqual(rolesPorAsiento([2, 0, 2, 2], orden), [2, 2, 0, 2], '1 contra 3: el solitario es J3');
+  assert.deepEqual(rolesPorAsiento([0, 2, 2, 2], [0, 1, 2, 3]), [0, 2, 2, 2]);
+  assert.deepEqual([rolesPorAsiento(null, orden), rolesPorAsiento(0, orden)], [null, 0]);
 });
