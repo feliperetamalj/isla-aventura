@@ -6,6 +6,8 @@
 #   (audio/0005 a 0007) + derivadas del TEV (gl/0005) + IPC sin esperar al retrazado (0013) + sin setjmp (0014)
 #   + menos costo y dibujo en otro trabajador (0015; compilar con WP_OPT=v9) + copias de pantalla en el estado exportado (0016)
 #   + AX por partes (audio/0008); referencia de huellas propia (v5.4).
+#   VERSION=5.5: la 5.4 + registro de páginas del DMA (audio/0009) + módulo principal en dirección fija (0017) + calidad gráfica en vivo
+#   (0018) + copias importadas con dirección válida (0019). Mismo código traducido y mismas huellas que la 5.4; se compila todo de nuevo.
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
 # recompiler/recomp.py y recomp_rel.py --all en el árbol: por el 0015 cambia la firma de todas las funciones, también en los REL.
@@ -13,7 +15,7 @@
 set -euo pipefail
 REPO=${1:-$(cd "$(dirname "$0")/../../../.." && pwd)}; P=$REPO/pipeline/isla/recomp
 DEST=${2:-$HOME/isla-recomp-build/web}; VERSION=${VERSION:-5.3}
-case $VERSION in 5.3|5.4) ;; *) echo "VERSION=$VERSION: solo 5.3 o 5.4"; exit 2;; esac
+case $VERSION in 5.3|5.4|5.5) ;; *) echo "VERSION=$VERSION: solo 5.3, 5.4 o 5.5"; exit 2;; esac
 PARCHES=(
   parches/0001-emscripten-headless.patch parches/0002-tiempos-por-cuadro.patch parches/0003-null-render-load-tlut.patch
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
@@ -52,6 +54,11 @@ else
     parches/0015-ppc-y-dibujo-remoto.patch                                                       # isla-iphone (páginas, guardados y segundo trabajador)
     parches/0016-copias-de-una-vez.patch                                                         # isla-red (copias de pantalla en el estado exportado)
     audio/0008-ax-por-partes.patch)                                                              # isla-audio-astra (AX en funciones; traductor del DSP)
+  [ "$VERSION" = 5.4 ] || PARCHES+=(
+    audio/0009-dma-lineal.patch                                                                  # isla-audio-astra (registro de páginas del DMA)
+    parches/0017-modulo-fijo-y-cola.patch                                                        # isla-iphone (Cpu en dirección fija; recompila todo)
+    parches/0018-calidad-grafica.patch                                                           # isla-graf55 (wp_graficos)
+    parches/0019-copias-direccion-valida.patch)                                                  # isla-red (importar solo direcciones del juego)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"

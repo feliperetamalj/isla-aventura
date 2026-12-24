@@ -96,7 +96,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   isla-sonido (audio/0001) + isla-rend (rend/1-memoria-fija) + 0008, en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
-- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4 web/armar-arbol.sh` (sin VERSION = 5.3, la instalada). Las dos reproducen el árbol
+- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4|5.5 web/armar-arbol.sh` (sin VERSION = 5.3). Las tres reproducen el árbol
   compilado sin una línea de diferencia (engine, recompiler, games, tests).
   - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
     juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
@@ -111,6 +111,14 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   - 0016 (isla-red): las texturas que el juego copia de la pantalla una sola vez (caras de los Mii, fondos) viajan con el estado exportado
     (`wp_copias_exportar`, `wp_copias_exportadas`, `wp_copias_importar`). audio/0008 (isla-audio-astra): AX repartido en funciones; se
     regenera con `recompiler/dsp/recomp_dsp.py` y solo cambia `generated/dsp/ax.cpp`.
+  - **v5.5** (en pruebas) = v5.4 + audio/0009-dma-lineal + 0017-modulo-fijo-y-cola + 0018-calidad-grafica + 0019-copias-direccion-valida.
+    Ninguno cambia el reloj ni el código traducido: sirve el mismo `build/wiiparty/{generated,symbols}` y valen las huellas de la v5.4.
+  - 0017 (isla-iphone): el `Cpu` vive en la dirección fija 1024 y `recompiler/fix_cpu.py`, como lanzador del compilador, pone esa
+    constante en el código del DOL. El módulo principal va sin `-fPIC` y con `-fvisibility=default` (los REL siguen con `-fPIC`) y se
+    enlaza con `-sGLOBAL_BASE=8192`; `compilar-web.sh` y `estado/enlazar-node.sh` lo eligen solos según el árbol. Hay que compilar todo.
+  - 0018 (isla-graf55): `wp_graficos(escala, muestras, cada)` cambia la calidad del dibujo en vivo. 0019 (isla-red): al importar un estado
+    se rechaza una copia de pantalla con dirección fuera de la memoria del juego. audio/0009 (isla-audio-astra): las escrituras del DMA
+    del DSP se anotan por tramo y no de a una.
   - Por qué 0005 y 0006: hasta el 0004 el reloj virtual saltaba dentro del manejador que mezcla el audio y el juego copiaba la imagen dos
     veces en un retrazado y ninguna en el siguiente. Con los dos (Node, tablero, cuadros 401–1000): 600 de 600 retrazados con una copia y
     533,85 pares de audio por retrazado (32 kHz).

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · al importar un estado, una copia de pantalla con dirección fuera de la memoria del juego se rechaza (isla-red).
+diff -ruN a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp
+--- a/engine/src/gpu/gx_render_gl.cpp	2026-12-24 14:23:03.350175919 -0300
++++ b/engine/src/gpu/gx_render_gl.cpp	2026-12-24 14:23:03.333659692 -0300
+@@ -2619,7 +2619,8 @@
+         at += sizeof header;
+         const uint32_t w = header[1];
+         const uint32_t h = header[2];
+-        if (w == 0 || h == 0 || w > static_cast<uint32_t>(kEfbWidth) || h > static_cast<uint32_t>(kEfbHeight) || header[7] != w * h * 4 || size - at < header[7]) {
++        if (w == 0 || h == 0 || w > static_cast<uint32_t>(kEfbWidth) || h > static_cast<uint32_t>(kEfbHeight) || header[7] != w * h * 4 || size - at < header[7] ||
++            !guest_range_valid(header[0], header[3])) {
+             return;   // llega por la red
+         }
+         CopiedTexture& entry = g_device.copies[header[0]];

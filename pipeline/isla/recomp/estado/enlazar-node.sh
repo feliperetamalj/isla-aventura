@@ -12,9 +12,11 @@ cp "$W"/rel/*.wasm "$D/rel/"
 source "$HOME/emsdk/emsdk_env.sh" > /dev/null 2>&1
 EXPORTA=_main,_wp_iniciar,_wp_cuadro,_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella,_wp_dibujar,_wp_entrada,_wp_leer,_wp_escribir8
 EXPORTA+=,_wp_exportar,_wp_exportado,_wp_importar,_wp_estado_mapa,_malloc,_free
+# el módulo principal en dirección fija (0017, desde la v5.5) deja libre el comienzo de la memoria para el Cpu, como el build web
+BASE=(); grep -q -- '-sGLOBAL_BASE=8192' "$W/build.ninja" && BASE=(-sGLOBAL_BASE=8192)
 cd "$D"
 prlimit --as=8589934592 nice -n 10 em++ -O1 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sMAIN_MODULE=1 -sMODULARIZE=1 -sEXPORT_ES6=1 \
-  -sINVOKE_RUN=0 -sENVIRONMENT=node -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=16MB \
+  -sINVOKE_RUN=0 -sENVIRONMENT=node -sNODERAWFS=1 "${BASE[@]}" -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=4GB -sSTACK_SIZE=16MB \
   -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 -sEXPORTED_FUNCTIONS=$EXPORTA -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8 \
   --pre-js="$AQUI/pre-node.js" in/main.cpp.o in/wasm_api.cpp.o in/libwiiparty_code.a in/libwp_engine.a in/libwp_dolphin_dsp.a -o wiiparty.js
 ls -la "$D/wiiparty.wasm"
