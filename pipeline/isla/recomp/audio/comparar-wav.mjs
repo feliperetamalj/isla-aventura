@@ -5,15 +5,35 @@ import fs from 'node:fs';
 
 function leerWav(ruta) {
   const b = fs.readFileSync(ruta);
-  if (b.toString('latin1', 0, 4) !== 'RIFF') throw new Error(`${ruta}: no es WAV`);
-  let p = 12, tasa = 0, datos = null;
-  while (p + 8 <= b.length) {
-    const id = b.toString('latin1', p, p + 4); let n = b.readUInt32LE(p + 4);
-    if (id === 'fmt ') tasa = b.readUInt32LE(p + 12);
-    if (id === 'data') { if (p + 8 + n > b.length || n === 0) n = b.length - p - 8; datos = new Int16Array(b.buffer.slice(b.byteOffset + p + 8, b.byteOffset + p + 8 + (n & ~3))); break; }
-    p += 8 + n + (n & 1);
+  const id = (p) => b.toString('latin1', p, p + 4);
+  if (id(0) !== 'RIFF' || id(8) !== 'WAVE') throw new Error(`${ruta}: no es WAV`);
+  const fin = b.readUInt32LE(4) + 8;
+  if (fin > b.length) throw new Error(`${ruta}: WAV truncado`);
+  let tasa = 0;
+  for (let p = 12; p + 8 <= fin;) {
+    const inicio = p + 8, n = b.readUInt32LE(p + 4);
+    if (inicio + n > fin) throw new Error(`${ruta}: bloque WAV truncado`);
+    if (id(p) === 'fmt ') {
+      if (n < 16 || b.readUInt16LE(inicio) !== 1 || b.readUInt16LE(inicio + 2) !== 2 ||
+          b.readUInt16LE(inicio + 12) !== 4 || b.readUInt16LE(inicio + 14) !== 16) {
+        throw new Error(`${ruta}: se espera PCM S16 estéreo`);
+      }
+      tasa = b.readUInt32LE(inicio + 4);
+    }
+    if (id(p) === 'data') {
+      // WP_DUMP_AUDIO actualiza ambos tamaños cada 16.000 cuadros. En su cabecera
+      // de 44 bytes, la cola escrita tras el final RIFF también es PCM.
+      const volcado = inicio === 44 && inicio + n === fin && fin < b.length;
+      if (volcado && (n / 4) % 16000 + (b.length - fin) / 4 >= 16000) {
+        throw new Error(`${ruta}: cola incompatible con WP_DUMP_AUDIO`);
+      }
+      const bytes = volcado ? b.length - inicio : n;
+      if (!tasa || !bytes || n % 4 || bytes % 4) throw new Error(`${ruta}: PCM estéreo vacío o incompleto`);
+      return { tasa, datos: new Int16Array(b.buffer, b.byteOffset + inicio, bytes / 2) };
+    }
+    p = inicio + n + (n & 1);
   }
-  return { tasa, datos };
+  throw new Error(`${ruta}: falta el bloque de datos`);
 }
 const args = process.argv.slice(2), resumen = args.includes('--resumen'), [ra, rb] = args.filter((x) => !x.startsWith('--'));
 const A = leerWav(ra);
@@ -30,9 +50,16 @@ if (resumen || !rb) console.log(ra, res(A));
 if (rb) {
   const B = leerWav(rb);
   if (resumen) console.log(rb, res(B));
+  if (A.tasa !== B.tasa) {
+    console.error(`Frecuencias distintas, ${A.tasa} Hz contra ${B.tasa} Hz`);
+    process.exit(1);
+  }
   const n = Math.min(A.datos.length, B.datos.length);
   let primera = -1, maxd = 0;
   for (let i = 0; i < n; i++) { const d = Math.abs(A.datos[i] - B.datos[i]); if (d) { if (primera < 0) primera = i >> 1; maxd = Math.max(maxd, d); } }
-  console.log(`${A.datos.length / 2} contra ${B.datos.length / 2} cuadros; ` + (primera < 0 && A.datos.length === B.datos.length ? 'IGUALES muestra a muestra' : `primera diferencia en el cuadro ${primera}, máxima ${maxd}`));
-  process.exit(primera < 0 && A.datos.length === B.datos.length ? 0 : 1);
+  const iguales = primera < 0 && A.datos.length === B.datos.length;
+  const detalle = primera >= 0 ? `primera diferencia en el cuadro ${primera}, máxima ${maxd}`
+    : iguales ? 'IGUALES muestra a muestra' : `primera diferencia en el cuadro ${n / 2} por longitud`;
+  console.log(`${A.datos.length / 2} contra ${B.datos.length / 2} cuadros, ${detalle}`);
+  process.exit(iguales ? 0 : 1);
 }
