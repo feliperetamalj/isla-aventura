@@ -43,7 +43,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).
 - **Pausa** (entre turnos): `il.pausa {pausa: true|false}`; la del anfitrión vale sola, la de los demás por mayoría. Mismo mecanismo
-  que la carga. La pantalla decide si el juego está entre turnos antes de ofrecerla.
+  que la carga. La sostienen los menús abiertos: sigue al cerrarlo el anfitrión, al dejar de haber mayoría, si la mayoría lo pide, o cuando
+  quien la sostenía se va, vuelve de un corte o pierde su asiento a los 60 s. La pantalla decide si el juego está entre turnos antes de ofrecerla.
 - **Corte**: el asiento queda quieto (su último paquete sin botones, acelerómetro en 0 y sin la bandera de movimiento: el Wii Remote
   emulado pone su reposo, `wiimote.cpp`; el puntero queda donde estaba) y tiene **60 s** para volver (`il.snap`); si no, abandono.
   Quien vuelve después (o tras un reinicio del servidor) recibe `il.fin {motivo: 'fuera'}` y la pantalla se lo dice. Con el celular fuera

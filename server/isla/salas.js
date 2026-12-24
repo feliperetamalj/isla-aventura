@@ -188,6 +188,13 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.pausa = null; sala.votos.clear();
     todos(sala, { t: 'il.sigue', partida: sala.partida, startsAt: sala.startsAt });
   }
+  // sala.pausan = asientos con el menú abierto. La pausa se sostiene con el del anfitrión o con la mayoría; quien se va (o vuelve de un corte,
+  // con el menú ya cerrado) la suelta: si no, las demás quedaban detenidas para siempre
+  const sostenida = (sala) => sala.pausan.has(hostOf(sala)?.seat) || sala.pausan.size * 2 > conectados(sala).length;
+  function soltarPausa(sala, s) {
+    sala.pausan.delete(s); sala.votos.delete(s);
+    if (sala.status === 'playing' && !sostenida(sala)) seguir(sala, 'pausa');
+  }
 
   // final: vale cuando todas las conectadas (sin esperar estado) mandaron el mismo; se revisa también cuando alguien se corta o se va
   function revisarFin(sala) {
@@ -221,6 +228,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     }
     if (!sala.players.length) { clearInterval(sala.timer); byCode.delete(sala.code); hub.broadcastPresence(userId); return; }
     if (!hostOf(sala)) sala.hostId = sala.players[0].userId;
+    if (yo && sala.status === 'playing') soltarPausa(sala, yo.seat);
     if (sala.status !== 'playing') for (const p of sala.players) p.ready = false;
     pushState(sala);
     hub.broadcastPresence(userId);
@@ -312,7 +320,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.asientos = Array.from({ length: MAX_JUGADORES }, (_, k) => (k < h ? { userId: sala.jugadores[k].userId, username: sala.jugadores[k].username, name: sala.jugadores[k].name, mii: sala.jugadores[k].mii } : { cpu: true }));
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
     sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
-    sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set();
+    sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
     sala.foto = null; sala.sube = null; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
     sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel,
@@ -360,22 +368,24 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
       return hub.send(conn, { t: 'il.state', sala: stateOf(sala) });
     }
     if (me.seat >= sala.humanos || sala.cpu.has(me.seat)) return;
-    if (volvio) todos(sala, { t: 'il.vuelve', partida: sala.partida, s: me.seat }, me);
+    if (volvio) { soltarPausa(sala, me.seat); todos(sala, { t: 'il.vuelve', partida: sala.partida, s: me.seat }, me); }
     const now = clock();
     if (now - (me.snapAt ?? -Infinity) < SNAP_CADA_MS) return;
     me.snapAt = now;
     avanzar(sala);
     if (sala.status === 'playing') necesita(sala, me.seat);
   });
-  // pausa entre turnos: la del anfitrión vale sola; la de los demás, por mayoría de los conectados. Igual para seguir.
+  // pausa entre turnos: la del anfitrión vale sola; la de los demás, por mayoría de los conectados. Sigue cuando ya nadie la sostiene, o si lo
+  // pide el anfitrión o la mayoría.
   hub.on('il.pausa', (conn, msg = {}) => {
     const [sala, me] = enPartida(conn, msg);
-    if (!sala || !hub.allow(conn, 'il.pausa', 6, 10_000)) return;
     const quiere = msg.pausa !== false;
+    if (!sala || (quiere && !hub.allow(conn, 'il.pausa', 6, 10_000))) return;   // cerrar el menú vale siempre: perderlo dejaba la pausa puesta
+    if (quiere) sala.pausan.add(me.seat); else sala.pausan.delete(me.seat);
     if (quiere === !!sala.pausa?.motivos.has('pausa')) return;
-    sala.votos.add(me.seat);
-    const n = conectados(sala).length;
-    if (sala.hostId !== conn.userId && sala.votos.size * 2 <= n) { todos(sala, { t: 'il.pausa', partida: sala.partida, votos: [...sala.votos], quiere }); return; }
+    if (!quiere) sala.votos.add(me.seat);
+    const votos = quiere ? sala.pausan : sala.votos;
+    if (sala.hostId !== conn.userId && votos.size * 2 <= conectados(sala).length && (quiere || sostenida(sala))) { todos(sala, { t: 'il.pausa', partida: sala.partida, votos: [...votos], quiere }); return; }
     sala.votos.clear();
     avanzar(sala);
     if (quiere) pausar(sala, 'pausa'); else seguir(sala, 'pausa');

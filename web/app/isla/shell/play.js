@@ -57,7 +57,7 @@ export function renderIslaPlay(app, params = {}) {
   const AVISO_RED = { corte: 'Sin conexión: la partida espera…', espera: 'Esperando a un jugador…', vuelve: 'Un jugador volvió', sale: 'Un jugador se fue: la CPU toma su asiento', desvio: 'Resincronizando…',
     carga: 'Cargando…', 'espera-carga': 'Esperando a que todos carguen…', pausa: 'Partida en pausa', voto: 'Votación de pausa', sigue: '' };
   let ocultaRed = 0;
-  const avisoRed = (a) => { const t = AVISO_RED[a.tipo]; clearTimeout(ocultaRed); red.hidden = !t; red.textContent = t ?? ''; if (t) ocultaRed = setTimeout(() => { red.hidden = true; }, a.tipo === 'corte' || a.tipo === 'espera' ? 60000 : 4000); };
+  const avisoRed = (a) => { const t = AVISO_RED[a.tipo]; clearTimeout(ocultaRed); red.hidden = !t; red.textContent = t ?? ''; if (t && a.tipo !== 'pausa') ocultaRed = setTimeout(() => { red.hidden = true; }, a.tipo === 'corte' || a.tipo === 'espera' ? 60000 : 4000); };
   const girar = h('div.placeholder', { 'data-isla-girar': '', hidden: true, style: { position: 'absolute', inset: '0', zIndex: 8, background: 'rgba(0,0,0,.8)', color: '#fff', textAlign: 'center', fontWeight: 800 } },
     h('p', 'Gira el celular para jugar'));
   const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
@@ -185,7 +185,7 @@ export function renderIslaPlay(app, params = {}) {
     if (pausa) return;
     entrada.soltarTodo();
     if (enLinea) isla?.pausa?.(true);
-    pausa = menuPausa({ titulo: 'Pausa', app, nota: nota ?? (enLinea ? 'La partida sigue mientras tanto (es en línea).' : simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.'), items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
+    pausa = menuPausa({ titulo: 'Pausa', app, nota: nota ?? (enLinea ? 'La partida solo espera si pausa el anfitrión o la mayoría.' : simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.'), items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
       { texto: textoSalir(app), onclick: salir, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
