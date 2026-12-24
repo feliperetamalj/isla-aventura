@@ -41,7 +41,8 @@ Todos parten **detenidos en el punto guardado** y la emulación es determinista 
 *(vacío: se llena con las tomas)*
 
 ### 2.1 Sonido y música
-- [Falta] Primera toma audio Dolphin vs sitio en mg421-inicio y menú · P1 · isla-rev55 (esperando cupo `asus-isla` y la v5.4 con sonido publicada).
+- [Falta] Primera toma audio Dolphin vs sitio en menú (cuadros 285–1800) y mg421 (28700–29950) · P1 · isla-rev55. Bloqueo 24-12 17:30–18:05: Asus con carga 25–35 y cupos `asus-pesado`/`asus-isla` ocupados; el script `/tmp/rev55-toma3.sh` las hace solo cuando la carga baje de 16.
+- [Observado, solo nativo v5.4, sin Dolphin] Referencia `audio-v54n-nativo.wav` (747,6 s, 32 kHz): pico 0,91 (0 muestras al tope), sin recortes, continua −0,002 en ambos canales, silencio solo los primeros 2,2 s, correlación L/R 0,78, RMS entre −19 y −25 dBFS. A partir de ~450 s el RMS queda clavado en −24,8 dBFS con el mismo máximo (−15,1) durante >5 min: pasaje repetitivo (bucle estable); hay que confirmar con Dolphin que esa parte también es un bucle. 154 saltos >0,5 entre muestras consecutivas (11 >0,8): candidatos a «clics»; comparar contra Dolphin antes de llamarlos defecto · P2 · isla-audio-astra.
 
 ### 2.2 Imagen (escena, HUD, menús)
 ### 2.3 Reglas y sensaciones
