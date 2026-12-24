@@ -63,7 +63,10 @@ export function renderIslaPlay(app, params = {}) {
   const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
     style: { position: 'absolute', top: '10px', right: '10px', zIndex: 6, minWidth: '40px', opacity: '0.85' }, onpointerdown: (e) => e.stopPropagation(), onclick: () => alternarPausa() }, 'II');
   // .play (como los demás juegos): la esquina «Conectar» del sitio se esconde, que en el celular tapaba «Comenzar» y el botón A. El engranaje queda solo en la pausa
-  const sinEngranaje = h('style', 'html:has([data-isla="juego"]):not(:has([data-isla="juego"] [data-pausa-menu])) :is(.ajustes-btn,.ajustes-panel){display:none}');
+  const sinEngranaje = h('style', 'html:has([data-isla="juego"]):not(:has([data-isla="juego"] [data-pausa-menu])) :is(.ajustes-btn,.ajustes-panel){display:none}'
+    // iPhone apaisado con las barras de Safari (~325–345 px de alto): el ícono va al lado para que quepa el consejo
+    + '@media (orientation:landscape) and (max-height:430px){[data-isla="juego"]>.carga{padding-block:12px calc(12px + var(--safe-b))}[data-isla="juego"] .carga-tarjeta{grid-template-columns:96px 1fr;gap:var(--s2) var(--s4);padding:var(--s4)}'
+    + '[data-isla="juego"] .carga-ico{width:96px;grid-row:span 2;align-self:center}[data-isla="juego"] .carga-tarjeta:not(:has(.carga-ico))>*{grid-column:1/-1}}');
   const el = h('main.screen.play', { 'data-isla': 'juego', 'aria-label': 'Isla Aventura', style: { overflow: 'hidden' } }, sinEngranaje, canvas, chip, aviso, cargando, red, btnPausa, girar, fps, loading);
   sound.stopBgm(0.6);
 
@@ -281,7 +284,7 @@ export function renderIslaPlay(app, params = {}) {
 
   // el motor falló (al arrancar o en pleno juego): se detiene todo y la pantalla dice por qué; nunca pantalla negra
   // lo que ve el jugador: la primera línea del error, corta (la pila completa va en «Detalles técnicos»)
-  const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].slice(0, 180);
+  const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].replace(/(^|: )(\w*Error: )+/, '$1').slice(0, 180);
   // arranque directo (arranque.js): el juego entra solo a Isla y la pantalla de carga tapa el aviso, el título y el menú de Wii Party hasta el estado 2
   // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se vuelve). Una build sin soporte falla al iniciar (trabajador.js).
   // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001) y su primer dibujo. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
@@ -307,9 +310,10 @@ export function renderIslaPlay(app, params = {}) {
     try { isla?.cerrar(); } catch { /* ya cerrado */ }
     isla = null; irse();
     if (!loading.isConnected) el.append(loading);
-    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', motivo(err)), h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, String(err?.stack ?? err?.message ?? err))),
-      h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
-      enLinea ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
+    loading.style.overflowY = 'auto';   // apaisado no cabe entero: se desliza
+    loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', motivo(err)), h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', maxWidth: '100%', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, [err, err?.stack].filter(Boolean).join('\n'))),
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'var(--s3)' } }, h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
+        enLinea ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador')), enlaceCodigo()));
   }
   const arrancar = async (simulador = false) => {
     try {
