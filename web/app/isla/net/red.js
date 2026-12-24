@@ -14,6 +14,7 @@ export const OBJETIVO = { minijuego: 1, tablero: 0 };   // 1 y no 2: medido en e
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
 const PASOS_MAX = 30, PASO_MS = 100, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
+const POR_COMPARAR = 4096;    // huellas por avalar: con 64, la pantalla que iba más de 32 s atrás no avalaba ninguna ni podía subir su estado
 const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16); return s; };
 
 // Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
@@ -107,9 +108,8 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       }
     }
     if (cola.length) { send({ t: 'il.in', partida: partidaId, d: cola.splice(0, 8) }); dbg.enviados++; }
-    // muy atrás: se pide el estado, salvo si se está poniendo al día con el que acaba de llegar (no hay uno más nuevo)
+    // muy atrás: se pide el estado, salvo si se está poniendo al día con el que acaba de llegar o de subir (no hay uno más nuevo)
     if (alDia && P - rb.cuadro > ATRASO_MAX) { pedirSnap(); return; }
-    if (P - rb.cuadro <= PASOS_MAX) alDia = true;
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
     // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
@@ -118,6 +118,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (hasta - rb.cuadro > 1) dbg.saltos++;
     const t0 = now();
     const r = rb.avanzar(hasta);
+    if ((pausa ? P : presente()) - rb.cuadro <= PASOS_MAX) alDia = true;   // con la hora de después: rehacer lo exportado puede tardar segundos
     const hechos = rb.cuadro - antes[0] + rb.stats.cuadrosRehechos - antes[1], ms = now() - t0;
     if (hechos > 0) tope = ms > 0 ? Math.max(2, Math.min(PASOS_MAX, Math.floor((PASO_MS * hechos) / ms))) : PASOS_MAX;
     // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
@@ -170,13 +171,15 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       const a = m.a?.[yo] ?? Infinity;
       while (pendientes.length && pendientes[0] <= a) pendientes.shift();
       porComparar.push(m.f);
-      if (porComparar.length > 64) porComparar.shift();
+      if (porComparar.length > POR_COMPARAR) porComparar.shift();
     })),
     ws.on('il.desvio', (m) => { if (m.partida === partidaId) { dbg.desvios++; dbg.desvio = { f: m.f, cuadro: rb.cuadro }; emit('aviso', { tipo: 'desvio', f: m.f }); } }),
     ws.on('il.sube', (m) => {
       if (m.partida !== partidaId || ultimoFinal < 0 || cargando) return;
       const f = ultimoFinal, b = rb.exportar(f);
-      if (b) { dbg.subidas++; transporte.subir({ partida: partidaId, f }, b).catch(() => {}); }
+      // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
+      // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
+      if (b) { alDia = false; dbg.subidas++; transporte.subir({ partida: partidaId, f }, b).catch(() => {}); }
     }),
     ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
     ws.on('il.pausa', enOrden((m) => {

@@ -20,8 +20,8 @@ async function conWasm(start) {
   const { crearIsla } = await import('../recomp/isla.js');
   const { islaEnLinea } = await import('./enlinea.js');
   const motor = await crearIsla({ base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', canvas: null, sonido: null });
-  const isla = await islaEnLinea({ isla: motor, ws, start, yo, reanudar: !!start.reanudar, alEvento: (e) => { if (e.tipo === 'fin') p.fin = e.enLinea; else p.avisos.push(e.tipo); } });
-  p.isla = isla;
+  const isla = await islaEnLinea({ isla: motor, ws, start, yo, reanudar: !!start.reanudar, alEvento: (e) => { if (e.tipo === 'fin') p.fin = e.enLinea; else p.avisos.push(e.aviso?.tipo ?? e.tipo); } });
+  p.isla = isla; p.pausa = (q) => isla.pausa(q);
   let f = 0, ocupado = false;
   // bot: A cada 40 cuadros (avanza menús y lanza el dado), el puntero quieto por asiento: la entrada cambia poco, como una persona
   const bot = (k) => empaquetar({ buttons: (k + yo * 9) % 40 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: -0.5 + yo * 0.3, pointer_y: 0, motion_valid: true, accel: [0, 0, 1] });
@@ -47,7 +47,7 @@ function conSimulador(start) {
     p.log = {}; const cu = sim.cuadro; sim.cuadro = (e, r) => { p.log[sim.cuadroActual] = e.map((x) => (x ? [...x].map((v) => v.toString(16).padStart(2, '0')).join('').slice(0, 12) : '-')).join(','); cu(e, r); }; }
   p.red = crearRedIsla({ ws, start, yo, sim, entrada: bot, reanudar: !!start.reanudar });
   p.red.on('aviso', (a) => p.avisos.push(a.tipo));
-  p.yo = yo; p.sim = sim;
+  p.yo = yo; p.sim = sim; p.pausa = (q) => p.red.pausa(q);
   setInterval(() => {
     const t = performance.now();
     p.red.paso();

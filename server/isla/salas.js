@@ -146,10 +146,11 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const cand = conectados(sala).filter((p) => !sala.esperan.has(p.seat) && !excluir.has(p.seat)).sort((a, b) => sala.racha[b.seat] - sala.racha[a.seat] || a.seat - b.seat);
     if (!cand.length) { sala.sube = null; servir(sala); return; }   // nadie la tiene: la última guardada (o el comienzo)
     sala.sube = { s: cand[0].seat, at: clock(), fallo: excluir };
+    sala.pidio.add(cand[0].seat);
     sendTo(cand[0], { t: 'il.sube', partida: sala.partida });
   }
   function necesita(sala, s) {
-    sala.esperan.add(s);
+    sala.esperan.add(s); sala.pidio.delete(s);
     if (!sala.sube || sala.sube.s === s) pedirSubida(sala, new Set(sala.sube?.s === s ? [s] : []));
   }
   // consenso de la huella del cuadro f: la mayoría (empate: la de la referencia); las distintas piden el estado
@@ -321,7 +322,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
     sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
-    sala.foto = null; sala.sube = null; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
+    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
     sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel,
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
@@ -450,9 +451,10 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     subirInstantanea(userId, { partida, f, bytes }) {
       const sala = byUser.get(userId), me = sala && playerOf(sala, userId);
       if (!me || sala.status !== 'playing' || partida !== sala.partida || !Number.isInteger(f) || f < 0 || f >= sala.frente) return false;
-      if (sala.sube?.s !== me.seat || bytes.byteLength > MAX_INSTANTANEA) return false;
+      // pidio = a quienes se les pidió desde la última subida: la que tardó más de SUBE_MS también vale (en una máquina ocupada todas tardan)
+      if (!sala.pidio.has(me.seat) || bytes.byteLength > MAX_INSTANTANEA) return false;
       if (f < (sala.foto?.f ?? -1)) return false;
-      sala.foto = { f, bytes }; sala.sube = null;
+      sala.foto = { f, bytes }; sala.sube = null; sala.pidio.clear();
       // los registros anteriores a la foto ya no hacen falta (se queda el vigente)
       for (const regs of sala.regs) { let i = 0; while (i + 1 < regs.length && regs[i + 1][0] <= f) i++; if (i) regs.splice(0, i); }
       servir(sala);

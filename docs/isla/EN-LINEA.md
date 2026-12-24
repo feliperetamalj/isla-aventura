@@ -36,9 +36,10 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 - **Instantáneas**: el servidor le pide a la **referencia** (conectada, sin esperar estado, mayor racha de huellas coincidentes)
   `il.sube`; ella exporta su estado tras su última huella avalada y lo sube por HTTP (`POST /api/isla/instantanea?partida&f`,
   comprimido con gzip en la pantalla; el servidor lo guarda opaco, máx. 64 MB). Quienes esperan reciben `il.snap {f, regs, a}` y lo
-  bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no sube en 8 s, se le pide a otra; si no hay
+  bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no sube en 8 s, se le pide a otra (la que llegue tarde también vale si es más nueva que la guardada); si no hay
   ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). La referencia sube además
-  una por minuto de juego (vuelta de la única persona tras recargar).
+  una por minuto de juego (vuelta de la única persona tras recargar). Exportar la devuelve a esa huella y rehace hasta el presente:
+  si con eso queda más de 300 cuadros atrás, se pone al día sola y no pide el estado de otra (que se atrasaría igual al subirlo).
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).

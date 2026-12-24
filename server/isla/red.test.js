@@ -218,9 +218,28 @@ function salaDe(n) {
   m('il.start', a);
   const sala = isla.sala(code);
   const ir = (f) => { t = sala.startsAt + (f + 8.5) * DT; isla.avanzar(code); };
-  return { a, b, conns, m, sala, ir, fines, enviados, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
+  return { a, b, conns, m, sala, ir, isla, fines, enviados, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
 }
 const salaDeDos = () => salaDe(2);
+
+test('la referencia que tarda más de 8 s en subir su estado: se acepta igual si nadie subió uno más nuevo', () => {
+  const { conns: [, , c], m, sala, ir, isla, enviados } = salaDe(3), piden = () => enviados.filter((x) => x.t === 'il.sube').length;
+  const subir = (userId, f) => isla.subirInstantanea(userId, { partida: sala.partida, f, bytes: new Uint8Array(4) });
+  ir(600); m('il.snap', c, { partida: sala.partida });
+  assert.equal(sala.sube.s, 0);
+  ir(1200);   // 10 s: se le pide a la otra
+  assert.equal(sala.sube.s, 1);
+  assert.equal(subir(3, 599), false, 'a quien espera el estado no se le acepta');
+  assert.equal(subir(1, 599), true, 'la tardía vale');
+  assert.equal(enviados.filter((x) => x.t === 'il.snap').at(-1).f, 599);
+  assert.equal(subir(2, 629), false, 'ya no hace falta');
+  // si entretanto la que subía se desvió (pide el estado), lo que venía en camino no vale
+  ir(2400); m('il.snap', c, { partida: sala.partida });
+  const s = sala.sube.s, antes = piden();
+  m('il.snap', { userId: s + 1, ws: { open: true } }, { partida: sala.partida });
+  assert.equal(piden(), antes + 1);
+  assert.equal(subir(s + 1, 2000), false);
+});
 
 test('nivel de la CPU: lo elige el anfitrión en la sala y llega a todas en il.start', () => {
   const s = salaDeDos();
