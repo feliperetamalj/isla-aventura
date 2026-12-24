@@ -27,7 +27,9 @@ export function crearRobot(entrada, n, semilla, cuadro) {
       return;
     }
     for (const b of c.botones) if (cada(b, f, 8, 45)) as.toque(BOTON[b]);
-    if (c.palanca === 'cruz' && cada('cruz', f, 10, 50)) sostener(CRUZ[entre(0, 4)], f, entre(4, 40));
+    // en el laberinto (mg415) va derecho por tramos largos, una flecha a la vez: a tirones cortos no sale nadie y el juego espera a que alguien salga
+    const tramo = min.mg === 415;
+    if (c.palanca === 'cruz' && !(tramo && CRUZ.some((k) => puestas.has(k))) && cada('cruz', f, 10, 50)) sostener(CRUZ[entre(0, 4)], f, tramo ? entre(30, 200) : entre(4, 40));
     if (c.agitar && cada('Space', f, 20, 80)) sostener('Space', f, entre(10, 60));
     if (c.palanca === 'inclinar' && cada('inc', f, 20, 70)) sostener(['KeyA', 'KeyD', 'KeyW', 'KeyS'][entre(0, 4)], f, entre(10, 60));
     if (c.palanca === 'girar' && cada('gir', f, 20, 70)) sostener(['KeyQ', 'KeyE'][entre(0, 2)], f, entre(10, 60));
