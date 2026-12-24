@@ -63,14 +63,48 @@ test('un 409 congela los envíos de esta pantalla: no adopta la revisión nueva 
   assert.equal(g.rev, 7, 'no adoptó la revisión nueva');
 });
 
-test('otros errores del POST avisan pero no congelan: el siguiente punto de guardado reintenta con la misma revisión', async () => {
+test('un corte pasajero del POST se reintenta solo, sin avisar', async () => {
   const s = servidor({ rev: 3, datos: b64('x') });
-  let falla = true; const avisos = [];
-  const api = { ...s.api, guardarIsla: async (b, d) => { if (falla) { falla = false; throw { status: 500 }; } return s.api.guardarIsla(b, d); } };
+  let fallas = 2; const avisos = [];
+  const api = { ...s.api, guardarIsla: async (b, d) => { if (fallas-- > 0) throw fallas ? new TypeError('red') : { status: 502 }; return s.api.guardarIsla(b, d); } };
   const g = crearGuardado({ api, esperar: sinEspera, aviso: (t) => avisos.push(t) });
   await g.cargar();
-  await g.guardar(new Uint8Array([1])); await g.guardar(new Uint8Array([2]));
+  await g.guardar(new Uint8Array([1]));
+  assert.deepEqual(avisos, []);
+  assert.deepEqual([s.rev, s.datos], [4, btoa('\x01')]);
+});
+
+test('si el corte dura más que los reintentos avisa pero no congela: el siguiente guardado parte de la misma revisión', async () => {
+  const s = servidor({ rev: 3, datos: b64('x') });
+  let caido = true; const avisos = [];
+  const api = { ...s.api, guardarIsla: async (b, d) => { if (caido) throw { status: 500 }; return s.api.guardarIsla(b, d); } };
+  const g = crearGuardado({ api, esperar: sinEspera, aviso: (t) => avisos.push(t) });
+  await g.cargar();
+  await g.guardar(new Uint8Array([1])); caido = false; await g.guardar(new Uint8Array([2]));
   assert.deepEqual(avisos, ['error']);
-  assert.deepEqual(s.llamadas, [3]);
-  assert.equal(s.rev, 4);
+  assert.deepEqual([s.llamadas, s.rev, s.datos], [[3], 4, btoa('\x02')]);
+});
+
+test('si el servidor guardó y solo se perdió la respuesta, el 409 del reintento no congela: era nuestro', async () => {
+  for (const cortes of [1, 4]) {   // 4 = se agotan los reintentos y lo descubre el guardado siguiente
+    const s = servidor({ rev: 3, datos: b64('x') });
+    let n = 0; const avisos = [];
+    const api = { ...s.api, guardarIsla: async (b, d) => { if (++n === 1) { await s.api.guardarIsla(b, d); throw new TypeError('red'); } if (n <= cortes) throw new TypeError('red'); return s.api.guardarIsla(b, d); } };
+    const g = crearGuardado({ api, esperar: sinEspera, aviso: (t) => avisos.push(t) });
+    await g.cargar();
+    await g.guardar(new Uint8Array([1])); await g.guardar(new Uint8Array([2]));
+    assert.equal(g.congelado, false);
+    assert.deepEqual([s.rev, s.datos, g.rev], [5, btoa('\x02'), 5], `${cortes} cortes`);
+    assert.deepEqual(avisos, cortes === 1 ? [] : ['error']);
+  }
+});
+
+test('con un envío dudoso, un 409 por lo que guardó OTRA pantalla sí congela', async () => {
+  const s = servidor({ rev: 3, datos: b64('x') });
+  let n = 0; const avisos = [];
+  const api = { ...s.api, guardarIsla: async (b, d) => { if (++n === 1) { s.rev++; s.datos = b64('otra pantalla'); throw new TypeError('red'); } return s.api.guardarIsla(b, d); } };
+  const g = crearGuardado({ api, esperar: sinEspera, aviso: (t) => avisos.push(t) });
+  await g.cargar();
+  await g.guardar(new Uint8Array([1]));
+  assert.deepEqual([g.congelado, s.datos, avisos], [true, b64('otra pantalla'), ['desfasado']]);
 });

@@ -6,6 +6,7 @@
 //     NIVEL=2 · DISCO=~/WiiPartyRE/disc · TABLA=~/wsr-assets-isla/input/minijuegos.json · TRAS=12000 (cuadros después del resultado)
 //     SALIDA=<carpeta>: ahí queda el estado (zlib) de cada punto y de cada traba: h<personas>-s<semilla>.estado; si existe, SIGUE desde él
 //     SEGUNDOS=s: al pasar s segundos, guarda en el próximo punto (solo en el tablero) y sale con 3 → repetir el mismo comando para seguir
+//     DIBUJAR=1: arma también el dibujo (sin DIBUJAR la partida es la misma y va mucho más rápido)
 //   Salidas: 0 terminó · 1 no terminó en el máximo · 3 cortada por tiempo · 4 traba o caída
 // El robot se resiembra en cada punto (semilla + cuadro), así que seguir desde un punto da la misma partida que correrla de una vez.
 import fs from 'node:fs';
@@ -93,14 +94,14 @@ function guardados(d = nand) {
 const t0 = performance.now(), seg = () => (performance.now() - t0) / 1000, minijuegos = new Map();
 let escena = null, desde = sim.cuadroActual, marca = '', fin = null, cuadrosFin = 0, ultimoPunto = sim.cuadroActual;
 const salir = (codigo, texto) => {
-  log(`${texto} · cuadro ${sim.cuadroActual} · ${seg().toFixed(0)} s · memoria ${(M.HEAPU8.length / 1048576).toFixed(0)} MB, proceso ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB · guardado ${guardados().join(', ') || 'no'}`);
+  log(`${texto} · cuadro ${sim.cuadroActual} · huella ${sim.huella().toString(16)} · ${seg().toFixed(0)} s · memoria ${(M.HEAPU8.length / 1048576).toFixed(0)} MB, proceso ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB · guardado ${guardados().join(', ') || 'no'}`);
   log(`minijuegos: ${[...minijuegos].map(([k, v]) => `${k} ${v.join('/')}`).join(' · ') || 'ninguno'}`);
   process.exit(codigo);
 };
 while (sim.cuadroActual < MAX) {
   const f = sim.cuadroActual, t = (f * 1000) / 60;
   for (let n = 0; n < H; n++) robots[n](f, escena);
-  try { sim.cuadro([0, 1, 2, 3].map((n) => (n < H ? entrada.paquete(n + 1, f, t) : null))); }
+  try { sim.cuadro([0, 1, 2, 3].map((n) => (n < H ? entrada.paquete(n + 1, f, t) : null)), !process.env.DIBUJAR); }
   catch (e) { salir(4, `CAÍDA en ${escena} (${avance()}): ${String(e?.stack ?? e).slice(0, 1200)}`); }
   for (const ev of vigilar()) {
     if (ev.tipo === 'escena') {
@@ -123,7 +124,7 @@ while (sim.cuadroActual < MAX) {
     ultimoPunto = sim.cuadroActual;
     comprimir(archivo);
     resembrar();
-    log(`punto en ${ultimoPunto} · ${avance()} · ${seg().toFixed(0)} s · proceso ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB`);
+    log(`punto en ${ultimoPunto} · huella ${sim.huella().toString(16)} · ${avance()} · ${seg().toFixed(0)} s · proceso ${(process.memoryUsage().rss / 1048576).toFixed(0)} MB`);
     if (seg() > SEGUNDOS) salir(3, 'cortada por tiempo');
   }
 }
