@@ -55,7 +55,8 @@ const CSS = `
 .isla-tactil .it-cursor{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 2px rgba(0,0,0,.35);pointer-events:none}
 @media (prefers-reduced-motion:reduce){.isla-tactil *{transition-duration:1ms!important}}`;
 
-export function montarTactil({ host, entrada, asiento, doc = globalThis.document }) {
+// area() = el rectángulo donde se ve el juego: el lienzo 16:9 va centrado y en un celular apaisado es más angosto que `host`
+export function montarTactil({ host, entrada, asiento, area = () => host.getBoundingClientRect(), doc = globalThis.document }) {
   if (!doc.getElementById('isla-tactil-css')) { const st = doc.createElement('style'); st.id = 'isla-tactil-css'; st.textContent = CSS; doc.head.append(st); }
   const el = (tag, cls, txt = '') => { const e = doc.createElement(tag); e.className = cls; if (txt) e.textContent = txt; return e; };
   const raiz = el('div', 'isla-tactil'), pal = el('div', 'it-palanca'), pomo = el('i', ''), cursor = el('div', 'it-cursor');
@@ -97,7 +98,7 @@ export function montarTactil({ host, entrada, asiento, doc = globalThis.document
   // en los minijuegos de solo agitar, tocar o deslizar en cualquier parte de la pantalla también agita (una sacudida por toque o por tramo)
   let soloAgitar = false, dedoAg = null, desdeAg = null;
   const agitaToque = (e) => { asiento.sacudir(); vibrar(8); desdeAg = [e.clientX, e.clientY]; };
-  const mira = (e) => { const [x, y] = punteroDe(e.clientX, e.clientY, host.getBoundingClientRect()); asiento.puntero(x, y); const r = host.getBoundingClientRect(); cursor.hidden = false; cursor.style.left = `${e.clientX - r.left}px`; cursor.style.top = `${e.clientY - r.top}px`; };
+  const mira = (e) => { const [x, y] = punteroDe(e.clientX, e.clientY, area()); asiento.puntero(x, y); const r = host.getBoundingClientRect(); cursor.hidden = false; cursor.style.left = `${e.clientX - r.left}px`; cursor.style.top = `${e.clientY - r.top}px`; };
   const abajoMira = (e) => {
     if (e.target.closest?.('.it-palanca,.it-boton')) return;
     if (soloAgitar) { if (e.target === host || e.target.tagName === 'CANVAS' || raiz.contains(e.target)) { dedoAg = e.pointerId; agitaToque(e); } return; }   // no los menús encima

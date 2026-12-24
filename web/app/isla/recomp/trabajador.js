@@ -180,6 +180,8 @@ const acciones = {
     precarga = precargas;
     if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     if (diagnostico) diag = nuevoDiag();
+    // iOS puede quitar el contexto con la página en segundo plano: el juego no sabe rehacer sus texturas y quedaría en negro sin explicación
+    if (!info) canvas?.addEventListener('webglcontextlost', () => postMessage({ sinGraficos: true }));
     // el runtime crea su contexto al primer dibujo (video_web.cpp): se envuelve al nacer, con sus mismos atributos
     const original = canvas?.getContext;
     if (original && diagnostico) {

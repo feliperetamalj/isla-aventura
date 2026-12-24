@@ -46,6 +46,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   que la carga. La pantalla decide si el juego está entre turnos antes de ofrecerla.
 - **Corte**: el asiento queda quieto (su último paquete sin botones, acelerómetro en 0 y sin la bandera de movimiento: el Wii Remote
   emulado pone su reposo, `wiimote.cpp`; el puntero queda donde estaba) y tiene **60 s** para volver (`il.snap`); si no, abandono.
+  Quien vuelve después (o tras un reinicio del servidor) recibe `il.fin {motivo: 'fuera'}` y la pantalla se lo dice. Con el celular fuera
+  del navegador sin que se corte el WebSocket (4 y 20 s, también con el reloj monótono detenido) la partida sigue al volver, sin desvíos.
 - **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` → todas las pantallas llaman `sim.cpu(s)` en ese mismo cuadro.
   El quieto y el relevo van **después del último registro ya repartido** del asiento (si no, uno futuro, p. ej. A + 3,5 g, reactivaba
   el canal; isla-re-astra 22-12 18:05). La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`. Quien se va pierde: la
@@ -71,7 +73,7 @@ Servidor → cliente: `il.state {sala}`, `il.pings`, `il.salas {salas, mia}`, `i
 holgura, cada, humanos, nivel, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
 `il.in {partida, s, d}`, `il.mov {partida, de, a}`, `il.cf {partida, f, a, l}`, `il.desvio {partida, f}`, `il.sube {partida}`,
 `il.snap {partida, f, regs, a, startsAt, pausa}`, `il.espera | il.vuelve | il.sale {partida, s}`, `il.pausa {partida, f, motivo} | {votos, quiere}`,
-`il.sigue {partida, startsAt}`, `il.fin {partida, motivo: 'fin'|'abandono', resultado}`. `WSR_ISLA_RED=0` lo apaga.
+`il.sigue {partida, startsAt}`, `il.fin {partida, motivo: 'fin'|'abandono'|'fuera', resultado}`. `WSR_ISLA_RED=0` lo apaga.
 
 ## Para la presentación
 ```js

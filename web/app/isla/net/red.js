@@ -50,7 +50,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
   const cola = [], porComparar = [], pendientes = [], enEspera = [];
   const send = (m) => { if (ws.state === 'open') ws.send(m); };
-  const pedirSnap = () => { const t = now(); if (t - snapAt < SNAP_CADA_MS) return; snapAt = t; send({ t: 'il.snap', partida: partidaId }); };
+  const pedirSnap = () => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; send({ t: 'il.snap', partida: partidaId }); };
   // reloj: igual que tanques/net/br/red.js (cotas seguras con il.cf: f + holgura y l)
   const H = start.holgura ?? 8, altos = [], bajos = [], minimos = [];
   let ajuste = 0, ignorar = 0;
@@ -190,7 +190,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     ws.on('il.espera', (m) => { if (m.partida === partidaId) emit('aviso', { tipo: 'espera', s: m.s }); }),
     ws.on('il.vuelve', (m) => { if (m.partida === partidaId) emit('aviso', { tipo: 'vuelve', s: m.s }); }),
     ws.on('il.sale', (m) => { if (m.partida === partidaId) { if (m.s === yo) soyCpu = true; emit('aviso', { tipo: 'sale', s: m.s }); } }),
-    ws.on('il.fin', (m) => { if (m.partida === partidaId) { dbg.fin = m; emit('fin', m); } }),
+    ws.on('il.fin', (m) => { if (m.partida === partidaId && !dbg.fin) { dbg.fin = m; emit('fin', m); } }),
   ];
   if (reanudar) pedirSnap();
 

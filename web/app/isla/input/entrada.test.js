@@ -357,3 +357,14 @@ test('vertical con inclinar (mg416): inclinar hacia el lado gira la muñeca; si 
   a.girar(1);
   assert.ok(Math.abs(a.muestra(2, T0).accel[0] - Math.sin(Math.PI / 3)) < 1e-9);
 });
+
+test('soltar() suelta también lo que sostenía el celular (se levantó durante la pausa o al desconectarse)', () => {
+  const e = crearEntradaIsla(), a = e.asiento(1);
+  a.rm({ t: 'rm', k: 'btn', b: 'TWO', down: true }, T0);
+  assert.equal(e.muestra(1, 0, T0 + 1000).buttons, BIT.TWO);
+  e.soltarTodo();
+  assert.equal(e.muestra(1, 1, T0 + 1016).buttons, 0);
+  a.rm({ t: 'rm', k: 'btn', b: 'TWO', down: true }, T0 + 1020);
+  a.soltar();   // con el botón todavía en la cola
+  assert.equal(e.muestra(1, 2, T0 + 2032).buttons, 0);
+});

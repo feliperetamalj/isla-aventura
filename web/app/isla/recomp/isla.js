@@ -29,9 +29,13 @@ export async function crearIsla({
   alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
   arranque = null,                // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva}: entra directo al tablero de Isla (ESTADO-WASM § 4)
   alEvento = () => {},             // {tipo:'error'|'nueva'|'fin', …}
+  senal = null,                   // AbortSignal: corta el trabajador aunque todavía esté cargando (salir de la pantalla de carga)
 } = {}) {
+  if (senal?.aborted) throw new Error('cancelado');
   const trabajador = new Worker(new URL('./trabajador.js', import.meta.url), { type: 'module' });
   const pendientes = new Map();
+  const sinGraficos = () => alEvento({ tipo: 'error', error: 'El navegador cerró los gráficos del juego (pasa al dejarlo mucho rato en segundo plano). Vuelve a entrar.' });
+  senal?.addEventListener('abort', () => trabajador.terminate());
   let siguiente = 0;
   let gl = null, reproductor = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
@@ -39,6 +43,7 @@ export async function crearIsla({
   const D0 = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, disco: 0, discoKB: 0, discoMs: 0 });
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
+    if (data.sinGraficos) { sinGraficos(); return; }
     const t = diagnostico ? performance.now() : 0;
     if (data.grabacion) {   // plan B: el cuadro grabado se dibuja aquí, en la misma tarea en que se lee la captura
       reproductor.ejecutar(data.grabacion);
@@ -57,7 +62,11 @@ export async function crearIsla({
     if (data.ok) p.resolver(data);
     else p.fallar(new Error(data.error));
   };
-  trabajador.onerror = (e) => alEvento({ tipo: 'error', error: e.message });
+  trabajador.onerror = (e) => {   // lo que estaba en vuelo ya no va a contestar: quien espera se entera
+    alEvento({ tipo: 'error', error: e.message });
+    for (const p of pendientes.values()) p.fallar(new Error(e.message));
+    pendientes.clear();
+  };
   const llamar = (tipo, datos = {}, transferir = []) => new Promise((resolver, fallar) => {
     const id = ++siguiente;
     pendientes.set(id, { resolver, fallar, t: diagnostico ? performance.now() : 0 });
@@ -66,9 +75,10 @@ export async function crearIsla({
 
   const forzado = new URLSearchParams(location.search).get('isla') === 'dibujo-pagina';
   const t0 = performance.now();
+  const bajar = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`no se pudo bajar el juego (error ${r.status})`); return r.json(); });
   const [lista, rels, enTrabajador, precargas] = await Promise.all([
-    fetch(disco + 'manifiesto.json').then((r) => r.json()),
-    fetch(base + 'rel/lista.json').then((r) => r.json()),
+    bajar(disco + 'manifiesto.json'),
+    bajar(base + 'rel/lista.json'),
     canvas && dibujo === 'auto' && !forzado ? webgl2EnTrabajador().then((ok) => { fijo.deteccion = performance.now() - t0; return ok; }) : false,
     fetch(disco + 'precarga.json').then((r) => (r.ok ? r.json() : null), () => null).catch(() => null),   // opcional: precarga por escena
   ]);
@@ -80,6 +90,7 @@ export async function crearIsla({
   if (modo === 'pagina') {   // los mismos atributos que video_web.cpp
     gl = canvas.getContext('webgl2', { alpha: false, depth: false, stencil: false, antialias: false, preserveDrawingBuffer: false,
       powerPreference: 'high-performance' });
+    canvas.addEventListener('webglcontextlost', sinGraficos);
     if (gl) { reproductor = crearReproductor(gl); info = infoContexto(gl); }
     else alEvento({ tipo: 'error', error: 'este navegador no tiene WebGL2: el juego corre sin imagen' });
   }
@@ -90,7 +101,7 @@ export async function crearIsla({
   const pares = Object.entries(archivos).map(([ruta, bytes]) => [ruta, new Uint8Array(bytes).slice().buffer]);
   const inicio = await llamar('iniciar', { base: abs(base), disco: abs(disco), lista, rels, env: envFinal, canvas: lienzo, info, sesion: sesion && abs(sesion),
     archivos: pares, diagnostico, precargas, arranque }, [...(lienzo ? [lienzo] : []), ...pares.map(([, b]) => b)]);
-  const salida = sonido ? await crearSalida({ contexto: sonido }) : null;
+  const salida = sonido ? await crearSalida({ contexto: sonido }).catch((e) => { console.warn('isla: sin sonido', e); return null; }) : null;   // sin sonido se puede jugar
 
   const entradas = [null, null, null, null];
   const aceles = [null, null, null, null];

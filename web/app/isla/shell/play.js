@@ -31,17 +31,20 @@ export function renderIslaPlay(app, params = {}) {
   if (!asientos.length) { queueMicrotask(() => app.go('islaPrep', {}, { replace: true })); return { el: h('main.screen.wii-bg') }; }
   const P = getPairing(app);
   const entrada = crearEntradaIsla({ asientos: 4 });
-  const offs = [];
+  const offs = [], salida = new AbortController();
   let isla = null, simulado = true, pausa = null, destroyed = false, raf = 0, cuadro = 0, listo = false;
 
   const nuevoLienzo = () => h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
   let canvas = nuevoLienzo();
   const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: 'Tira los dados y llega a la cima de la isla.' });
+  // la carga puede tardar (o no terminar con mala red): siempre hay cómo salir
+  loading.append(h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-cancelar': '', style: { position: 'absolute', zIndex: 1, left: 'max(10px, env(safe-area-inset-left))', top: 'max(10px, env(safe-area-inset-top))' }, onclick: () => app.go('isla') }, 'Cancelar'));
+  let tapada = true;   // la pantalla de carga o la del error cubre el juego
   const chip = h('span.badge', { 'data-isla-simulado': '', hidden: true, style: { position: 'absolute', left: '10px', top: '10px', zIndex: 6 } }, 'En construcción · simulador de pruebas');
   // Aviso honesto mientras el juego esté en pruebas (encargo de isla-opus 20:48): qué falta
   const aviso = h('div', { 'data-isla-aviso': '', hidden: true, role: 'note', style: { position: 'absolute', left: '50%', top: '10px', transform: 'translateX(-50%)', zIndex: 7, maxWidth: 'min(560px, 90%)',
-    background: 'rgba(255,255,255,.94)', color: '#12384f', borderRadius: '14px', padding: '8px 14px', fontWeight: 700, fontSize: '.85rem', textAlign: 'center', boxShadow: '0 4px 14px rgba(0,0,0,.25)' } },
-    'En pruebas: puede fallar. Todavía falta: partidas en línea, revisar todos los minijuegos y afinar el rendimiento en celulares.');
+    background: 'rgba(255,255,255,.94)', color: '#12384f', borderRadius: '14px', padding: '8px 14px', fontWeight: 700, fontSize: '.85rem', textAlign: 'center', boxShadow: '0 4px 14px rgba(0,0,0,.25)', pointerEvents: 'none' } },
+    'En pruebas: puede fallar. Todavía falta: revisar todos los minijuegos y afinar el rendimiento en celulares.');
   const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 11px/1.35 monospace', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '2px 6px', borderRadius: '6px', whiteSpace: 'pre', pointerEvents: 'none' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
@@ -55,7 +58,9 @@ export function renderIslaPlay(app, params = {}) {
     h('p', 'Gira el celular para jugar'));
   const btnPausa = h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-pausa': '', 'aria-label': 'Pausa', title: 'Pausa (Esc o P)', hidden: true,
     style: { position: 'absolute', top: '10px', right: '10px', zIndex: 6, minWidth: '40px', opacity: '0.85' }, onpointerdown: (e) => e.stopPropagation(), onclick: () => alternarPausa() }, 'II');
-  const el = h('main.screen', { 'data-isla': 'juego', style: { position: 'relative', height: '100%', background: '#000', overflow: 'hidden' } }, canvas, chip, aviso, cargando, red, btnPausa, girar, fps, loading);
+  // .play (como los demás juegos): la esquina «Conectar» del sitio se esconde, que en el celular tapaba «Comenzar» y el botón A. El engranaje queda solo en la pausa
+  const sinEngranaje = h('style', 'html:has([data-isla="juego"]):not(:has([data-isla="juego"] [data-pausa-menu])) :is(.ajustes-btn,.ajustes-panel){display:none}');
+  const el = h('main.screen.play', { 'data-isla': 'juego', 'aria-label': 'Isla Aventura', style: { overflow: 'hidden' } }, sinEngranaje, canvas, chip, aviso, cargando, red, btnPausa, girar, fps, loading);
   sound.stopBgm(0.6);
 
   // el juego dibuja en 16:9: el lienzo va centrado en la mayor caja de esa forma
@@ -81,6 +86,16 @@ export function renderIslaPlay(app, params = {}) {
   const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui(asientos.indexOf(a) + 1) }); };
   offs.push(entrada.alCambiar(enviarUi), app.ws.on('pair.joined', (m) => celulares.some((a) => a.slot === m.slot) && enviarUi()));
 
+  // se fue un control (celular bloqueado, mando sin pila): se suelta lo que tenía apretado y la partida local espera en pausa
+  offs.push(app.ws.on('pair.left', (m) => {
+    const i = asientos.findIndex((a) => a.humano && a.slot === m.slot && /^(celular|wiimote|gamepad)$/.test(a.control));
+    if (i < 0 || !listo) return;
+    entrada.asiento(i + 1).soltar();
+    const t = `Se desconectó el control del Jugador ${i + 1}. ${asientos[i].control === 'celular' ? 'Vuelve a abrir la página en el celular: se reconecta solo.' : 'Enciéndelo con cualquier botón: se reconecta solo.'}`;
+    app.toast?.(t, { timeout: 6000 });
+    if (!enLinea && !tapada) abrirMenu(t);
+  }));
+
   // ---- los controles de cada persona entran por su asiento (1–4); los puestos del shell llegan en `slot`. Se conectan cuando el motor está listo
   // (con «En construcción» no hay nada que controlar: ni la palanca táctil ni el teclado)
   function conectarControles() {
@@ -98,17 +113,18 @@ export function renderIslaPlay(app, params = {}) {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
       // + y HOME son del sitio (onRemote): el + que cierra el menú no debe abrir además la pausa propia del juego
-      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
+      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !recienCerrada && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
       else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
       else if (a.control === 'teclado') teclas.push(as);
-      else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as }); offs.push(() => t.destroy?.()); }
+      else if (a.control === 'tactil') { const t = montarTactil({ host: el, entrada, asiento: as, area: () => canvas.getBoundingClientRect() }); offs.push(() => t.destroy?.()); }
     });
     // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
     const tecla = (e, abajo) => { if (pausa || /^(Escape|p|P)$/.test(e.key)) return; for (const as of teclas) if (as.tecla(e.code, abajo)) e.preventDefault(); };
     const kd = (e) => tecla(e, true), ku = (e) => tecla(e, false);
     if (teclas.length) {
-      addEventListener('keydown', kd); addEventListener('keyup', ku);
-      offs.push(() => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); });
+      const suelta = () => { for (const as of teclas) as.soltar(); };   // al cambiar de ventana el keyup no llega: la tecla quedaba apretada
+      addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('blur', suelta);
+      offs.push(() => { removeEventListener('keydown', kd); removeEventListener('keyup', ku); removeEventListener('blur', suelta); });
       const mover = (e) => { const r = canvas.getBoundingClientRect(); for (const as of teclas) as.puntero(...punteroDe(e.clientX, e.clientY, r)); };
       canvas.addEventListener('pointermove', mover);
       canvas.addEventListener('pointerleave', () => { for (const as of teclas) as.puntero(null); });
@@ -120,7 +136,8 @@ export function renderIslaPlay(app, params = {}) {
   }
 
   // ---- pausa del sitio (+, HOME, Esc o P); el juego no avanza mientras el menú está abierto
-  const cerrarMenu = () => { pausa?.destroy(); pausa = null; if (enLinea) isla?.pausa?.(false); };
+  let recienCerrada = false;   // el botón que cierra el menú (A en «Continuar», B) llega después a los controles en el mismo mensaje: no es del juego
+  const cerrarMenu = () => { pausa?.destroy(); pausa = null; recienCerrada = true; setTimeout(() => { recienCerrada = false; }); if (enLinea) isla?.pausa?.(false); };
   // «Salir» como en la Wii (menú HOME): sin forzar un guardado, con el mismo aviso. Con el simulador de pruebas no hay nada que perder.
   async function salir() {
     if (!simulado || enLinea) {
@@ -155,18 +172,18 @@ export function renderIslaPlay(app, params = {}) {
   // fin de la partida en línea: resultado del servidor y salir
   function finEnLinea(m) {
     if (pausa) cerrarMenu();
-    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => app.go('islaOnline'), data: 'data-isla-salir' }] });
+    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : m?.motivo === 'fuera' ? 'Quedaste fuera: estuviste mucho rato sin conexión.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => app.go('islaOnline'), data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
-  function abrirMenu() {
+  function abrirMenu(nota = null) {
     if (pausa) return;
     entrada.soltarTodo();
     if (enLinea) isla?.pausa?.(true);
-    pausa = menuPausa({ titulo: 'Pausa', app, nota: enLinea ? 'La partida sigue mientras tanto (es en línea).' : simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.', items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
+    pausa = menuPausa({ titulo: 'Pausa', app, nota: nota ?? (enLinea ? 'La partida sigue mientras tanto (es en línea).' : simulado ? 'Simulador de pruebas: el juego todavía no corre aquí.' : 'En pruebas: puede fallar.'), items: [{ texto: 'Continuar', onclick: cerrarMenu, data: 'data-isla-continuar' },
       { texto: textoSalir(app), onclick: salir, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
-  function alternarPausa() { if (listo) (pausa ? cerrarMenu : abrirMenu)(); }
+  function alternarPausa() { if (listo && !tapada) (pausa ? cerrarMenu : abrirMenu)(); }
 
   // ---- el bucle: 60 cuadros por segundo con paso fijo; si el juego espera un archivo no avanza el reloj
   const alEvento = (ev) => {
@@ -178,7 +195,7 @@ export function renderIslaPlay(app, params = {}) {
       // terminó la partida (o se salió por la pausa del juego) y el juego volvió al menú de Wii Party: aquí solo hay Isla (MAPA § 6.2, SceneStack_Pop tras el
       // diálogo final). El guardado ya se escribió antes de ese diálogo. En línea la sala cierra antes, en los resultados.
       else if (escena === 'menu' && tableroVisto && !enLinea) { app.go('isla'); return; }
-      if (hechoArranque && escena === 'mr001') { hechoArranque = false; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
+      if (hechoArranque && escena === 'mr001') { hechoArranque = false; alVencer = null; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
       if (escena !== 'mr001') partidaNueva();
       entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), rolesPorAsiento(ev.roles, orden) ?? 0, escena === 'inst');
     }
@@ -217,9 +234,14 @@ export function renderIslaPlay(app, params = {}) {
     ms.length = 0; ultimoFps = ahora; Object.assign(R, { ticks: 0, ocupados: 0, recup: 0, perdido: 0, saltados: 0 });
   }
   // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
+  // en pausa o con «Gira el celular» encima no se avanza; en línea el tiempo es el del servidor: el menú no detiene la partida
+  const detenido = () => (!!pausa || !girar.hidden) && !enLinea;
+  let tAntes = null;
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
-    const congelado = pausa && !enLinea;   // en línea el tiempo es el del servidor: el menú no detiene la partida
+    const congelado = detenido();
+    const dt = Math.min(250, t - (tAntes ?? t)); tAntes = t;
+    if (alVencer && !congelado && (plazo -= dt) <= 0) { const f = alVencer; alVencer = null; f(); }
     const botado = reloj.marca(t, { congelado: congelado || !isla });
     if (fps) { R.ticks++; R.perdido += botado; if (ocupado) R.ocupados++; }
     if (congelado || !isla || ocupado) return;
@@ -227,7 +249,7 @@ export function renderIslaPlay(app, params = {}) {
     reloj.empezar();
     let corridos = 0;
     try {
-      while (!(pausa && !enLinea) && !destroyed && reloj.tomar()) {
+      while (isla && !detenido() && !destroyed && reloj.tomar()) {
         if (fps && ++corridos === 2) R.recup++;
         const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
         for (let c = 0; c < 4; c++) {   // canal c del juego ← asiento orden[c]
@@ -259,18 +281,22 @@ export function renderIslaPlay(app, params = {}) {
   // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se juega con el juego normal). Sin soporte en la build: se destapa como siempre.
   // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001) y su primer dibujo. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
   let esperaArranque = null, hechoArranque = false, tableroVisto = false;
-  const quitarCarga = () => { clearTimeout(esperaArranque); esperaArranque = null; loading.remove(); };
+  // plazos del arranque en tiempo de juego corrido: con el celular bloqueado o en otra app el juego no avanza y el plazo tampoco
+  let plazo = 0, alVencer = null;
+  const esperar = (ms, f) => { plazo = ms; alVencer = f; };
+  const quitarCarga = () => { clearTimeout(esperaArranque); esperaArranque = null; alVencer = null; tapada = false; loading.remove(); };
   function alArranque(estado) {
-    if (destroyed || !esperaArranque && !loading.isConnected) return;
+    if (destroyed || !alVencer && !esperaArranque && !loading.isConnected) return;
     // El estado 2 llega ~55 cuadros de juego antes del tablero: a 9–16 cuadros/s (celular lento) un plazo fijo destapaba la pantalla antes de tiempo (isla-astra 14:09). Se destapa
     // con la escena mr001; el plazo (40 s) es solo un seguro: si el juego no llega al tablero, error con Volver (nunca el menú de Wii Party).
-    if (estado === 2) { hechoArranque = true; clearTimeout(esperaArranque); esperaArranque = tableroVisto ? setTimeout(quitarCarga, 600) : setTimeout(() => alArranque(6), 40000); }
+    if (estado === 2) { hechoArranque = true; clearTimeout(esperaArranque); if (tableroVisto) { alVencer = null; esperaArranque = setTimeout(quitarCarga, 600); } else esperar(40000, () => alArranque(6)); }
     else if (estado === 6) fallo(new Error('Isla Aventura no llegó al tablero a tiempo.'));
     else if (estado >= 3) fallo(new Error(`No se pudo entrar directo a Isla Aventura (estado ${estado}).`));
   }
   let arrancado = 0;
   function fallo(err) {
-    if (destroyed) return;
+    if (destroyed || loading.querySelector('[data-isla-error]')) return;   // el primer error es la causa; los que siguen son su eco
+    clearTimeout(esperaArranque); esperaArranque = null; alVencer = null; tapada = true;
     cancelAnimationFrame(raf); raf = 0; listo = false; btnPausa.hidden = true;
     pausa?.destroy(); pausa = null; entrada.soltarTodo();
     try { isla?.cerrar(); } catch { /* ya cerrado */ }
@@ -289,9 +315,9 @@ export function renderIslaPlay(app, params = {}) {
       // En línea (isla-astra 13:16): las cuatro pantallas piden lo MISMO (personas primero y los mismos Mii por il.start, nivel común, máximo base, alta sobre la NAND
       // canónica vacía de la sala: sin guardado de cuenta). Una pantalla que se reincorpora con un estado exportado ya trae el arranque hecho: no se pide.
       const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
-      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
+      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1 });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
-      if (destroyed) { motor.isla.cerrar(); return; }
+      if (destroyed || loading.querySelector('[data-isla-error]')) { motor.isla.cerrar(); return; }   // falló mientras cargaba (p. ej. sin WebGL2): el error se queda, no se destapa un juego sin imagen
       ({ isla, simulado } = motor);
       chip.hidden = !simulado;
       aviso.hidden = simulado;   // el simulador ya dice «En construcción»; el juego de verdad dice qué le falta
@@ -299,7 +325,7 @@ export function renderIslaPlay(app, params = {}) {
       btnPausa.hidden = false; listo = true;
       conectarControles();
       caja(); enviarUi();
-      if (arranque && motor.isla.arranque) esperaArranque = setTimeout(() => alArranque(5), 60000);   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
+      if (arranque && motor.isla.arranque) esperar(60000, () => alArranque(5));   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
       else quitarCarga();
       isla.diag?.(); ultimoFps = performance.now(); reloj.arrancar(ultimoFps); raf = requestAnimationFrame(tick);
     } catch (err) {
@@ -311,15 +337,17 @@ export function renderIslaPlay(app, params = {}) {
 
   return {
     el, remoteScreen: 'game', remoteData: entrada.ui(),
-    onKey: (e) => { if (!/^(Escape|p|P)$/.test(e.key)) return false; if (!e.repeat) alternarPausa(); return true; },
+    // cargando o con el error a la vista, Esc y B vuelven; con el error, A elige (navegación del shell)
+    onKey: (e) => { if (tapada || !/^(Escape|p|P)$/.test(e.key)) return false; if (!e.repeat) alternarPausa(); return true; },
     // + y HOME del celular o del Wii Remote pausan; con el menú abierto, A y la cruceta eligen (navegación del shell) y B o + vuelven
     onRemote: (m) => {
+      if (tapada) return !!loading.querySelector('[data-isla-cancelar]') && m.b !== 'B';   // cargando, solo B sale: una A de más no debe cancelar
       if (pausa) { if (m.b === 'B' || m.b === 'PLUS') { cerrarMenu(); return true; } return false; }
       if (m.b === 'PLUS' || m.b === 'HOME') alternarPausa();
       return true;
     },
     destroy() {
-      destroyed = true; clearTimeout(esperaArranque); cancelAnimationFrame(raf); ro.disconnect();
+      destroyed = true; salida.abort(); clearTimeout(esperaArranque); cancelAnimationFrame(raf); ro.disconnect();
       for (const off of offs) off?.();
       entrada.soltarTodo(); isla?.cerrar(); pausa?.destroy();
       try { screen.orientation?.unlock?.(); } catch { /* sin bloqueo */ }

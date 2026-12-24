@@ -20,8 +20,9 @@ import { crearRng } from '../../web/app/tanques/sim/rng.js';
 
 // n personas (el resto CPU); red = { ms, jitter, perdida (‰ de mensajes que se retransmiten), desfase, tirones };
 // corte = [ms, duración] de la pantalla 1; abandono = ms en que la pantalla n−1 sale; pausa = [ms, duración] (la pide el anfitrión);
-// carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1
-export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
+// congela = [ms, duración, reloj parado] de la pantalla 1 (iPhone fuera de Safari: no corre nada, lo que llega espera; bloqueado, el reloj
+// monótono tampoco avanza); carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1
+export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -42,8 +43,9 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
   for (let k = 0; k < n; k++) {
     const id = 100 + k;
     db.prepare('INSERT INTO players (user_id, username, first_seen) VALUES (?, ?, ?)').run(id, `u${id}`, '2026-12-22');
-    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, errores: [], avisos: [] };
-    const emitir = (tipo, m) => (p.on.get(tipo) ?? []).forEach((fn) => fn(m));
+    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, finales: [], errores: [], avisos: [] };
+    const emitir = (tipo, m) => (p.congelada ? p.congelada.push([tipo, m]) : (p.on.get(tipo) ?? []).forEach((fn) => fn(m)));
+    p.descongelar = () => { const xs = p.congelada; p.congelada = null; for (const x of xs) emitir(...x); };
     p.nuevaConn = () => { const c = { userId: id, username: `u${id}`, ws: { open: true }, recibir: (m) => { p.libreBaj = Math.max(p.libreBaj, t + retraso(p)); entregar(p.libreBaj, () => { if (p.conn === c && c.ws.open) emitir(m.t, m); }); } }; return c; };
     p.conn = p.nuevaConn();
     p.cortar = () => { p.conn.ws.open = false; p.ws.state = 'closed'; emitir('_close', {}); hooks.close.forEach((fn) => fn(p.conn)); };
@@ -109,6 +111,7 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
         Object.assign(p, { paso: () => p.red.paso(), pausa: (q) => p.red.pausa(q), salir: () => p.red.salir() });
       }
       p.red.on('aviso', (a) => p.avisos.push(a.tipo));
+      p.red.on('fin', (m) => p.finales.push(m.motivo));
       p.yo = yo; p.proximo = t;
       // desvío: el simulador de la pantalla 1 se equivoca en un cuadro (como un motor que calcula distinto): sale igual en cada rollback
       if (desvio && p.k === K) { const s = p.sim, cuadro = s.cuadro; s.cuadro = (e, r) => { cuadro(e, r); if (s.cuadroActual === Math.round(desvio / DT)) { const x = s.guardar(); x[9] += 5; s.restaurar(x); } }; }
@@ -124,16 +127,18 @@ export async function partidaVirtual({ n = 4, semilla = 1, ms = 40, jitter = 10,
   let ultimoTick = t;
   await correr(fin, () => {
     if (t - ultimoTick >= 16) { ultimoTick = t; isla.avanzar(sala.code); }
-    if (t % 100 === 0) for (const p of pantallas) if (!p.salio) p.temporizador?.();
+    if (t % 100 === 0) for (const p of pantallas) if (!p.salio && !p.congelada) p.temporizador?.();
     if (corte && t === en(corte[0])) { pantallas[K].cortar(); pantallas[K].salio = corte[1] > RECONEXION_MS; }
-    if (corte && t === en(corte[0]) + corte[1] && !pantallas[K].salio) pantallas[K].volver();
+    if (corte && t === en(corte[0]) + corte[1]) pantallas[K].volver();   // pasada la gracia también vuelve: tiene que enterarse de que quedó fuera
+    if (congela && t === en(congela[0])) pantallas[K].congelada = [];
+    if (congela && t === en(congela[0]) + congela[1]) { if (congela[2]) pantallas[K].salto -= congela[1]; pantallas[K].descongelar(); }
     if (abandono && t === en(abandono)) { const p = pantallas[n - 1]; p.salio = true; p.salir(); }
     // salto del reloj de pared del servidor (WSL lo corrige de golpe): las pantallas, con reloj monótono, quedan adelantadas
     if (salto && t === en(salto[0])) for (const p of pantallas) p.salto += salto[1];
     if (pausa && t === en(pausa[0])) A.pausa(true);
     if (pausa && t === en(pausa[0]) + pausa[1]) A.pausa(false);
     for (const p of pantallas) {
-      if (p.salio || t < p.proximo) continue;
+      if ((p.salio && p.ws.state !== 'open') || p.congelada || t < p.proximo) continue;
       if (tirones && azar(1000) < tirones) { p.proximo = t + 150 + azar(450); continue; }
       p.proximo = t + DT;
       p.paso();
@@ -153,6 +158,10 @@ const casos = [
   { nombre: 'corte sin vuelta (más de 60 s) → CPU', semilla: 9, corte: [5000, RECONEXION_MS + 5000], rondas: 6 },
   { nombre: 'desvío forzado → instantánea de la referencia', semilla: 11, ms: 50, jitter: 30, desvio: 9000 },
   { nombre: 'el reloj del servidor salta 1,2 s (WSL): las pantallas se recalibran', semilla: 13, ms: 100, jitter: 20, salto: [7000, 1200] },
+  { nombre: 'iPhone fuera de Safari 4 s (sin corte)', semilla: 19, ms: 60, jitter: 20, congela: [6000, 4000] },
+  { nombre: 'iPhone fuera de Safari 20 s (sin corte)', semilla: 21, ms: 60, jitter: 20, congela: [6000, 20_000], rondas: 6 },
+  { nombre: 'iPhone bloqueado 20 s: su reloj se detuvo', semilla: 23, ms: 60, jitter: 20, congela: [6000, 20_000, true], rondas: 6 },
+  { nombre: 'iPhone bloqueado 20 s con la red dentro del trabajador', semilla: 25, ms: 60, jitter: 20, puente: [1], congela: [6000, 20_000, true], rondas: 6 },
   { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
 ];
 const barrido = process.env.ISLA_RED_SEMILLAS?.split('-').map(Number);
@@ -187,6 +196,7 @@ for (const c of casos) {
     else assert.equal(srv.desvios, 0, `sin desvíos: ${msg()}`);
     if (c.corte && c.corte[1] < RECONEXION_MS) assert.ok(todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, 'quien vuelve carga una instantánea');
     if (c.corte && c.corte[1] > RECONEXION_MS) assert.ok(srv.cpu.has(todas[Math.min(1, todas.length - 1)].yo), 'tras la gracia la CPU toma el asiento');
+    if (c.corte && c.corte[1] > RECONEXION_MS) assert.deepEqual(todas[Math.min(1, todas.length - 1)].finales, ['fuera'], 'quien vuelve tarde se entera una vez de que quedó fuera');
     if (c.abandono) assert.ok(srv.cpu.has(todas[(c.n ?? 4) - 1].yo), 'la CPU toma el asiento de quien sale');
     if (c.pausa) assert.ok(pantallas.every((p) => p.red.dbg.pausas >= 1));
     if (c.carga) assert.ok(todas[Math.min(2, todas.length - 1)].red.dbg.cargas >= 1 && pantallas.every((p) => p.red.dbg.pausas >= 1), `todas esperan la carga: ${JSON.stringify(todas.map((p) => [p.k, p.red.dbg.cargas, p.red.dbg.pausas, p.avisos.filter((x) => x !== 'voto')]))}`);

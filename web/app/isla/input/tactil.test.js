@@ -49,3 +49,16 @@ test('soloAgitar: el botón grande «¡Agita!» (y tocar en cualquier parte) sol
   assert.equal(controlesCompletos(rol('lado', [], ['inclinar'])).soloAgitar, false);
   assert.equal(controlesCompletos(null).soloAgitar, false);
 });
+
+test('el dedo apunta sobre el lienzo del juego (16:9 centrado), no sobre toda la pantalla', async () => {
+  globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  const { montarTactil } = await import('./tactil.js');
+  const nodo = () => { const oy = {}; return { oy, style: { setProperty() {} }, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, append() {}, remove() {}, setAttribute() {}, contains: () => false,
+    addEventListener(t, f) { oy[t] = f; }, removeEventListener() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 932, height: 430 }) }; };
+  const host = nodo(), doc = { getElementById: () => ({}), createElement: nodo };
+  let punto = null;
+  const asiento = { minijuego: null, puntero(x, y) { punto = [x, y]; }, cruz() {}, inclinar() {}, girar() {}, boton() {}, agitar() {}, sacudir() {} };
+  montarTactil({ host, entrada: { alCambiar: () => () => {} }, asiento, doc, area: () => ({ left: 84, top: 0, width: 764, height: 430 }) });
+  host.oy.pointerdown({ target: {}, pointerId: 1, clientX: 848, clientY: 215 });
+  assert.deepEqual(punto, [1, 0], 'el borde derecho del lienzo es el borde derecho del juego');
+});

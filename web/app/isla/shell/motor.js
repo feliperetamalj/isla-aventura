@@ -64,17 +64,21 @@ export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => 
 export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.length) return alGuardar(bytes); } : null);
 
 /**
+ * senal: AbortSignal de la pantalla: al salir (también a media carga) se cortan el trabajador y el audio.
  * opciones: { canvas, guardado: Uint8Array|null, mii: Uint8Array, alGuardar(bytes), alEvento(ev), asientos: [{ humano }], simulador, semilla (la del il.start en línea) }
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
-export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null }) {
+export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, senal = null }) {
   if (!simulador && !quiereSimulador() && await hayWasm()) {
+    const corte = new AbortController(), sonido = contextoAudio();
+    corte.signal.addEventListener('abort', () => sonido?.close?.().catch(() => {}));   // cada partida abre su contexto y Safari permite pocos a la vez
+    if (senal?.aborted) corte.abort(); else senal?.addEventListener('abort', () => corte.abort());
     try {
       const { crearIsla } = await import('../recomp/isla.js');
       const archivos = { [NAND_MII]: mii, ...(guardado ? { [NAND_GUARDADO]: guardado } : {}) };
-      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido: contextoAudio(), archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
+      const isla = await crearIsla({ base: BASE, disco: DISCO, idioma: 'es', canvas, sonido, senal: corte.signal, archivos, alGuardar: soloConDatos(alGuardar), alEvento, ...(arranque ? { arranque } : {}) });
       return { isla, simulado: false };
-    } catch (e) { console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
+    } catch (e) { corte.abort(); console.warn('isla: el wasm no arrancó', e); throw new Error(`El juego no pudo arrancar en este navegador: ${e?.message ?? e}`); }   // nunca pantalla negra ni un simulador por sorpresa: la pantalla muestra el motivo
   }
   if (!simulador && !quiereSimulador()) throw Object.assign(new Error('El juego todavía no está en el sitio'), { sinJuego: true });
   return { isla: crearIslaSimulada({ canvas, humanos: asientos.map((a) => a.humano), alEvento, semilla }), simulado: true };

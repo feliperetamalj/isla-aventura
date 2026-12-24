@@ -351,7 +351,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   // estado (desvío propio, reconexión, recarga o atraso): la referencia sube uno nuevo
   hub.on('il.snap', (conn, msg = {}) => {
     const sala = byUser.get(conn.userId), me = sala && playerOf(sala, conn.userId);
-    if (!me || msg.partida !== sala.partida) return;
+    // volvió después de la gracia (o el servidor se reinició): ya no tiene asiento; sin esto la pantalla espera para siempre
+    if (!me || msg.partida !== sala.partida) { if (Number.isInteger(msg.partida)) hub.send(conn, { t: 'il.fin', partida: msg.partida, motivo: 'fuera', resultado: null }); return; }
     const volvio = me.conn !== conn;
     me.conn = conn;
     if (sala.status !== 'playing') {

@@ -130,7 +130,8 @@ export function crearAsiento(sala) {
     agitar(on) { agitar = Math.max(0, agitar + (on ? 1 : -1)); },
     sacudir() { pulsoAg = CUADROS_SACUDIDA; },   // un golpe suelto (un toque del botón «¡Agita!»)
     get agitando() { return agitar > 0 || pulsoAg > 0; },
-    soltar() { teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; gesto.soltar(); },
+    // suelta todo, también lo que sostenía el celular o el Wii Remote: si se levanta en la pausa o sin conexión, ese aviso no llega
+    soltar() { cola.length = 0; nCola = 0; llenando = true; cel.botones(0); teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; gesto.soltar(); },
     get puntoActual() { return punt; },
     get pose() { return sala.pose; },
     get minijuego() { return sala.min; },
