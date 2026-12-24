@@ -26,3 +26,37 @@ Para saber dónde se va el tiempo en tu iPhone necesitamos una foto del letrero 
 | 5 | `sinc N` | llamadas WebGL que esperan a la GPU |
 | 6 | `disco N/s … ms` | lecturas del disco durante el juego (debería ser 0 quieto en el tablero); `trabajador` o `pagina (motivo)` |
 | 7 | `ancho×alto (×f, dpr 3)` | búfer de dibujo de la página (tope 1280 de ancho en táctiles) y la GPU |
+
+## Qué cambia con la v5.4 del motor
+
+Las fotos de versiones anteriores no se comparan directo con las de la v5.4:
+
+- **Sonido.** Hasta la v5.3 el juego mezclaba solo ~20 % del sonido: aun a 60 FPS el letrero marcaba ~6 k/s, y se oía cortado. La v5.4 lo
+  mezcla entero. El juego produce sonido por cada cuadro que corre, así que lo esperable es **k/s ≈ 32 × FPS ÷ 60**: 32 a 60 FPS, 16 a 30 FPS.
+- **Dibujo.** La v5.4 presenta una imagen en cada cuadro, como el original; la v5.3 lo hacía cerca de la mitad de las veces. Se espera
+  alrededor del doble de trabajo de dibujo, así que `cuadro`, `GL` y `msj` pueden subir. Cuánto en el iPhone: sin medir.
+
+Qué hacer según la foto (tablero quieto, sin bajo consumo ni calor):
+
+| Se ve | Significa | Sigue |
+|---|---|---|
+| 60 FPS, ~32 k/s, cortes 0 | objetivo cumplido | repetir en un minijuego y a los 5 minutos |
+| 60 FPS, ~32 k/s, cortes > 0 | el sonido se produce entero, pero llega a destiempo | cola de audio (`cola A/B`) |
+| 60 FPS, bastante menos de 32 k/s | el motor no mezcla todo | revisar que el sitio tenga la v5.4 |
+| menos de 60 FPS, k/s en proporción | falta velocidad; el sonido cortado es consecuencia | la fila de abajo que calce |
+| … con `wasm` alto y `GL` bajo | el cuello es la CPU del juego | costo del motor |
+| … con `GL` alto | el cuello son las llamadas de dibujo | dibujo por pase, saltar dibujo |
+| … con `wasm` bajo y `msj` alto | el cuello es la GPU de Safari | tamaño del búfer, saltar dibujo |
+| `rAF 30 Hz` | bajo consumo o calor | la foto no sirve: repetir en frío |
+| `planB` | Safari no dio WebGL2 en el trabajador | el motivo sale en la línea de `disco` |
+
+## Novedades de la v5.4 para Felipe (borrador; se manda solo cuando pase sus pruebas)
+
+> **Isla Aventura** *(En pruebas)* · El juego ahora produce todo su sonido (antes generaba más o menos un quinto y por eso se oía cortado) y
+> dibuja una imagen en cada cuadro, como el original
+
+Para acompañar el aviso, qué notará en el iPhone:
+
+> La música y los efectos deberían oírse completos, y el movimiento más parejo. Lo que todavía no sabemos es la velocidad: esta versión dibuja más que
+> la anterior y no la hemos medido en tu iPhone. Si va por debajo de 60 FPS, el sonido se puede seguir cortando. Por eso la foto de `?fps=1`
+> nos sirve mucho esta vez.
