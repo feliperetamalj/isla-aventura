@@ -161,6 +161,21 @@ trabajador del juego) cada 5 s. Huellas = nativo: 250/250 en 30 000 cuadros y 25
   memoria antes de cerrar la pestaña; si Felipe viera recargas, lo siguiente es bajar la basura por cuadro (~40 KB por cuadro sin
   dibujo: candidatos los REL que se descargan, las respuestas del trabajador y el audio).
 
+### La basura por cuadro (24-12, build v5.3, mismo WebKit, PSS cada 0,5 s)
+Los ~40 KB por cuadro nacen dentro del wasm, no en el trabajador. Quitar uno a uno o a la vez la lectura de eventos, la firma del guardado
+y el audio, callar la consola o correr 4 cuadros por mensaje no cambia la pendiente (40–49 KB por cuadro). Con la opción de JSC
+`exceptionStackTraceLimit=0` baja a 29: al menos un tercio es la pila que el motor guarda por cada excepción de wasm (el runtime cambia de
+hilo con `longjmp`); el resto no está atribuido. `Error.stackTraceLimit` no la controla. Va al malloc de WebKit, que el recolector casi no cuenta.
+**Arreglo** (`soltarBasura` en `trabajador.js`): cada 75 cuadros reserva 32 MB que nadie toca; eso sí cuenta y adelanta la recolección.
+La reserva cuesta 0,06 ms de media (máx. 1 ms). Los cuadros de más de 50 ms no aumentaron con las variantes de 64 y 256 MB; con la de 32 no se listaron.
+
+| Corrida | Pico total antes | Pico total después | Malloc de WebKit | Huellas = nativo |
+|---|---|---|---|---|
+| 28 500 cuadros sin dibujar | 1875 MB | **820 MB** | hasta 1320 → 250–280 (máx. 362) | 237/237 |
+| 1800 cuadros con dibujo (plan B) | 982 MB | 965 MB | sin cambio claro | 15/15 |
+
+El total incluye ~138 MB de bibliotecas de WebKit, que en iOS son del sistema. Falta medirlo en el iPhone.
+
 ## Dibujo en la GPU del iPhone (23-12, prioridad de Felipe: «va muy lento en el iPhone 17 Pro Max»)
 Banco: `rend/banco-safari.mjs` sirve la app, el build y el disco sin caché y corre el juego con el mismo bucle que `shell/play.js`;
 cada segundo informa FPS, ms del juego en el trabajador (`wp_cuadro`) y ms de ida y vuelta (lo que muestra `?fps=1`). Se mide en el

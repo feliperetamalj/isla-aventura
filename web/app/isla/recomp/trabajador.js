@@ -162,6 +162,16 @@ function huella() {
   return ((BigInt(M._wp_huella(1) >>> 0) << 32n) | BigInt(M._wp_huella(0) >>> 0)).toString(16).padStart(16, '0');
 }
 
+// WebKit deja ~45 KB de basura por cuadro fuera de la cuenta de su recolector (al menos un tercio, la pila de las excepciones de wasm con
+// que el juego cambia de hilo): sin esto se junta hasta pasar de 1 GB. Un búfer que nadie toca ni conserva sí cuenta y lo hace recolectar.
+// shortcut: 32 MB cada 75 cuadros, medido en WebKit de Linux; quitarlo si el motor deja de cambiar de hilo con excepciones.
+let cuadrosSinSoltar = 0;
+function soltarBasura() {
+  if (++cuadrosSinSoltar < 75) return;
+  cuadrosSinSoltar = 0;
+  try { new ArrayBuffer(32 << 20); } catch { /* sin memoria para reservarlo: se sigue igual */ }
+}
+
 // vacía el anillo de audio del DSP (S16 estéreo) en trozos transferibles
 function audio() {
   const trozos = [];
@@ -269,6 +279,7 @@ const acciones = {
     }
     const ms = performance.now() - t;
     if (diag) diag.wasm += ms;
+    soltarBasura();
     const eventos = vigilar();
     // {tipo:'arranque', estado} al cambiar: 1 esperando, 2 hecho; 3–6 no se pudo (sigue el título normal)
     if (arranqueEstado !== null && arranqueEstado < 2) {
