@@ -2,7 +2,7 @@
 // página (net/enlinea.js) solo reenvía los il.* del WebSocket y la muestra propia de cada cuadro. Cada respuesta lleva lo que la red quiere
 // mandar al servidor (salida), sus avisos (eventos) y el sonido de los cuadros nuevos (pcm).
 //   en el trabajador:  Object.assign(acciones, accionesRed(() => simWasm(M, { audio })))
-//   mensajes: red.iniciar {start, yo, reanudar, base, estado} · red.ws {t, m, estado} · red.paso {muestra} · red.pausa {quiere} · red.salir
+//   mensajes: red.iniciar {start, yo, reanudar, base, estado} · red.ws {t, m, estado} · red.paso {muestra} · red.pausa {quiere}
 import { crearRedIsla } from './red.js';
 import { NEUTRO } from './rollback.js';
 
@@ -37,7 +37,6 @@ export function accionesRed(crearSim, { transporte, ahora = () => performance.ti
     'red.ws'({ t, m, estado: e }) { if (e) estado = e; handlers.get(t)?.forEach((fn) => fn(m)); return respuesta(); },
     'red.paso'({ muestra }) { if (muestra) propio = muestra; red?.paso(); return respuesta(); },
     'red.pausa'({ quiere }) { red?.pausa(quiere); return respuesta(); },
-    'red.salir'() { red?.salir(); red = null; return respuesta(); },
     'red.dbg'() { return { ...respuesta(), dbg: red && { ...red.dbg, fin: null, cuadro: red.rb.cuadro, stats: { ...red.rb.stats } } }; },   // e2e: lo que la red lleva medido
   };
 }

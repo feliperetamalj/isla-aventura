@@ -1,0 +1,102 @@
+// Salir de una partida en línea avisa a la sala (il.leave) una sola vez, en cualquier momento: cargando, jugando o con un error. Con el juego
+// de verdad la red corre en el trabajador, que al salir ya está cortado: si el aviso dependiera de él, el asiento quedaría quieto para siempre.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+// DOM mínimo: lo que usan h() y play.js
+class Nodo {
+  constructor(tag = '') { this.tagName = tag.toUpperCase(); this.hijos = []; this.atributos = {}; this.dataset = {}; this.oyentes = {}; this.padre = null; this.hidden = false;
+    this.style = { setProperty() {}, removeProperty() {} }; this.classList = { add() {}, remove() {}, toggle() {}, contains: () => false }; }
+  setAttribute(k, v) { this.atributos[k] = String(v); } getAttribute(k) { return this.atributos[k] ?? null; } removeAttribute(k) { delete this.atributos[k]; }
+  toggleAttribute(k, on = !(k in this.atributos)) { if (on) this.atributos[k] = ''; else delete this.atributos[k]; }
+  hasAttribute(k) { return k in this.atributos; }
+  append(...n) { for (const x of n.flat()) if (x != null) { if (x instanceof Nodo) x.padre = this; this.hijos.push(x); } } appendChild(n) { this.append(n); return n; } prepend(...n) { this.append(...n); }
+  replaceChildren(...n) { this.hijos = []; this.append(...n); } remove() { if (this.padre) this.padre.hijos = this.padre.hijos.filter((x) => x !== this); this.padre = null; }
+  replaceWith(n) { const p = this.padre; this.remove(); p?.append(n); }
+  addEventListener(t, f) { this.oyentes[t] = f; } removeEventListener() {} focus() {} transferControlToOffscreen() { return {}; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 1280, height: 720 }; }
+  armar() { return this; }   // <wsr-carga> (shell/carga.js)
+  get isConnected() { return !!this.padre; } get childElementCount() { return this.hijos.length; } get firstChild() { return this.hijos[0]; } get children() { return this.hijos; }
+  todos() { return this.hijos.flatMap((x) => (x instanceof Nodo ? [x, ...x.todos()] : [])); }
+  querySelectorAll(s) { const a = /^\[([\w-]+)\]$/.exec(s)?.[1]; return a ? this.todos().filter((x) => a in x.atributos) : []; } querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }
+}
+const doc = Object.assign(new Nodo('document'), { createElement: (t) => new Nodo(t), createElementNS: (_, t) => new Nodo(t), createTextNode: (t) => t, createDocumentFragment: () => new Nodo(),
+  head: new Nodo('head'), body: new Nodo('body'), documentElement: new Nodo('html'), getElementById: () => null, visibilityState: 'visible', hidden: false });
+const almacen = { getItem: () => null, setItem() {}, removeItem() {} };
+Object.assign(globalThis, { document: doc, Node: Nodo, Element: Nodo, HTMLElement: Nodo, location: { search: '', href: 'http://sitio.prueba/', hash: '' }, localStorage: almacen, sessionStorage: almacen,
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), ResizeObserver: class { observe() {} disconnect() {} }, screen: {}, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
+  customElements: { get: () => true, define() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {} });
+
+// el trabajador del juego: contesta a todo mientras vive (el segundo solo prueba si hay WebGL2 en un trabajador: gl-remoto.js le manda 0)
+globalThis.OffscreenCanvas = class {};
+let trabajadores = [];
+globalThis.Worker = class { vivo = true; eventos = []; constructor() { trabajadores.push(this); }
+  postMessage(d) { setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: d.tipo.startsWith('red.') ? this.eventos.splice(0) : [] } }); }); }
+  terminate() { this.vivo = false; } };
+const conJuego = (llega) => { globalThis.fetch = async () => { if (!llega) await new Promise(() => {}); return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }; }; };
+conJuego(true);
+const { renderIslaPlay } = await import('./play.js');
+
+function abrir({ enLinea = true } = {}) {
+  trabajadores = [];
+  const enviados = [], oyentes = {};
+  const app = { user: { username: 'a' }, api: {}, go() {}, toast() {}, pairing: null,
+    ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
+  const asientos = [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? 'teclado' : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
+  const vista = renderIslaPlay(app, { asientos, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
+  return { vista, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
+}
+const hasta = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), 'no llegó'); };
+const errorDe = (p) => p.vista.el.todos().find((x) => x.tagName === 'PRE')?.hijos.join('');
+const jugando = async (p) => { await hasta(() => errorDe(p) || p.vista.el.querySelector('[data-isla-pausa]').hidden === false); assert.equal(errorDe(p), undefined); };
+
+test('salir jugando avisa a la sala, aunque el trabajador ya esté cortado', async () => {
+  conJuego(true);
+  const p = abrir();
+  await jugando(p);
+  p.vista.destroy();
+  assert.equal(trabajadores[0].vivo, false);
+  assert.equal(p.salidas(), 1);
+});
+
+test('salir mientras carga también avisa, y una sola vez', async () => {
+  conJuego(false);
+  const p = abrir();
+  await new Promise((r) => setTimeout(r, 20));
+  p.vista.destroy();
+  assert.equal(p.salidas(), 1);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(p.salidas(), 1);
+});
+
+test('un error del juego suelta el asiento al momento; volver después no avisa otra vez', async () => {
+  conJuego(true);
+  const p = abrir();
+  await jugando(p);
+  trabajadores[0].onerror({ message: 'se cayó' });
+  await hasta(() => p.vista.el.querySelector('[data-isla-error]'));
+  assert.equal(p.salidas(), 1);
+  assert.equal(p.vista.el.querySelector('[data-isla-simulador]'), null, 'en línea no se ofrece el simulador');
+  p.vista.destroy();
+  assert.equal(p.salidas(), 1);
+});
+
+test('con la partida terminada, B y + no cierran el aviso del final', async () => {
+  conJuego(true);
+  const p = abrir();
+  await jugando(p);
+  trabajadores[0].eventos.push({ tipo: 'fin', m: { partida: 1, motivo: 'fuera' } });
+  p.recibir('il.vuelve', { partida: 1, s: 1 });   // la respuesta a cualquier mensaje trae los eventos de la red
+  await hasta(() => p.vista.el.querySelector('[data-isla-salir]'));
+  for (const b of ['B', 'PLUS']) assert.equal(p.vista.onRemote({ b }), true);
+  assert.ok(p.vista.el.querySelector('[data-isla-salir]'));
+  p.vista.destroy();
+  assert.equal(p.salidas(), 1);
+});
+
+test('la partida local no manda nada a la sala', async () => {
+  conJuego(false);
+  const p = abrir({ enLinea: false });
+  p.vista.destroy();
+  assert.equal(p.salidas(), 0);
+});

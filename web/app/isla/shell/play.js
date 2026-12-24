@@ -49,6 +49,10 @@ export function renderIslaPlay(app, params = {}) {
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
   const enLinea = params.enLinea ?? null;
+  // irse de la sala lo dice la página y no el trabajador: cargando todavía no hay red, y al salir el trabajador ya está cortado. Una sola vez:
+  // un il.leave tardío sacaría a la persona de la sala siguiente
+  let seFue = false, terminada = false;
+  const irse = () => { if (enLinea && !seFue) { seFue = true; app.ws.send({ t: 'il.leave' }); } };
   const red = h('span.badge.badge--muted', { 'data-isla-red': '', hidden: true, role: 'status', style: { position: 'absolute', left: '10px', bottom: '48px', zIndex: 6 } });
   const AVISO_RED = { corte: 'Sin conexión: la partida espera…', espera: 'Esperando a un jugador…', vuelve: 'Un jugador volvió', sale: 'Un jugador se fue: la CPU toma su asiento', desvio: 'Resincronizando…',
     carga: 'Cargando…', 'espera-carga': 'Esperando a que todos carguen…', pausa: 'Partida en pausa', voto: 'Votación de pausa', sigue: '' };
@@ -145,6 +149,7 @@ export function renderIslaPlay(app, params = {}) {
         text: enLinea ? 'La CPU del juego tomará tu asiento. Se perderá todo lo que no se haya guardado.' : 'Se perderá todo lo que no se haya guardado.' });
       if (!si) return;
     }
+    irse();   // antes de que islaOnline pregunte por la partida en curso
     app.go(enLinea ? 'islaOnline' : 'isla');
   }
   // fin de la partida LOCAL: el juego dice quién terminó 1.º, 2.º… (puestos[i] = asiento que terminó i-ésimo). La cuenta de J1 manda su resultado al servidor
@@ -172,7 +177,8 @@ export function renderIslaPlay(app, params = {}) {
   // fin de la partida en línea: resultado del servidor y salir
   function finEnLinea(m) {
     if (pausa) cerrarMenu();
-    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : m?.motivo === 'fuera' ? 'Quedaste fuera: estuviste mucho rato sin conexión.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => app.go('islaOnline'), data: 'data-isla-salir' }] });
+    terminada = true; alVencer = null;
+    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : m?.motivo === 'fuera' ? 'Quedaste fuera: estuviste mucho rato sin conexión.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => { irse(); app.go('islaOnline'); }, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
   function abrirMenu(nota = null) {
@@ -183,7 +189,7 @@ export function renderIslaPlay(app, params = {}) {
       { texto: textoSalir(app), onclick: salir, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
-  function alternarPausa() { if (listo && !tapada) (pausa ? cerrarMenu : abrirMenu)(); }
+  function alternarPausa() { if (listo && !tapada && !terminada) (pausa ? cerrarMenu : abrirMenu)(); }
 
   // ---- el bucle: 60 cuadros por segundo con paso fijo; si el juego espera un archivo no avanza el reloj
   const alEvento = (ev) => {
@@ -300,11 +306,11 @@ export function renderIslaPlay(app, params = {}) {
     cancelAnimationFrame(raf); raf = 0; listo = false; btnPausa.hidden = true;
     pausa?.destroy(); pausa = null; entrada.soltarTodo();
     try { isla?.cerrar(); } catch { /* ya cerrado */ }
-    isla = null;
+    isla = null; irse();
     if (!loading.isConnected) el.append(loading);
     loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', 'No se pudo abrir Isla Aventura'), h('p.mode-desc', motivo(err)), h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, String(err?.stack ?? err?.message ?? err))),
       h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
-      h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
+      enLinea ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador'), enlaceCodigo()));
   }
   const arrancar = async (simulador = false) => {
     try {
@@ -341,13 +347,13 @@ export function renderIslaPlay(app, params = {}) {
     onKey: (e) => { if (tapada || !/^(Escape|p|P)$/.test(e.key)) return false; if (!e.repeat) alternarPausa(); return true; },
     // + y HOME del celular o del Wii Remote pausan; con el menú abierto, A y la cruceta eligen (navegación del shell) y B o + vuelven
     onRemote: (m) => {
-      if (tapada) return !!loading.querySelector('[data-isla-cancelar]') && m.b !== 'B';   // cargando, solo B sale: una A de más no debe cancelar
-      if (pausa) { if (m.b === 'B' || m.b === 'PLUS') { cerrarMenu(); return true; } return false; }
+      if (tapada && !terminada) return !!loading.querySelector('[data-isla-cancelar]') && m.b !== 'B';   // cargando, solo B sale: una A de más no debe cancelar
+      if (pausa) { if (m.b === 'B' || m.b === 'PLUS') { if (!terminada) cerrarMenu(); return true; } return false; }
       if (m.b === 'PLUS' || m.b === 'HOME') alternarPausa();
       return true;
     },
     destroy() {
-      destroyed = true; salida.abort(); clearTimeout(esperaArranque); cancelAnimationFrame(raf); ro.disconnect();
+      destroyed = true; irse(); salida.abort(); clearTimeout(esperaArranque); cancelAnimationFrame(raf); ro.disconnect();
       for (const off of offs) off?.();
       entrada.soltarTodo(); isla?.cerrar(); pausa?.destroy();
       try { screen.orientation?.unlock?.(); } catch { /* sin bloqueo */ }

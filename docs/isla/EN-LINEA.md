@@ -49,6 +49,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   Quien vuelve después (o tras un reinicio del servidor) recibe `il.fin {motivo: 'fuera'}` y la pantalla se lo dice. Con el celular fuera
   del navegador sin que se corte el WebSocket (4 y 20 s, también con el reloj monótono detenido) la partida sigue al volver, sin desvíos.
 - **Abandono** (`il.leave`, o corte sin vuelta): registro `[f, 'cpu']` → todas las pantallas llaman `sim.cpu(s)` en ese mismo cuadro.
+  El `il.leave` lo manda la pantalla (`shell/play.js`, `irse`), una sola vez, al salir, al cancelar la carga o con un error; no el
+  trabajador, que al salir ya está cortado.
   El quieto y el relevo van **después del último registro ya repartido** del asiento (si no, uno futuro, p. ej. A + 3,5 g, reactivaba
   el canal; isla-re-astra 22-12 18:05). La sala sigue mientras quede una persona; si no queda ninguna, `il.fin {motivo: 'abandono'}`. Quien se va pierde: la
   partida queda escrita en su perfil en el acto, en el último puesto (`estadisticas.abandono`; el resultado por consenso de después no la cambia).

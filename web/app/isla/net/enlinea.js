@@ -22,6 +22,8 @@ function conAcel(muestra, acel) {
 // lo que la red escucha del WebSocket (red.js)
 const TIPOS = ['il.in', 'il.mov', 'il.cf', 'il.desvio', 'il.sube', 'il.snap', 'il.pausa', 'il.sigue', 'il.espera', 'il.vuelve', 'il.sale', 'il.fin', '_open', '_close'];
 
+// cerrar() no avisa a la sala: el il.leave lo manda la pantalla (shell/play.js, irse), que también sale sin haber llegado aquí. Salir de la
+// pantalla es irse de la partida: la CPU del juego toma el asiento (una recarga no pasa por ahí: hay 60 s para volver)
 export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEvento = () => {}, transporte, ahora = () => performance.timeOrigin + performance.now() }) {
   let propio = QUIETO;
   const base = {
@@ -42,7 +44,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
       ...base,
       async cuadro() { await llamar('paso', { muestra: propio }); return true; },
       pausa: (quiere = true) => llamar('pausa', { quiere }),
-      cerrar() { offs.forEach((off) => off()); llamar('salir').finally(() => isla.cerrar()); },
+      cerrar() { offs.forEach((off) => off()); isla.cerrar(); },
     };
   }
   if (!isla.sim) throw new Error('Este motor todavía no juega en línea');
@@ -55,7 +57,6 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
     cuadro() { red.paso(); isla.dibujar?.(); return true; },
     huella: () => isla.sim.huella(),
     pausa: (quiere = true) => red.pausa(quiere),
-    // salir de la pantalla es irse de la partida: la CPU del juego toma el asiento (una recarga no pasa por aquí: hay 60 s para volver)
-    cerrar() { red.salir(); isla.cerrar(); },
+    cerrar() { red.cerrar(); isla.cerrar(); },
   };
 }
