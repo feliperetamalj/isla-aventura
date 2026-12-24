@@ -5,7 +5,7 @@
 // sube la pantalla de referencia (la que más lleva sin fallar) por HTTP (/api/isla/instantanea). Corte: 60 s de gracia con el asiento quieto;
 // abandono: la CPU del juego toma el asiento (registro [f, 'cpu']). Pausa (anfitrión o mayoría) y cargas de disco (il.falta): el frente se
 // detiene en un cuadro acordado y sigue con una nueva hora de comienzo. El resultado se escribe solo con consenso.
-// Cliente → servidor: il.create {visibility}, il.join {code}, il.leave, il.list, il.ready {ready}, il.invite {username}, il.ping {rtt},
+// Cliente → servidor: il.create {visibility, motor}, il.join {code, motor}, il.leave, il.list, il.ready {ready}, il.invite {username}, il.ping {rtt},
 //   il.start (anfitrión), il.in {partida, d: [[f, hex], …]}, il.h {partida, f, h}, il.snap {partida}, il.pausa {partida, pausa},
 //   il.falta {partida, f}, il.listo {partida}, il.fin {partida, f, r}.
 // Servidor → cliente: il.state {sala}, il.pings, il.salas {salas, mia}, il.left, il.invited, il.start {partida, seed, startsAt, holgura, cada,
@@ -39,6 +39,8 @@ export const ATRASO_TODAS = 12, CORRE_CADA_MS = 2000;   // si TODAS van al menos
 export const ATRASO_LEJOS = 60;      // con más atraso que esto no es la primera opción para subir el estado
 export const MAX_INSTANTANEA = 64 * 1024 * 1024;
 export const TICK_MS = 16;
+// marca del motor de la pantalla (net/version.js); null = página anterior a la marca. Dos motores distintos se desvían y no leen el estado del otro
+const motorDe = (msg) => (typeof msg.motor === 'string' && /^[\w:.-]{1,80}$/.test(msg.motor) ? msg.motor : null);
 
 export const islaActiva = (env = process.env) => env.WSR_ISLA_RED !== '0';
 
@@ -244,7 +246,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (!VISIBILITIES.includes(visibility)) wsFail('mensaje_invalido', 'visibility debe ser friends, public o private.');
     if (!hub.allow(conn, 'il.create', 10, 60_000)) wsFail('demasiados_intentos', 'Espera un poco antes de crear otra sala.');
     leave(conn.userId);
-    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId, nivel: NIVEL_POR_OMISION };
+    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId, nivel: NIVEL_POR_OMISION, motor: motorDe(msg) };
     const me = profileOf(conn); me.seat = 0;
     sala.players.push(me);
     byCode.set(sala.code, sala); byUser.set(conn.userId, sala);
@@ -259,6 +261,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const ya = playerOf(sala, conn.userId);
     if (ya) { ya.conn = conn; hub.send(conn, { t: 'il.state', sala: stateOf(sala) }); return; }
     if (sala.status !== 'lobby') wsFail('sala_jugando', 'Esa sala ya está jugando. Espera a que termine la partida.');
+    if (motorDe(msg) !== sala.motor) wsFail('otro_motor', 'En esa sala el juego está en otra versión. Recarga la página; si sigue igual, pide que creen la sala de nuevo.');
     if (sala.players.length >= MAX_JUGADORES) wsFail('sala_llena', 'Esa sala ya tiene 4 jugadores.');
     if (!hub.allow(conn, 'il.join', 20, 60_000)) wsFail('demasiados_intentos', 'Espera un poco antes de volver a intentarlo.');
     leave(conn.userId);
@@ -327,7 +330,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
     sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.va = Array(h).fill(null); sala.correAt = -Infinity; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
-    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel,
+    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel, motor: sala.motor,
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
     todos(sala, sala.start);
     pushState(sala);

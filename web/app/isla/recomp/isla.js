@@ -14,6 +14,7 @@ const ENV = {
   WP_REL_DIR: '/rel',
   WP_REL_RETENER: 'mr001,mr011,inst,loading',   // REL que no se descargan al desenlazarse (rend/2: memoria del iPhone)
   WP_GPU_TL: '0',               // T&L en la CPU (el camino del nativo): la paleta de matrices en textura corta el pase de la GPU en cada dibujo (RENDIMIENTO.md)
+  WP_RECONNECT_ON_POINTER: '0', // mejora de PC que no es del original y separa las pantallas en línea (la conecta A, como en la Wii)
 };
 
 export async function crearIsla({

@@ -366,7 +366,8 @@ const acciones = {
   olvidarAntes: ({ punto }) => { M._wp_olvidar_antes(punto); return {}; },
 };
 // en línea (docs/isla/EN-LINEA.md): la red y su rollback corren aquí, sobre el juego síncrono; la página solo reenvía (net/enlinea.js)
-Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDibujo.length < 2 })));
+Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDibujo.length < 2,
+  copias: grabador ? () => null : dibujante ? async () => (await alDibujante({ tipo: 'copias' })).copias : undefined })));
 // en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
 const pasoRed = acciones['red.paso'];
 let escenaRed = null;

@@ -73,15 +73,22 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   entradas** (desvío). Ahora usa `performance.now()`.
 
 ## Protocolo (`il.*`)
-Cliente → servidor: `il.create {visibility}`, `il.join {code}`, `il.leave`, `il.list`, `il.ready {ready}`, `il.invite {username}`,
+Cliente → servidor: `il.create {visibility, motor}`, `il.join {code, motor}`, `il.leave`, `il.list`, `il.ready {ready}`, `il.invite {username}`,
 `il.ping {rtt}`, `il.nivel {nivel}` (anfitrión, en la sala: 0 Novato, 1 Intermedio por omisión, 2 Avanzado), `il.start` (anfitrión), `il.in {partida, d: [[f, hex], …] (≤ 8)}`, `il.h {partida, f, h}`, `il.snap {partida}`,
 `il.pausa {partida, pausa}`, `il.falta {partida, f}`, `il.listo {partida}`, `il.fin {partida, f, r}`.
 
 Servidor → cliente: `il.state {sala}`, `il.pings`, `il.salas {salas, mia}`, `il.left`, `il.invited`, `il.start {partida, seed, startsAt,
-holgura, cada, humanos, nivel, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
+holgura, cada, humanos, nivel, motor, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
 `il.in {partida, s, d}`, `il.mov {partida, de, a}`, `il.cf {partida, f, a, l}`, `il.desvio {partida, f}`, `il.sube {partida}`,
 `il.snap {partida, f, regs, a, startsAt, pausa}`, `il.espera | il.vuelve | il.sale {partida, s}`, `il.pausa {partida, f, motivo} | {votos, quiere}`,
 `il.sigue {partida, startsAt}`, `il.fin {partida, motivo: 'fin'|'abandono'|'fuera', resultado}`. `WSR_ISLA_RED=0` lo apaga.
+
+## El mismo motor
+Dos motores distintos se desvían y uno no lee el estado del otro. Cada pantalla manda al crear o entrar la marca del suyo (`net/version.js`: carpeta del
+motor + ETag de `wiiparty.wasm`, que cambia sola al instalar otro) y la sala guarda la de quien la creó. Con otra marca, `il.join` responde `otro_motor` y la
+pantalla muestra el aviso y vuelve a la lista. Una página anterior a esto no manda marca: solo entra con otras iguales. `il.start` lleva la marca: quien
+recarga después de instalarse otro motor no vuelve a la partida, ve el aviso y la CPU toma su asiento. **Al cambiar el motor de en línea**, `version.js` tiene que
+preguntar por la misma carpeta que carga `shell/motor.js` en línea.
 
 ## Para la presentación
 ```js

@@ -263,6 +263,19 @@ test('nivel de la CPU: lo elige el anfitrión en la sala y llega a todas en il.s
   assert.equal(s.enviados.find((x) => x.t === 'il.start').nivel, 2);
 });
 
+test('el mismo motor: entra solo quien trae la marca de la sala, y va en il.start para quien vuelve', () => {
+  const { a, b, m, isla, enviados } = salaDeDos();
+  m('il.leave', b); m('il.leave', a);
+  m('il.create', a, { visibility: 'private', motor: 'recomp54:1451d12-19b' });
+  const code = isla.roomOf(1);
+  for (const motor of ['recomp:1451d12-19b', undefined, 7, 'x'.repeat(81)]) assert.throws(() => m('il.join', b, { code, motor }), (e) => e.code === 'otro_motor', `motor ${motor}`);
+  assert.equal(isla.sala(code).players.length, 1);
+  m('il.join', b, { code, motor: 'recomp54:1451d12-19b' }); m('il.ready', b); enviados.length = 0; m('il.start', a);
+  assert.equal(enviados.find((x) => x.t === 'il.start').motor, 'recomp54:1451d12-19b');
+  m('il.list', b);
+  assert.equal(enviados.findLast((x) => x.t === 'il.salas').mia.motor, 'recomp54:1451d12-19b');
+});
+
 // isla-re-astra 23-12 04:54: si quienes faltan por votar el final se van o se cortan DESPUÉS del voto de las demás, la sala cierra igual
 for (const corte of [false, true]) {
   test(`el final cierra si la que faltaba por votar ${corte ? 'se corta' : 'se va'} después del voto`, () => {

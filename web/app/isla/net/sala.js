@@ -12,6 +12,7 @@ import { getPairing } from '../../shell/pairing.js';
 import { invitable, presenceText } from '../../shell/friends.js';
 import { panelCrear, panelCodigo, panelSalas, VIS } from '../../shell/online.js';
 import { NIVELES, NIVEL_BASE } from '../shell/arranque.js';
+import { motorEnLinea } from './version.js';
 
 const N = 4;
 const nombre = (p) => p?.name || p?.username || '—';
@@ -23,7 +24,15 @@ export function asientosDe(start, yo, control) {
     : { humano: true, control: s === yo ? control : null, mii: a.mii ?? null, nombre: nombre(a), slot: 1, tipo: 'cuenta', username: a.username }));
 }
 
-function jugar(app, start, reanudar = false) {
+// motor = el de esta pantalla. Al empezar ya es el de la sala (il.join lo exige); al volver tras recargar puede haberse instalado otro, que no lee
+// el estado de la partida: el asiento queda para la CPU en vez de esperar la gracia. Sin «:» no se supo cuál es y se intenta igual
+function jugar(app, start, motor, reanudar = false) {
+  if (reanudar && motor?.includes(':') && (start.motor ?? null) !== motor) {
+    app.ws.send({ t: 'il.leave' });
+    toast('El juego se actualizó y ya no puedes volver a esa partida. La CPU juega por ti.');
+    app.go('islaOnline', {}, { replace: true });
+    return;
+  }
   const yo = start.asientos.findIndex((a) => a.username === app.user.username);
   const control = getPairing(app).connected(1) ? 'celular' : matchMedia('(pointer: coarse)').matches ? 'tactil' : 'teclado';
   app.go('islaPlay', { asientos: asientosDe(start, yo, control), enLinea: { start, yo, code: start.code, reanudar } }, { replace: true });
@@ -31,14 +40,14 @@ function jugar(app, start, reanudar = false) {
 
 export function renderIslaOnline(app) {
   const ws = app.ws;
-  const volver = h('div');
+  const volver = h('div'), motor = motorEnLinea();
   // partida en curso de esta cuenta (se recargó la página): volver antes de que venza la gracia del servidor (60 s)
   const cargar = () => new Promise((res) => {
     const t = setTimeout(() => { off(); res([]); }, 3000);
     const off = ws.on('il.salas', (m) => {
       clearTimeout(t); off();
       volver.replaceChildren(...(m.mia ? [h('section.panel', { style: { display: 'grid', gap: '10px', textAlign: 'center' } }, h('h2.section-title', 'Tienes una partida en curso'),
-        h('button.btn.btn--sky', { type: 'button', 'data-isla-volver': m.mia.code, onclick: () => jugar(app, m.mia, true) }, h('span.glyph', { svg: I.play }), 'Volver a la partida · ' + m.mia.code))] : []));
+        h('button.btn.btn--sky', { type: 'button', 'data-isla-volver': m.mia.code, onclick: async () => jugar(app, m.mia, await motor, true) }, h('span.glyph', { svg: I.play }), 'Volver a la partida · ' + m.mia.code))] : []));
       res(m.salas ?? []);
     });
     try { ws.send({ t: 'il.list' }); } catch { /* sin conexión: se reintenta */ }
@@ -149,7 +158,7 @@ function vistaSala(app, { listo, comenzar }) {
 export function renderIslaSala(app, { create, join }) {
   const ws = app.ws;
   const vista = vistaSala(app, { listo: (ready) => ws.send({ t: 'il.ready', ready }), comenzar: () => ws.send({ t: 'il.start' }) });
-  let codigo, jugando = false;
+  let codigo, jugando = false, motor = null, cerrada = false;
   ws.pingEvery?.(2000);
   const volver = () => app.go('islaOnline', {}, { replace: true });
   const offs = [
@@ -161,17 +170,18 @@ export function renderIslaSala(app, { create, join }) {
     }),
     ws.on('_clock', ({ rtt }) => { if (Number.isFinite(rtt)) ws.send({ t: 'il.ping', rtt: Math.round(rtt) }); }),
     ws.on('il.pings', (m) => vista.pings(m.pings ?? [])),
-    ws.on('il.salas', ({ mia }) => { if (mia && !jugando) { jugando = true; jugar(app, mia, true); } }),
-    ws.on('il.start', (m) => { jugando = true; jugar(app, { ...m, code: codigo }); }),
+    ws.on('il.salas', ({ mia }) => { if (mia && !jugando) { jugando = true; jugar(app, mia, motor, true); } }),
+    ws.on('il.start', (m) => { jugando = true; jugar(app, { ...m, code: codigo }, motor); }),
     ws.on('il.invited', (m) => { if (m.username) toast(m.delivered ? 'Invitación enviada.' : 'Ese amigo está desconectado.'); }),
-    ws.on('_open', () => { if (codigo) ws.send({ t: 'il.join', code: codigo }); }),
+    ws.on('_open', () => { if (codigo) ws.send({ t: 'il.join', code: codigo, motor }); }),
     ws.on('error', (m) => {
       if (m.message) toast(m.message);
       if (!codigo || ['sala_no_existe', 'sin_sala'].includes(m.code)) volver();
     }),
   ];
-  ws.send(create ? { t: 'il.create', visibility: create } : { t: 'il.join', code: join });
+  motorEnLinea().then((m) => { motor = m; if (!cerrada) ws.send(create ? { t: 'il.create', visibility: create, motor } : { t: 'il.join', code: join, motor }); });
   return { el: vista.el, destroy() {
+    cerrada = true;
     offs.forEach((off) => off());
     vista.destroy();
     if (!jugando) ws.pingEvery?.(null);
