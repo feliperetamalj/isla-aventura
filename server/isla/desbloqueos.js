@@ -27,6 +27,11 @@ export const valido = (bytes) => Buffer.isBuffer(bytes) && bytes.length === ARCH
 /** Ids de los desbloqueos con su bandera encendida en un guardado válido (vacío si no lo es o no hay guardado). */
 export const desbloqueados = (bytes) => (valido(bytes) ? Object.keys(BANDERAS).filter((id) => abierto(id, bytes[BANDERAS[id]])) : []);
 
+// Una marca por minijuego jugado (gane quien gane), en las 88 filas de la tabla del juego (MAPA § 3.4, Alcance de las marcas)
+export const MARCAS = Object.freeze([0xeb58, 0xebb0]);
+/** Cuántos minijuegos distintos tiene registrados un guardado válido (0 si no lo es). */
+export const minijuegos = (bytes) => (valido(bytes) ? bytes.subarray(...MARCAS).reduce((n, v) => n + (v !== 0), 0) : 0);
+
 /** Los que se abrieron entre un guardado y otro: banderas en 0 antes (o sin guardado anterior válido) y encendidas ahora. */
 export function nuevos(anterior, ahora) {
   const antes = new Set(desbloqueados(anterior));

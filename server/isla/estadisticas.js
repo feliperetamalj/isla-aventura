@@ -9,6 +9,7 @@
 import { parseMii } from '../auth.js';
 import { fail, iso } from '../http.js';
 
+export const RECORD_EN_LINEA = 'isla_en_linea';   // terminó una partida en línea en su asiento (logro isla.en_linea): isla_partidas no separa el 4.º del abandono
 const entero = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 
 /**
@@ -31,6 +32,7 @@ export function puestosDe(resultado, humanos = 4) {
 export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }) {
   const ocultos = JSON.stringify(rankingHide.map((n) => n.toLowerCase()));
   const poner = db.prepare('INSERT OR IGNORE INTO isla_partidas (id, user_id, puesto, jugadores, modo, at) VALUES (?, ?, ?, ?, ?, ?)');
+  const terminada = db.prepare('INSERT OR IGNORE INTO records (user_id, kind, value, at) VALUES (?, ?, 1, ?)');
   const total = db.prepare(`SELECT COUNT(*) AS partidas, COALESCE(SUM(puesto = 1), 0) AS victorias, COALESCE(SUM(modo = 'enlinea'), 0) AS enLinea,
     COALESCE(SUM(puesto = 1), 0) AS v1, COALESCE(SUM(puesto = 2), 0) AS v2, COALESCE(SUM(puesto = 3), 0) AS v3, COALESCE(SUM(puesto = 4), 0) AS v4,
     MIN(puesto) AS mejor FROM isla_partidas WHERE user_id = ?`);
@@ -67,7 +69,9 @@ export function crearEstadisticasIsla({ db, clock = Date.now, rankingHide = [] }
     const cpu = sala.cpu instanceof Set ? sala.cpu : new Set();
     asientos.forEach((a, k) => {
       const puesto = cpu.has(k) ? 4 : p.de(k);
-      if (a?.userId != null && puesto) enLinea(sala, a, puesto, asientos);
+      if (a?.userId == null || !puesto) return;
+      enLinea(sala, a, puesto, asientos);
+      if (!cpu.has(k)) terminada.run(a.userId, RECORD_EN_LINEA, iso(clock()));
     });
   }
   /** salas.js, al tomar la CPU el asiento k: la derrota queda escrita en el acto (si después se van todos, no hay resultado por consenso). */

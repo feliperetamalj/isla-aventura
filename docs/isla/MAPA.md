@@ -3497,6 +3497,11 @@ En los seis casos la cuenta de partidas del juego pasó de 0 a 1. Falta
 una partida entera jugada por una persona en el navegador, desde el
 comienzo hasta el aviso del logro.
 
+Los archivos traen 17 marcas de minijuegos (§ 3.4) tras esa partida. El
+sitio suma tres logros que no son desbloqueos del original: 10 y 25
+minijuegos distintos, contados en las 88 marcas, y terminar una partida
+en línea. Este último sale del resultado por consenso, no del guardado.
+
 ---
 
 ### 4. SC (sc.a, SYSCONF)

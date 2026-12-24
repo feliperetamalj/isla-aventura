@@ -2,14 +2,16 @@
 import assert from 'node:assert/strict';
 import { test, describe, before, after } from 'node:test';
 import { startTest } from '../testkit.js';
-import { ARCHIVO, BANDERAS, VERSION, desbloqueados, nuevos, suma, valido } from './desbloqueos.js';
+import { crearEstadisticasIsla } from './estadisticas.js';
+import { ARCHIVO, BANDERAS, MARCAS, VERSION, desbloqueados, minijuegos, nuevos, suma, valido } from './desbloqueos.js';
 
-/** wiiparty.bin sintético: versión, banderas pedidas y la suma al día. */
-function guardado(banderas = []) {
+/** wiiparty.bin sintético: versión, banderas pedidas, las primeras `jugados` marcas de minijuego y la suma al día. */
+function guardado(banderas = [], jugados = 0) {
   const b = Buffer.alloc(ARCHIVO);
   b.writeUInt16BE(VERSION, 0);
   b.writeUInt32BE(0x12345678, 0x40);   // relleno cualquiera
   for (const id of banderas) b[BANDERAS[id]] = id === 'cazatramposos' ? 2 : 1;
+  b.fill(1, MARCAS[0], MARCAS[0] + jugados);
   b.writeUInt32BE(suma(b), 0x1063c);
   return b;
 }
@@ -50,6 +52,17 @@ describe('desbloqueos: el archivo', () => {
   });
 });
 
+test('minijuegos: cuenta las 88 marcas del guardado y nada de lo que las rodea', () => {
+  assert.equal(minijuegos(guardado()), 0);
+  assert.equal(minijuegos(guardado([], 88)), 88);
+  const b = guardado([], 3);
+  b[MARCAS[0] - 1] = 1; b[MARCAS[1]] = 1; b[MARCAS[1] - 1] = 255; b.writeUInt32BE(suma(b), 0x1063c);
+  assert.equal(minijuegos(b), 4, 'los bytes vecinos no cuentan; la última marca sí');
+  b[0x90] ^= 1;
+  assert.equal(minijuegos(b), 0, 'con la suma rota no cuenta nada');
+  assert.equal(minijuegos(undefined), 0);
+});
+
 describe('desbloqueos: por la API', () => {
   let t, ana;
   before(async () => { t = await startTest(); ana = await t.player('anaisla', 1); });
@@ -75,5 +88,23 @@ describe('desbloqueos: por la API', () => {
     assert.equal(r.status, 200, r.text);
     // sin el platino: depende de cuántos logros tenga Isla en el catálogo, no del guardado (lo prueba logros.test.js)
     assert.deepEqual((await logrosIsla()).filter((id) => id !== 'isla.platino'), ['isla.cazatramposos', 'isla.equilibrio', 'isla.experto', 'isla.maestro']);
+  });
+
+  test('10 y 25 minijuegos distintos, terminar una en línea y, con los siete, el platino', async () => {
+    const beto = await t.player('betoisla', 2), mios = async () => (await beto.get('/api/logros/betoisla/isla')).json.logros.filter((l) => l.fecha).map((l) => l.id).sort();
+    let base = 0;
+    const tras = async (...g) => { const r = await beto.post('/api/isla/guardado', { base: base++, datos: guardado(...g).toString('base64') }); assert.equal(r.status, 200, r.text); return mios(); };
+    assert.deepEqual(await tras([], 9), []);
+    assert.deepEqual(await tras([], 10), ['isla.minijuegos10']);
+    assert.deepEqual(await tras([], 24), ['isla.minijuegos10']);
+    assert.deepEqual(await tras([], 25), ['isla.minijuegos10', 'isla.minijuegos25']);
+    const todos = await tras(Object.keys(BANDERAS), 57);
+    assert.equal(todos.length, 6);
+    assert.equal(todos.includes('isla.platino'), false, 'falta la partida en línea');
+    const e = crearEstadisticasIsla({ db: t.db }), sala = { id: 's', partida: 1, asientos: [{ userId: beto.user.id }, { cpu: true }, { cpu: true }, { cpu: true }], cpu: new Set([0]) };
+    e.abandono(sala, 0); e.alTerminar(sala, { puesto: [1, 2, 3, 4] }, sala.asientos);
+    assert.deepEqual(await mios(), todos, 'abandonar no es terminar');
+    e.alTerminar({ ...sala, partida: 2, cpu: new Set() }, { puesto: [4, 1, 2, 3] }, sala.asientos);
+    assert.deepEqual(await mios(), [...todos, 'isla.en_linea', 'isla.platino'].sort(), 'terminar 4.º sí cuenta');
   });
 });
