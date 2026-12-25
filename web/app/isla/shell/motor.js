@@ -7,7 +7,7 @@ import { crearIslaSimulada } from './simulada.js';
 
 export const BASE = '/assets/isla/recomp/';   // el motor de las salas en línea y el de respaldo: wiiparty.js, wiiparty.wasm, rel/… (cuelgan de assets/isla/, solo con sesión)
 export const BASE_54 = '/assets/isla/recomp54/';   // el motor nuevo, solo en local (una imagen por retrazado, dibujo en un segundo trabajador)
-export const NUEVO_POR_OMISION = false;   // en local, sin ?motor= en la dirección: true = el de BASE_54, false = el de BASE. ?motor=54 y ?motor=53 mandan siempre
+export const NUEVO_POR_OMISION = true;   // en local, sin ?motor= en la dirección: true = el de BASE_54, false = el de BASE. ?motor=54 y ?motor=53 mandan siempre
 export const DISCO = '/assets/isla/disco/';   // archivos de la partición del juego + manifiesto.json
 
 // Rutas de la NAND del juego (relativas a su raíz) donde deja el guardado y la base de Mii (docs/isla/MAPA.md anexo B § 3, wiiparty-recomp
