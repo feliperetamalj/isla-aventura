@@ -24,8 +24,9 @@ import { crearRng } from '../../web/app/tanques/sim/rng.js';
 // congela = [ms, duración, reloj parado] de la pantalla 1 (iPhone fuera de Safari: no corre nada, lo que llega espera; bloqueado, el reloj
 // monótono tampoco avanza); carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1;
 // lentas = { pantalla: ms que le cuesta cada cuadro del juego } (con más de 16,7 no alcanza los 60 por segundo); trabas = { pantalla: [1 de
-// cada tantos cuadros, ms de más] }; pesa = ms de más que tarda en subir el estado
-export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, lentas = {}, trabas = {}, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
+// cada tantos cuadros, ms de más] }; pesa = ms de más que tarda en subir el estado; deriva = cuánto más rápido corre el reloj de las pantallas
+// que el del servidor (0,08 = 8 %); quietas = { pantalla: cada cuántos cuadros cambia su entrada }
+export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, deriva = 0, quietas = {}, lentas = {}, trabas = {}, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -46,7 +47,7 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
   for (let k = 0; k < n; k++) {
     const id = 100 + k;
     db.prepare('INSERT INTO players (user_id, username, first_seen) VALUES (?, ?, ?)').run(id, `u${id}`, '2026-12-22');
-    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, finales: [], errores: [], avisos: [], ocupada: 0, atrasos: [] };
+    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, finales: [], errores: [], avisos: [], ocupada: 0, atrasos: [], iba: 0, retrocesos: [] };
     const emitir = (tipo, m) => (p.congelada ? p.congelada.push([tipo, m]) : (p.on.get(tipo) ?? []).forEach((fn) => fn(m)));
     p.descongelar = () => { const xs = p.congelada; p.congelada = null; for (const x of xs) emitir(...x); };
     p.nuevaConn = () => { const c = { userId: id, username: `u${id}`, ws: { open: true }, recibir: (m) => { p.libreBaj = Math.max(p.libreBaj, t + retraso(p)); entregar(p.libreBaj, () => { if (p.conn === c && c.ws.open) emitir(m.t, m); }); } }; return c; };
@@ -54,7 +55,7 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
     p.cortar = () => { p.conn.ws.open = false; p.ws.state = 'closed'; emitir('_close', {}); hooks.close.forEach((fn) => fn(p.conn)); };
     p.volver = () => { p.conn = p.nuevaConn(); p.ws.state = 'open'; emitir('_open', {}); };
     p.ws = {
-      state: 'open', now: () => Math.max(t, p.ocupada) + p.desfase + p.salto,
+      state: 'open', now: () => { const x = Math.max(t, p.ocupada); return x + (x - 1_000_000) * deriva + p.desfase + p.salto; },
       on: (tipo, fn) => { if (!p.on.has(tipo)) p.on.set(tipo, []); p.on.get(tipo).push(fn); return () => {}; },
       send: (m) => {
         p.libreSub = Math.max(p.libreSub, t + retraso(p));
@@ -123,6 +124,7 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
   } finally { globalThis.setInterval = setIntervalReal; }
   // bot: A cada tanto (lanza el dado en su turno, suma en los minijuegos), puntero y acelerómetro que se mueven
   function bot(p, f) {
+    if (quietas[p.k]) f -= f % quietas[p.k];
     const w = Math.sin((f + p.yo * 37) / 40);
     return empaquetar({ buttons: (f + p.yo * 7) % 24 < 3 ? 0x800 : 0, pointer_valid: true, pointer_x: w, pointer_y: -w / 2, motion_valid: true, accel: [w / 3, 0, 1] });
   }
@@ -148,6 +150,7 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
       p.proximo = Math.max(t + DT, p.ocupada);
     }
     if (t % 1000 === 0) for (const p of pantallas) p.atrasos.push(isla.sala(sala.code).frente - p.red.rb.cuadro);
+    for (const p of pantallas) { const c = p.red.rb.cuadro; if (c < p.iba) p.retrocesos.push([p.iba, c]); p.iba = c; }
     if (pantallas.every((p) => p.fin || p.salio)) t = fin;
   });
   const srv = isla.sala(sala.code);
@@ -171,6 +174,7 @@ const casos = [
   { nombre: 'una pantalla a 33 cuadros por segundo y subidas de 12 s: lo que se sube se baja', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 30 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 40, sirven: true },
   { nombre: 'dos pantallas lentas que se traban 5 s: no se piden estados que llegan viejos', n: 2, semilla: 27, ms: 60, jitter: 20, lentas: { 0: 60, 1: 60 }, trabas: { 0: [200, 5000], 1: [150, 5000] }, pesa: 10_000, rondas: 8, maxS: 600, sirven: true },
   { nombre: 'si ninguna alcanza 60 cuadros por segundo, la partida va al ritmo de ellas', semilla: 29, ms: 60, jitter: 20, lentas: { 0: 20, 1: 22, 2: 20, 3: 20 }, rondas: 8, maxS: 400, atrasoMax: 9, corre: true },
+  { nombre: 'dos pantallas a 12 cuadros por segundo con el reloj 8 % rápido y casi sin tocar el control: la partida no retrocede', n: 2, semilla: 3, ms: 60, jitter: 20, deriva: 0.08, quietas: { 0: 20, 1: 600 }, lentas: { 0: 70, 1: 85 }, pesa: 8000, rondas: 8, maxS: 600, sinFin: true, sinRetroceso: true },
   { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
 ];
 const barrido = process.env.ISLA_RED_SEMILLAS?.split('-').map(Number);
@@ -196,6 +200,8 @@ for (const c of casos) {
   test(`isla en línea de punta a punta (virtual): ${c.nombre}`, async () => {
     const { pantallas, todas, srv, fines } = await partidaVirtual(c);
     const msg = () => JSON.stringify(todas.map((p) => ({ k: p.k, cuadro: p.red.rb.cuadro, dbg: { ...p.red.dbg, stats: undefined }, avisos: [...new Set(p.avisos)], errores: p.errores })));
+    if (c.sinRetroceso) assert.deepEqual(todas.map((p) => p.retrocesos), todas.map(() => []), `nadie vuelve atrás: ${msg()}`);
+    if (c.sinFin) { assert.equal(srv.desvios, 0, `sin desvíos: ${msg()}`); return; }   // con la entrada casi quieta el juego falso no termina
     assert.ok(pantallas.every((p) => p.fin?.motivo === 'fin'), `todas reciben il.fin: ${msg()}`);
     assert.equal(fines.length, 1, 'el servidor escribe el resultado una vez');
     assert.ok(pantallas.every((p) => JSON.stringify(p.fin.resultado) === JSON.stringify(fines[0])));

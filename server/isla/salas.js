@@ -377,8 +377,11 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   hub.on('il.va', (conn, msg = {}) => {
     const [sala, me] = enPartida(conn, msg);
     if (!sala || !Number.isInteger(msg.atraso) || msg.atraso < 0) return;
-    sala.va[me.seat] = { ahora: msg.atraso, antes: sala.va[me.seat]?.ahora ?? 0 };
-    sala.van[me.seat] = cuadroDe(sala, msg);
+    const c = sala.van[me.seat] = cuadroDe(sala, msg);
+    // lo que dice la pantalla sale de su reloj: si corre rápido (el Asus, 8 %), la hora se corría de más, el frente se detenía, sin frente no hay
+    // il.cf que la recalibre, y sus registros caían en cuadros que ya nadie podía rehacer (la partida retrocedía). Vale lo menor entre eso y lo que se ve aquí
+    const atraso = Math.min(msg.atraso, Math.max(0, Math.floor((clock() - sala.startsAt) / DT) - c));
+    sala.va[me.seat] = { ahora: atraso, antes: sala.va[me.seat]?.ahora ?? 0 };
     if (sala.sube?.s === me.seat) sala.sube.va = clock();
     if (sala.pausa || clock() - sala.correAt < CORRE_CADA_MS) return;
     const d = Math.min(...conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => { const v = sala.va[p.seat]; return v ? Math.min(v.ahora, v.antes) : 0; }));

@@ -46,6 +46,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   va 60 cuadros más adelante que ella (más lo que avanzó la última que pidió, mientras el estado subía), el servidor contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Si van todas 12 cuadros o más
   atrás, el servidor corre la hora de comienzo (`il.sigue {startsAt, ritmo}`, a lo más cada 2 s) y la partida va al ritmo de la que menos se
   atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día para correr la hora.
+  Ese atraso sale del reloj de la pantalla: el servidor lo compara con el que calcula con su propia hora y el cuadro `c`, y usa el menor (con un
+  reloj 8 % rápido la hora se corría de más, el frente se detenía y la partida retrocedía).
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).
