@@ -2,7 +2,7 @@
 // vuelve registro WPAD golf/sim/wsr/wpad.js (acelerómetro en g y giro en °/s en los ejes del paquete DSU de Dolphin, [ax, ay, az, cabeceo, guiñada,
 // alabeo]; mismo formato que basquet/input/gesto.js). Los 57 minijuegos piden tres cosas con el cuerpo (tabla.js, mov): agitar, inclinar
 // (de lado: izquierda/derecha y adelante/atrás) y girar la muñeca; el juego las lee del acelerómetro del KPAD.
-// Marco del Wii Remote (x a la derecha, y hacia la punta, z saliendo de la cara) → fila DSU: [x, −z, −y] (wpad.js accImu). Reposo = la cara
+// Marco del Wii Remote (lo que queda arriba lee +: x costado izquierdo, y cola, z cara; o sea −x, −y, z del celular) → fila DSU: [x, −z, −y] (wpad.js accImu). Reposo = la cara
 // hacia arriba y la punta a la tele (raw 0, 0, 1 g = DSU 0, −1, 0), que es también el Wii Remote sostenido de lado, estilo NES.
 // [?] Los ángulos de pantalla completa y la frecuencia de la sacudida son de la web, no del juego: isla-dolphin los contrasta con un mando
 // real en Dolphin (BANCO-VERDAD); el juego solo ve la gravedad y los picos del acelerómetro.
@@ -22,7 +22,8 @@ export function crearGesto() {
       const max = tope ?? INCLINACION_MAX, a = inclinar[0] * max, b = inclinar[1] * max, g = girar * (tope ?? Math.PI / 3);
       let rx, ry, rz;
       // en vertical, inclinar hacia el lado es girar la muñeca (palanca táctil y A/D); si ya viene girar, manda girar
-      if (pose === 'lado') { ry = Math.sin(a); rx = -Math.sin(b); } else { rx = Math.sin(girar ? g : a); ry = Math.sin(b); }
+      // de lado (punta a la izquierda): derecha = y −, adelante = x +, como lo manda un celular inclinado igual y como lo lee el juego (visto en mg433)
+      if (pose === 'lado') { ry = -Math.sin(a); rx = Math.sin(b); } else { rx = Math.sin(girar ? g : a); ry = Math.sin(b); }
       rz = Math.sqrt(Math.max(0, 1 - rx * rx - ry * ry));
       const sacude = agitar || pulso > 0;
       if (sacude) {

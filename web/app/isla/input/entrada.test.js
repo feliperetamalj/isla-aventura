@@ -84,16 +84,16 @@ test('sin celular: reposo = Wii Remote con la cara arriba (0, 0, 1 g) y la fila 
   assert.equal(hex(r, 0, 0x40), hex(registroWpad({ acc: [0, -1, 0], giro: [0, 0, 0], botones: 0, ir: IR_NINGUNO }), 0, 0x40));
 });
 
-test('inclinar de lado: derecha sube la punta (y +), adelante baja el borde de la tele (x −); a 45° la gravedad se reparte', () => {
+test('inclinar de lado: derecha sube la punta (y −), adelante baja el borde de la tele (x +); a 45° la gravedad se reparte', () => {
   const e = crearEntradaIsla(), a = e.asiento(1);
   e.fijarPose('lado');
   a.inclinar(1, 0);
   const [x, y, z] = acc(e.reportes(1, 0, T0)[0]);
   assert.equal(x, 512);
-  assert.ok(y > 512 + 60 && y < 512 + 80, `y=${y}`);   // sin 45° · 104 ≈ 73
+  assert.ok(y < 512 - 60 && y > 512 - 80, `y=${y}`);   // sin 45° · 104 ≈ 73
   assert.ok(z > 0x200 + 60 && z < 0x200 + 80, `z=${z}`);
   a.inclinar(0, 1);
-  assert.ok(acc(e.reportes(1, 1, T0)[0])[0] < 512 - 60);
+  assert.ok(acc(e.reportes(1, 1, T0)[0])[0] > 512 + 60);
 });
 
 test('agitar sostenido pasa de 2 g de pico y al soltar vuelve a reposo; sacudir() da un ciclo completo y para', () => {
@@ -172,9 +172,9 @@ test('teclado: A/D inclinan, W/S inclinan adelante/atrás, Q/E giran y Espacio a
   const pasar = (n) => { let r; for (let i = 0; i < n; i++) r = e.reportes(1, c++, T0); return acc(r[0]); };   // la tecla inclina de a poco: 6° por cuadro
   a.tecla('KeyD', true);
   const poco = acc(e.reportes(1, c++, T0).at(-1))[1];
-  assert.ok(poco > 512 && poco < 512 + 15, `un toque de un cuadro = 6° (y=${poco})`);
+  assert.ok(poco < 512 && poco > 512 - 15, `un toque de un cuadro = 6° (y=${poco})`);
   const [, y, z] = pasar(12);
-  assert.ok(y > 512 + 60, `y=${y}`); assert.ok(z < 0x268 - 20);
+  assert.ok(y < 512 - 60, `y=${y}`); assert.ok(z < 0x268 - 20);
   a.tecla('KeyD', false); a.tecla('KeyA', true); a.tecla('KeyD', true);
   assert.deepEqual(pasar(12), [512, 512, 0x268], 'A y D a la vez se anulan');
   a.soltar();
@@ -286,13 +286,13 @@ test('celular / Wii Remote: van las muestras de 200 Hz del cuadro (3, 3, 4) junt
   assert.equal(crearEntradaIsla().acel(1, 0, T0), null, 'sin movimiento real no hay cola');
 });
 
-test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el eje y; agitar es el bit de gesto del motor (la sacudida la hace él)', () => {
+test('muestra: de lado, la flecha ↑ es DERECHA; inclinar a la derecha carga el eje y (−); agitar es el bit de gesto del motor (la sacudida la hace él)', () => {
   const e = crearEntradaIsla(), a = e.asiento(1);
   e.fijarPose('lado');
   a.cruz('arriba', true); a.inclinar(1, 0);
   const m = e.muestra(1, 0, T0);
   assert.equal(m.buttons, BOTON.derecha);
-  assert.ok(Math.abs(m.accel[1] - Math.sin(Math.PI / 4)) < 1e-9 && Math.abs(m.accel[2] - Math.cos(Math.PI / 4)) < 1e-9);
+  assert.ok(Math.abs(m.accel[1] + Math.sin(Math.PI / 4)) < 1e-9 && Math.abs(m.accel[2] - Math.cos(Math.PI / 4)) < 1e-9);
   a.soltar(); a.agitar(true);
   const ms = Array.from({ length: 10 }, (_, c) => e.muestra(1, 10 + c, T0));
   assert.ok(ms.every((m) => m.buttons === SACUDIDA_BIT), 'agitar sostenido = kMotionShake en cada cuadro');
@@ -351,14 +351,29 @@ test('muestra con el celular: la muestra del cuadro con más sacudida (no se pie
   assert.ok(salida.some((v) => v[0] === 0 && v[1] === 1 && v[2] === 0), 'y el resto sale en reposo del celular (0, 1, 0 en el marco del Wii Remote)');
 });
 
+test('de lado, la palanca y el teclado mandan lo mismo que un celular inclinado igual (en mg433, raw y + lleva a la izquierda)', () => {
+  const s = Math.SQRT1_2;   // 45°. Celular con la punta (y +) a la izquierda y el costado derecho (x +) hacia la tele: lo que queda arriba lee +
+  const casos = { KeyD: [[1, 0], [0, s, s]], KeyA: [[-1, 0], [0, -s, s]], KeyW: [[0, 1], [-s, 0, s]], KeyS: [[0, -1], [s, 0, s]] };
+  const igual = (x, y, m) => assert.ok(x.every((v, i) => Math.abs(v - y[i]) < 1e-6), `${m}: ${x} ≠ ${y}`);
+  for (const [tecla, [palanca, a]] of Object.entries(casos)) {
+    const e = crearEntradaIsla({ asientos: 3 });
+    e.fijarPose('lado');
+    e.asiento(1).rm({ t: 'rm', k: 'smp', ts: 0, s: Array.from({ length: 60 }, () => [0, 0, 0, ...a, 0, 0, 0, 1]) }, T0);
+    e.asiento(2).inclinar(...palanca); e.asiento(3).tecla(tecla, true);
+    const fin = [];
+    for (let c = 0; c < 14; c++) for (const n of [1, 2, 3]) fin[n] = e.muestra(n, c, T0 + c * 16).accel;
+    igual(fin[2], fin[1], `palanca ${tecla}`); igual(fin[3], fin[1], `tecla ${tecla}`);
+  }
+});
+
 test('la palanca a fondo llega a donde el minijuego deja de leer: 1 g en mg404, 90° de giro en mg403, 60° en mg104; los demás, 45°', () => {
   const de = (pose, mov) => ({ tipo: '4', nombre: 'de prueba', roles: [{ rol: 0, cont: 1, pose, botones: [], mov: [mov] }] });
   const tabla = crearTabla({ 104: de('lado', 'inclinar'), 109: de('lado', 'inclinar'), 403: de('vertical', 'girar'), 404: de('lado', 'inclinar') });
   const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);
   const grados = (mg, eje, mover) => { e.fijarMinijuego(mg, 0); mover(); return Math.round(Math.asin(a.muestra(1, T0).accel[eje]) * 180 / Math.PI); };
   const lado = () => a.inclinar(1, 0);
-  assert.deepEqual([104, 109, 404].map((mg) => grados(mg, 1, lado)), [60, 45, 90]);
-  assert.equal(grados(404, 1, () => a.inclinar(-1, 0)), -90);
+  assert.deepEqual([104, 109, 404].map((mg) => grados(mg, 1, lado)), [-60, -45, -90]);
+  assert.equal(grados(404, 1, () => a.inclinar(-1, 0)), 90);
   assert.equal(grados(403, 0, () => a.girar(1)), 90);
 });
 
@@ -366,7 +381,7 @@ test('teclado graduado: a 6° por cuadro llega al tope del minijuego, se queda a
   const tabla = crearTabla({ 404: { tipo: '4', nombre: 'de prueba', roles: [{ rol: 0, cont: 1, pose: 'lado', botones: [], mov: ['inclinar'] }] } });
   const e = crearEntradaIsla({ asientos: 1, tabla }), a = e.asiento(1);
   e.fijarMinijuego(404, 0);
-  const grados = () => Math.round(Math.asin(a.muestra(1, T0).accel[1]) * 180 / Math.PI), seguidos = (n) => Array.from({ length: n }, grados);
+  const grados = () => -Math.round(Math.asin(a.muestra(1, T0).accel[1]) * 180 / Math.PI) || 0, seguidos = (n) => Array.from({ length: n }, grados);
   a.tecla('KeyD', true);
   assert.deepEqual(seguidos(3), [6, 12, 18]);
   assert.equal(seguidos(20).at(-1), 90);
