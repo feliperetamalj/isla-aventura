@@ -37,10 +37,10 @@ export function flechasDe(x, y, umbral = UMBRAL) {
 }
 
 const CSS = `
-.isla-tactil{position:absolute;inset:0;pointer-events:none;z-index:20;--cristal:rgba(255,255,255,.26);--borde:rgba(255,255,255,.6);touch-action:none;user-select:none;-webkit-user-select:none}
+.isla-tactil{position:absolute;inset:0;pointer-events:none;z-index:20;--cristal:rgba(255,255,255,.32);--borde:rgba(255,255,255,.6);touch-action:none;user-select:none;-webkit-user-select:none}
 .isla-tactil [hidden]{display:none!important}
 .isla-tactil .it-palanca,.isla-tactil .it-boton{pointer-events:auto;position:absolute;display:grid;place-items:center;color:#fff;font:800 1.5rem/1 system-ui,sans-serif;text-shadow:0 1px 2px rgba(0,0,0,.35);
-  background:var(--cristal);box-shadow:inset 0 0 0 2px var(--borde),0 8px 22px rgba(0,0,0,.25);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);touch-action:none;border:0;cursor:pointer}
+  background:var(--cristal);box-shadow:inset 0 0 0 2px var(--borde),0 8px 22px rgba(0,0,0,.25);touch-action:none;border:0;cursor:pointer}
 .isla-tactil .it-palanca{left:max(24px,env(safe-area-inset-left));bottom:max(24px,env(safe-area-inset-bottom));width:150px;height:150px;border-radius:50%}
 .isla-tactil .it-palanca i{width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 3px 10px rgba(0,0,0,.3);transform:translate(var(--x,0),var(--y,0));transition:transform 120ms cubic-bezier(.2,.9,.3,1.2)}
 .isla-tactil .it-palanca.activa i{transition:none}
