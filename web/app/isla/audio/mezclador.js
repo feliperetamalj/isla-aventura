@@ -111,7 +111,7 @@ if (typeof AudioWorkletGlobalScope !== 'undefined' || typeof registerProcessor =
       this.cuadros = 0;
       this.port.onmessage = (e) => {
         const d = e.data;
-        if (d.tipo === 'pcm') this.m.push(d.pcm, d.cuadros, d.tasa);
+        if (d.tipo === 'pcm') { this.m.push(d.pcm, d.cuadros, d.tasa); this.port.postMessage({ tipo: 'cola', cola: this.m.size, sonando: this.m.primed }); }
         else if (d.tipo === 'vaciar') { this.m.size = 0; this.m.head = 0; this.m.primed = false; }
       };
     }

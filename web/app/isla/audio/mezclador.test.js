@@ -60,3 +60,12 @@ test('cola adaptativa: cada corte sube la cola objetivo 20 ms hasta 160 ms; sin 
   assert.equal(m.objetivo, 0.16);
   assert.equal(m.stats.objetivo, 160);
 });
+test('el procesador avisa tras cada trozo cuánto queda en la cola y si está sonando (lo usa el estirado de Atletismo)', async () => {
+  let P = null; globalThis.sampleRate = 48000; globalThis.AudioWorkletProcessor = class { constructor() { this.port = { l: [], postMessage(m) { this.l.push(m); } }; } }; globalThis.registerProcessor = (_n, c) => { P = c; };
+  try { await import('./mezclador.js?procesador'); } finally { delete globalThis.registerProcessor; }
+  const p = new P(), manda = (n) => p.port.onmessage({ data: { tipo: 'pcm', pcm: new Int16Array(2 * n), cuadros: n, tasa: 32000 } });
+  manda(1000); assert.deepEqual(p.port.l, [{ tipo: 'cola', cola: 1000, sonando: false }]);
+  manda(1000); p.process([], [[new Float32Array(128), new Float32Array(128)]]); manda(534);
+  assert.equal(p.port.l.at(-1).sonando, true); assert.ok(p.port.l.at(-1).cola > 2400 && p.port.l.at(-1).cola < 2534);
+  delete globalThis.sampleRate; delete globalThis.AudioWorkletProcessor;
+});

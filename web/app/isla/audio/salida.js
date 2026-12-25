@@ -15,7 +15,7 @@ export async function crearSalida({ contexto, destino = null, url = new URL('./m
   nodo.connect(destino ?? contexto.destination);
   const salida = {
     nodo,
-    estado: { faltan: 0, recortes: 0, min: 0, max: 0 },
+    estado: { faltan: 0, recortes: 0, min: 0, max: 0 },   // y tras cada trozo: cola (cuadros en la cola del parlante) y sonando
     // pcm: Int16Array entrelazado (L, R); se copia: el que llega suele ser una vista del heap del wasm
     alimentar(pcm, cuadros, tasa) {
       const copia = pcm.slice(0, cuadros * 2);
@@ -24,7 +24,7 @@ export async function crearSalida({ contexto, destino = null, url = new URL('./m
     vaciar() { nodo.port.postMessage({ tipo: 'vaciar' }); },
     cerrar() { try { nodo.disconnect(); } catch { /* ya cerrado */ } },
   };
-  nodo.port.onmessage = (e) => { if (e.data.tipo === 'estado') Object.assign(salida.estado, e.data); };
+  nodo.port.onmessage = (e) => { if (e.data.tipo === 'estado' || e.data.tipo === 'cola') Object.assign(salida.estado, e.data); };
   return salida;
 }
 
