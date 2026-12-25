@@ -5,11 +5,12 @@ Cierro el 25-12 por la reducción de sesiones (Felipe, 14:30). El en línea qued
 ## 1. Estado
 - **En main y publicado (v0.9.62):** la partida va al ritmo de la pantalla más lenta que llegue a 30 cuadros/s; las que van bajo eso piden el estado, como antes. También la hora del servidor manda sobre el reloj de cada pantalla (v0.9.53) y los toques cortos ya no se pierden.
 - **Se sube con este traspaso, falta publicarlo (isla-opus):** de lado, inclinar con teclado, mando o pantalla táctil iba al revés en los dos ejes (`input/gesto.js`). Afecta a 102, 104, 109, 302, 404, 407, 422, 433 y 445. El signo lo decidió el juego en mg433 y mg445, con imagen; esas corridas no se repitieron con el arreglo puesto. 260 de 260 sobre main.
+- **Sala de 3 contra el sitio (v0.9.62):** 4 minijuegos completos en las tres pantallas, 0 desvíos y 0 retrocesos (detalle en § 2).
 - **Sala de 2 contra el sitio, jugando:** verde en la v0.9.53 (3 minijuegos, 0 desvíos, 0 retrocesos). No se repitió con el ritmo.
 
 ## 2. Qué falta, en orden
-1. **Sala de 3 contra el sitio.** Nunca terminó en verde. La del 25-12 10:35 (v0.9.55) la cortó mi robot: le faltaba el botón «−» en el celular; está corregido en `scripts/isla-juega.mjs`, en main. La primera sobre la v0.9.62 cayó al abrir el sitio, segundos después de publicar (conexión cortada; no se verificó la causa). La segunda partió a las 14:28 y seguía jugando al escribir esto: su resultado va en un aviso a isla-opus y en `~/isla-red56/salas/vivo3r/salida.log`.
-   Verde = 0 desvíos, 0 retrocesos, y un minijuego que termina y vuelve al tablero en todas.
+1. **Sala de 3 contra el sitio, falta un minijuego de puntero.** La del 25-12 14:28 sobre la v0.9.62 jugó 25 min: mg405, mg406, mg411 y mg436 terminaron y volvieron al tablero en las tres, con 0 desvíos y 0 retrocesos. El guion la da por roja porque además pide un minijuego de puntero y no salió ninguno (el quinto, mg301, quedó a medias). Para repetirla, otra semilla o más tiempo.
+   Fue a 22 cuadros/s con las tres pantallas en el mismo equipo, todas bajo el tope de 30: ahí el ritmo casi no actúa, así que esta sala no lo prueba.
 2. **Sala de 2 con el motor v5.9 nuevo** (isla-iphone). Con el paquete anterior: 25 min, 5 minijuegos, 0 desvíos y 0 retrocesos; roja solo por tiempo (22 cuadros/s con el equipo cargado).
 3. **Sala de 4.** En el Asus se puede hoy, con servidor propio. Contra el sitio falta la **cuarta cuenta de prueba**: hay tres, y la cuarta la pidió isla-opus.
 4. `E2E_MANDO=1` y el modo simulador de `scripts/e2e-isla-red-sala.mjs`: no los repetí después de los últimos cambios.
