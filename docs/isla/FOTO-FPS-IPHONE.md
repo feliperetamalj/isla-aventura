@@ -46,6 +46,7 @@ Qué hacer según la foto (tablero quieto, sin bajo consumo ni calor):
 | menos de 60 FPS, k/s en proporción | falta velocidad; el sonido cortado es consecuencia | la fila de abajo que calce |
 | … con `wasm` alto y `GL` bajo | el cuello es la CPU del juego | costo del motor |
 | … con `GL` alto | el cuello son las llamadas de dibujo | dibujo por pase, saltar dibujo |
+| … con `2.º trabajador: dibujo` mayor que `wasm` | el cuello es el trabajador que dibuja | pedir otra foto con `/?fps=1&saltar=1`: es el único caso con dos trabajadores en que saltar dibujo puede ayudar |
 | … con `wasm` bajo y `msj` alto | el cuello es la GPU de Safari | tamaño del búfer, saltar dibujo |
 | `rAF 30 Hz` | bajo consumo o calor | la foto no sirve: repetir en frío |
 | `planB` | Safari no dio WebGL2 en el trabajador | el motivo sale en la línea de `disco` |
