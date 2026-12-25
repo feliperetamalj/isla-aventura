@@ -22,6 +22,9 @@ export const VIGENCIA_MS = 500;           // el celular manda mientras haya envi
 export const COLA = 6, COLA_MAX = 60;      // colchón (muestras de 5 ms) antes de sacar, y tope para botar aunque se mueva (basquet/input/entrada.js)
 const COLA_TOPE = 400, QUIETO = 1.5;
 const CUADROS_PULSO_BOTON = 4;             // un toque de tecla suelto dura al menos 4 cuadros (el juego lee el flanco)
+// Lo que se aprieta y se suelta entre dos lecturas queda apretado estas lecturas: con el juego a 9 cuadros por segundo pasan 110 ms entre una y
+// otra y un toque corto se perdía entero. 2, como cada cambio en la cola de los botones táctiles (touch/botones.js)
+const CUADROS_SIN_LEER = 2;
 // Agitar sin sensores (teclado, mando, pantalla táctil, botón libre): en la ruta C va como el bit de gesto del propio motor (wiiparty-recomp
 // engine/include/wp/input.h kMotionShake; wiimote.cpp update_motion lo vuelve una sacudida de 6 Hz a 200 Hz sobre el acelerómetro, la misma que
 // usa su teclado, con la que se jugaron los minijuegos). Viaja en la muestra: en línea es entrada como cualquier botón. Un toque = un ciclo (10 cuadros).
@@ -60,7 +63,7 @@ export const agitaCon = (min, nombre) => !!min?.mov.includes('agitar') && !!AGIT
 export function crearAsiento(sala) {
   const cel = crearCelular({ ir: false }), gesto = crearGesto();
   const libres = new Map();   // botón → cuántas fuentes lo sostienen agitando (se suelta igual aunque cambie el minijuego)
-  let pulsoAg = 0;
+  let pulsoAg = 0, agSinLeer = false;
   const agitaLibre = (nombre, abajo) => {
     const n = libres.get(nombre) ?? 0;
     if (abajo && agitaCon(sala.min, nombre)) { libres.set(nombre, n + 1); asiento.agitar(true); }
@@ -71,11 +74,13 @@ export function crearAsiento(sala) {
   let nCola = 0, llenando = true, ultima = null, ultimaMuestra = -Infinity, previa = null;
   let punt = null, inclinar = [0, 0], girar = 0, agitar = 0, meta = [0, 0, 0], rampa = [0, 0, 0];
   const sacar = () => {   // la muestra más vieja; los botones que había antes se aplican al pasar
-    while (cola.length) { const m = cola.shift(); if (m.boton) { cel.boton(m.boton, m.down); continue; } nCola--; return m; }
+    while (cola.length) { const m = cola.shift(); if (m.boton) { cel.boton(m.boton, m.down); flanco(m.boton, m.down); continue; } nCola--; return m; }
     return null;
   };
   const quieto = () => { const m = cola.find((x) => !x.boton); return !m || Math.hypot(m.w[0], m.w[1], m.w[2]) < QUIETO; };
-  const sostener = (nombre, abajo) => cuentas.set(nombre, Math.max(0, (cuentas.get(nombre) ?? 0) + (abajo ? 1 : -1)));
+  const sinLeer = new Set();   // apretados que el juego todavía no ha leído
+  const flanco = (nombre, abajo) => { if (abajo) sinLeer.add(nombre); else if (sinLeer.delete(nombre)) pulsos.set(nombre, CUADROS_SIN_LEER); };
+  const sostener = (nombre, abajo) => { cuentas.set(nombre, Math.max(0, (cuentas.get(nombre) ?? 0) + (abajo ? 1 : -1))); if (abajo || !cuentas.get(nombre)) flanco(nombre, abajo); };
   const asiento = {
     // Mensaje `rm` del celular, del Wii Remote real o del Joy-Con (web/app/game/input/remote.js documenta el formato)
     rm(msg, t = performance.now()) {
@@ -128,11 +133,14 @@ export function crearAsiento(sala) {
     inclinar(x, y) { inclinar = [x, y]; },   // −1…1
     girar(v) { girar = v; },
     empujar(x, y, giro) { meta = [x, y, giro]; },   // teclas o cruceta (−1, 0 o 1): crece de a poco mientras se mantiene y vuelve al soltar
-    agitar(on) { agitar = Math.max(0, agitar + (on ? 1 : -1)); },
+    agitar(on) {   // soltado antes de que el juego lo lea: vale por un toque (un ciclo)
+      agitar = Math.max(0, agitar + (on ? 1 : -1));
+      if (on) agSinLeer = true; else if (agSinLeer && !agitar) { agSinLeer = false; asiento.sacudir(); }
+    },
     sacudir() { pulsoAg = CUADROS_SACUDIDA; },   // un golpe suelto (un toque del botón «¡Agita!»)
     get agitando() { return agitar > 0 || pulsoAg > 0; },
     // suelta todo, también lo que sostenía el celular o el Wii Remote: si se levanta en la pausa o sin conexión, ese aviso no llega
-    soltar() { cola.length = 0; nCola = 0; llenando = true; cel.botones(0); teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; meta = [0, 0, 0]; rampa = [0, 0, 0]; gesto.soltar(); },
+    soltar() { cola.length = 0; nCola = 0; llenando = true; cel.botones(0); teclas.clear(); cuentas.clear(); pulsos.clear(); cruces.clear(); libres.clear(); inclinar = [0, 0]; girar = 0; agitar = 0; pulsoAg = 0; agSinLeer = false; sinLeer.clear(); meta = [0, 0, 0]; rampa = [0, 0, 0]; gesto.soltar(); },
     get puntoActual() { return punt; },
     get pose() { return sala.pose; },
     get minijuego() { return sala.min; },
@@ -142,6 +150,7 @@ export function crearAsiento(sala) {
     // conGesto: la sacudida va en el acelerómetro sintético (ruta B); en la ruta C la hace el motor con SACUDIDA_BIT
     tomar(k, t, conGesto = true) {
       const sacude = asiento.agitando;
+      agSinLeer = false;
       if (pulsoAg > 0) pulsoAg--;
       if (t - ultimaMuestra < VIGENCIA_MS) {
         while (nCola > k + COLA_MAX || (nCola > k + COLA + 2 && !cel.mascara && quieto())) sacar();
@@ -160,6 +169,7 @@ export function crearAsiento(sala) {
       return { usar: null, fila: gesto.cuadro({ pose: sala.pose, inclinar: [tope1(inclinar[0] + rampa[0]), tope1(inclinar[1] + rampa[1])], girar: tope1(girar + rampa[2]), agitar: conGesto && sacude, tope }), sacude };
     },
     mascara() {
+      sinLeer.clear();
       let m = cel.mascara;
       for (const [n, c] of cuentas) if (c > 0) m |= BIT[n];
       for (const [n, c] of pulsos) { m |= BIT[n]; if (c <= 1) pulsos.delete(n); else pulsos.set(n, c - 1); }

@@ -398,3 +398,36 @@ test('soltar() suelta también lo que sostenía el celular (se levantó durante 
   a.soltar();   // con el botón todavía en la cola
   assert.equal(e.muestra(1, 2, T0 + 2032).buttons, 0);
 });
+
+// Con el juego a 9 cuadros por segundo pasan ~110 ms entre dos lecturas: un toque de 100 ms baja y sube sin que nadie lo mire
+test('un toque que empieza y termina entre dos lecturas llega al juego igual, desde cualquier control, y después se suelta', () => {
+  const toques = {
+    teclado: (a) => { a.tecla('Enter', true); a.tecla('Enter', false); },
+    mouse: (a) => { a.mouse(0, true); a.mouse(0, false); },
+    táctil: (a) => { a.boton('A', true); a.boton('A', false); },
+    celular: (a, t) => { for (const down of [true, false]) a.rm({ t: 'rm', k: 'btn', b: 'A', down }, t); },
+    'celular con sensores': (a, t) => {
+      a.rm({ t: 'rm', k: 'smp', s: Array(12).fill([0, 0, 0, 0, 0, 1]) }, t);
+      for (const down of [true, false]) a.rm({ t: 'rm', k: 'btn', b: 'A', down }, t);
+      a.rm({ t: 'rm', k: 'smp', s: Array(12).fill([0, 0, 0, 0, 0, 1]) }, t);
+    },
+  };
+  for (const [control, toque] of Object.entries(toques)) {
+    const e = crearEntradaIsla(), a = e.asiento(1), ve = [];
+    e.muestra(1, 0, T0);
+    toque(a, T0 + 50);
+    for (let c = 1; c <= 12; c++) ve.push(!!(e.muestra(1, c, T0 + 110 * c).buttons & BIT.A));
+    assert.ok(ve.includes(true), `${control}: el juego no vio el toque`);
+    assert.equal(ve.lastIndexOf(true) - ve.indexOf(true) + 1, 2, `${control}: dura dos lecturas`);
+    assert.equal(ve.at(-1), false, `${control}: quedó apretado`);
+  }
+});
+
+test('la cruceta y el agitar de un toque entre dos lecturas también llegan', () => {
+  const e = crearEntradaIsla(), a = e.asiento(1);
+  a.tecla('ArrowUp', true); a.tecla('ArrowUp', false);
+  a.tecla('Space', true); a.tecla('Space', false);
+  assert.equal(e.muestra(1, 0, T0).buttons, BIT.UP | SACUDIDA_BIT);
+  for (let c = 1; c < CUADROS_SACUDIDA; c++) assert.ok(e.muestra(1, c, T0 + 16 * c).buttons & SACUDIDA_BIT);
+  assert.equal(e.muestra(1, CUADROS_SACUDIDA, T0 + 200).buttons, 0);
+});
