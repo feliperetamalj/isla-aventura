@@ -1,0 +1,53 @@
+--- a/engine/src/gpu/gx_render_gl.cpp	2026-12-24 16:59:16.332833666 -0300
++++ b/engine/src/gpu/gx_render_gl.cpp	2026-12-24 22:35:01.467440381 -0300
+@@ -1033,6 +1033,8 @@
+ #endif
+ uint32_t g_vertex_cursor = kVertexCapacity;
+ uint32_t g_batches = 0;
++uint64_t g_lotes = 0, g_lotes_copia = 0;   // reconocimiento (WP_LOG_COPIAS)
++const bool g_log_copias = std::getenv("WP_LOG_COPIAS") != nullptr;
+ uint32_t g_batch_vertices = 0;
+ double g_batch_seconds = 0.0;
+ uint32_t g_write_backs = 0;
+@@ -1877,6 +1879,7 @@
+         last_constants = last_xf = UINT32_MAX;
+     }
+     g_batches++;
++    g_lotes++;
+     g_batch_vertices += static_cast<uint32_t>((pending.raw ? pending.raw_vertices.size() : pending.vertices.size()) - pending.first_vertex);
+     // Sin dual source: si la mezcla usa el alfa del TEV, out_color.a lo lleva (bit 16 de header.w) y, si además se escribe
+     // otro alfa (constante o resultado de una operación lógica), una segunda pasada escribe solo ese alfa.
+@@ -2085,6 +2088,7 @@
+     }
+     auto started = std::chrono::steady_clock::now();
+     g_batches++;
++    g_lotes++;
+     g_batch_vertices += static_cast<uint32_t>(pending.vertices.size());
+     gl.BindBuffer(GL_UNIFORM_BUFFER, g_device.constants);
+     gl.BufferData(GL_UNIFORM_BUFFER, sizeof(Constants), &pending.constants, GL_STREAM_DRAW);
+@@ -2646,6 +2650,12 @@
+     if (width <= 0 || height <= 0) {
+         return;
+     }
++    // reconocimiento (WP_QUITAR="256x256:8,640x480:4"): esa copia descarta sus dibujos pendientes y copia lo recién borrado
++    static const std::string quitar = [] { const char* v = std::getenv("WP_QUITAR"); return v ? std::string(",") + v + "," : std::string(); }();
++    const std::string firma = "," + std::to_string(width) + "x" + std::to_string(height) + ":" + std::to_string(format) + ",";
++    if (!quitar.empty() && quitar.find(firma) != std::string::npos) {
++        finish_pending(false);
++    }
+     flush_pending();
+     CopiedTexture& entry = g_device.copies[address];
+     uint32_t w = static_cast<uint32_t>(width);
+@@ -2663,6 +2673,12 @@
+         }
+     }
+     run_copy(entry.converted, target_width, target_height, x, y, width, height, format, intensity, alpha || depth, depth, filter);
++    if (g_log_copias) {
++        std::fprintf(stderr, "copia c%llu %08x %ux%u de %dx%d+%d+%d fmt %u%s%s%s lotes %llu\n", static_cast<unsigned long long>(g_frame), address,
++                     entry.logical_width, entry.logical_height, width, height, x, y, format, half ? " mitad" : "", depth ? " prof" : "",
++                     intensity ? " int" : "", static_cast<unsigned long long>(g_lotes - g_lotes_copia));
++        g_lotes_copia = g_lotes;
++    }
+     entry.view = entry.converted.texture;
+     entry.frame = g_frame;
+     entry.bytes = entry.logical_width * entry.logical_height * copy_bits(format) / 8;
