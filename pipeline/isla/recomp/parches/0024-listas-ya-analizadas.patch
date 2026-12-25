@@ -71,7 +71,26 @@
          }
          return 9;
      }
-@@ -2081,6 +2089,184 @@
+@@ -2043,7 +2051,7 @@
+         if (size < 5) {
+             return 0;
+         }
+-        load_bp(be32(data + 1));
++        [[clang::always_inline]] load_bp(be32(data + 1));
+         return 5;
+     }
+     if (command & kCommandDrawMask) {
+@@ -2072,7 +2080,8 @@
+ size_t parse(const uint8_t* data, size_t size, bool list) {
+     size_t offset = 0;
+     while (offset < size) {
+-        size_t used = parse_one(data + offset, size - offset, list);
++        size_t used;
++        [[clang::always_inline]] used = parse_one(data + offset, size - offset, list);   // una llamada por comando se nota en el hilo del dibujo
+         if (used == 0) {
+             break;
+         }
+@@ -2081,6 +2090,184 @@
      return offset;
  }
  
@@ -256,7 +275,7 @@
  }
  
  const uint32_t* bp_registers() {
-@@ -2425,9 +2611,11 @@
+@@ -2425,9 +2612,11 @@
          state::track_writes();
      }
      state::take_written(pages);
