@@ -1,0 +1,33 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp. Licencia: GPL-3.0. Va encima del parche 3.
+Los WP_POLL_AT dentro de un manejador de interrupción pisan g_poll_resume: se restablece al volver de cada manejador, así la
+siguiente entrega del mismo sondeo guarda el punto del código interrumpido (hallado y probado en GDB por isla-re-astra).
+
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -132,6 +132,7 @@
+     g_in_interrupt = true;
+     call(c, handler);
+     g_in_interrupt = false;
++    g_poll_resume = resume;
+     restore_interrupted(c, context);
+ }
+ 
+@@ -142,7 +143,9 @@
+ constexpr uint32_t kReschedule = 0x8013fd00;
+ 
+ void dispatch_external(Cpu& c, uint32_t index, uint32_t handler, uint32_t context) {
+-    save_interrupted(c, context, interrupted_at());
++    // the WP_POLL_AT inside the handler overwrite g_poll_resume: keep this poll's resume point for the next delivery (isla-re-astra)
++    uint32_t resume = interrupted_at();
++    save_interrupted(c, context, resume);
+     enter_exception_context(context);
+     g_in_interrupt = true;
+     c.msr &= ~kMsrExternalInterrupt;
+@@ -153,6 +156,7 @@
+     call(c, kEnableScheduler);
+     call(c, kReschedule);
+     g_in_interrupt = false;
++    g_poll_resume = resume;
+     restore_interrupted(c, context);
+ }
+ 

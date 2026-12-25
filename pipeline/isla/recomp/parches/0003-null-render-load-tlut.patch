@@ -1,0 +1,16 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (ver ../LICENSE). Se aplica con `git apply`, en orden, sobre 2bf022c.
+
+diff --git a/engine/src/gpu/null_render.cpp b/engine/src/gpu/null_render.cpp
+index b274f51..aaec576 100644
+--- a/engine/src/gpu/null_render.cpp
++++ b/engine/src/gpu/null_render.cpp
+@@ -65,8 +65,6 @@ void copy_to_texture(uint32_t, uint32_t, int, int, int, int, bool, uint32_t, boo
+ 
+ void invalidate_textures() {}
+ 
+-void load_tlut(uint32_t, uint32_t, uint32_t) {}
+-
+ void clear(int, int, int, int) {}
+ 
+ }

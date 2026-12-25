@@ -1,0 +1,67 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+
+Aplicar con git apply después de fibras/1-emisor-sondeos y regenerar el DOL
+con la lista de destinos de los REL de la segunda pasada de traducir.sh.
+Un DOL ya traducido no incluye este cambio.
+
+El hilo ocioso repite una carga de la cola en RAM y una comparación hasta
+que WP_POLL_AT entrega el control al runtime. En pila única ninguna de esas
+vueltas intermedias puede despertar un hilo. Al tomar la rama se adelanta
+solo el contador de esa espera. El sondeo conserva el destino de reanudación
+y se ejecuta con los mismos registros. Las lecturas de dispositivos y el
+resto de los saltos siguen el camino normal.
+
+diff --git a/recompiler/recomp.py b/recompiler/recomp.py
+index 7f21cac..85aba17 100644
+--- a/recompiler/recomp.py
++++ b/recompiler/recomp.py
+@@ -131,7 +131,17 @@ def falls_through(instr):
+     return instr.mn != "rfi"
+ 
+ 
+-def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump):
++def idle_branch(instrs, index):
++    if index < 2:
++        return False
++    load, cmp, branch = instrs[index-2:index+1]
++    return (load.mn == "lwz" and load.ra == 13 and load.rt == 0
++            and cmp.mn == "cmpi" and cmp.ra == 0 and cmp.crfd == 0 and cmp.simm == 0
++            and branch.mn == "bc" and branch.bo == 12 and branch.bi == 2
++            and not branch.lk and branch.target == load.addr)
++
++
++def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump, name=None):
+     if start in replacements:
+         return render_replacement(start, replacements[start], stats)
+     end = start + 4 * len(instrs)
+@@ -145,7 +155,7 @@ def render_function(start, instrs, entries, dol, stats, replacements, save_conte
+             emitter.resume_after(instr.target)
+     lines = [f"void {function_name(start)}(wp::Cpu& c) {{", f"    WP_ENTER({u32(start)});", "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] uint32_t q = 0;"]
+     body = []
+-    for instr in instrs:
++    for index, instr in enumerate(instrs):
+         if instr.addr in labels:
+             body.append(f"{label(instr.addr)}:")
+         if instr.addr in emitter.resume_points:
+@@ -154,6 +164,12 @@ def render_function(start, instrs, entries, dol, stats, replacements, save_conte
+             continue
+         if instr.mn is None:
+             stats["illegal"] += 1
++        if name == "OSSelectThread" and idle_branch(instrs, index):
++            # La cola en RAM solo puede cambiar en el próximo sondeo. Las vueltas
++            # hasta entonces repiten la misma carga y comparación, sin tocar CTR.
++            body.extend(["#ifdef WP_SINGLE_STACK",
++                         "    if (wp::cr_get(c, 2) && !wp::slow_address(ea)) wp::g_poll_counter = 1;",
++                         "#endif"])
+         body.extend("    " + line for line in emitter.emit(instr))
+     if end in emitter.resume_points:
+         body.append(f"{resume_label(end)}:")
+@@ -234,7 +250,7 @@ def main():
+     chunks = []
+     current = []
+     for start in entries:
+-        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump))
++        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump, names.get(start)))
+         current.append("")
+         if len(current) >= LINES_PER_FILE:
+             chunks.append(current)

@@ -1,0 +1,18 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (ver ../LICENSE). Se aplica con `git apply`, en orden, sobre 2bf022c.
+
+diff --git a/engine/src/platform/discord_presence.cpp b/engine/src/platform/discord_presence.cpp
+index cfbe576..bfaa932 100644
+--- a/engine/src/platform/discord_presence.cpp
++++ b/engine/src/platform/discord_presence.cpp
+@@ -420,6 +420,10 @@ void worker() {
+ }
+ 
+ void start(const char* application_id) {
++#ifdef __EMSCRIPTEN__
++    (void)application_id;
++    return;  // sin hilos ni sockets en wasm
++#endif
+     std::lock_guard<std::mutex> guard(g_lock);
+     if (g_running || !application_id || !*application_id) {
+         return;

@@ -1,0 +1,60 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+SPDX-License-Identifier: GPL-3.0-only
+
+Aplicar sobre el motor con registro de páginas y volver a compilar dsp.cpp.
+El traductor del DSP, el DOL y los REL quedan intactos.
+
+Si todos los bytes de la transferencia caben en un banco, se calcula la
+dirección física una vez. Al escribir en la memoria del juego, se guardan
+las páginas afectadas antes de copiar. Se conserva el registro individual
+de escrituras del verificador y la ruta por palabra al cruzar un límite.
+Las copias de dos bytes admiten direcciones impares y conservan el orden
+de bytes del original. El bucle no requiere SIMD.
+
+diff --git a/engine/src/audio/dsp.cpp b/engine/src/audio/dsp.cpp
+--- a/engine/src/audio/dsp.cpp
++++ b/engine/src/audio/dsp.cpp
+@@ -910,8 +910,30 @@
+     return 0;
+ }
+ 
++// Al cruzar el límite de un banco, cada palabra vuelve a pasar por dma_address.
++static bool dma_contiguous(u32 address, u32 words) {
++    const u32 mask = (address & wp::dsp::kMem2Base) ? wp::dsp::kMem2Mask : wp::dsp::kMem1Mask;
++    return (address & mask) + 2 * words <= mask + 1;
++}
++
++static void copy_dsp_words(void* __restrict destination, const void* __restrict source, u32 words) {
++    auto* out = static_cast<u8*>(destination);
++    auto* in = static_cast<const u8*>(source);
++    u32 i = 0;
++    for (; i < words; i++) {
++        u16 value;
++        std::memcpy(&value, in + 2 * i, sizeof value);
++        value = __builtin_bswap16(value);
++        std::memcpy(out + 2 * i, &value, sizeof value);
++    }
++}
++
+ void DMAToDSP(u16* destination, u32 address, u32 size) {
+     u32 words = dsp_words(destination, size);
++    if (words && dma_contiguous(address, words)) {
++        copy_dsp_words(destination, wp::host(dma_address(address)), words);
++        return;
++    }
+     for (u32 i = 0; i < words; i++) {
+         destination[i] = __builtin_bswap16(wp::rd16_reversed(dma_address(address + 2 * i)));
+     }
+@@ -928,6 +950,12 @@
+             wp::dsp::record_write(dma_address(address + 2 * i), static_cast<uint8_t>(source[i] >> 8));
+             wp::dsp::record_write(dma_address(address + 2 * i) + 1, static_cast<uint8_t>(source[i]));
+         }
++    }
++    if (words && dma_contiguous(address, words)) {
++        const u32 first = dma_address(address);
++        wp::before_host_write(first, 2 * words);
++        copy_dsp_words(wp::host(first), source, words);
++        return;
+     }
+     for (u32 i = 0; i < words; i++) {
+         wp::wr16_reversed(dma_address(address + 2 * i), __builtin_bswap16(source[i]));

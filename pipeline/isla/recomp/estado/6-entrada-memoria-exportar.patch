@@ -1,0 +1,153 @@
+Parche de Isla Aventura (isla-vm) para wiiparty-recomp. Licencia: GPL-3.0. Va encima de los parches 1 a 5 (sobre el árbol unapila).
+Para el en línea con el juego real (pipeline/isla/recomp/estado/simwasm.mjs): wp_entrada (igual que el 0007 de isla-recomp), wp_leer y
+wp_escribir8 (memoria de la Wii; la escritura va por wr8 y entra al registro de páginas: relevo por la CPU, MAPA § 7.1), y el estado
+completo para quien entra o se resincroniza: state::export_all/import_all (runtime + MEM1 + MEM2) con wp_exportar/wp_exportado/wp_importar.
+
+diff --git a/engine/include/wp/state.h b/engine/include/wp/state.h
+index a26278b..f79f7f4 100644
+--- a/engine/include/wp/state.h
++++ b/engine/include/wp/state.h
+@@ -83,6 +83,10 @@ void rewind(Cpu& c, uint32_t id);
+ // free the points older than `id` (no rollback before it any more)
+ void forget_before(uint32_t id);
+ 
++// the whole state (runtime + MEM1 + MEM2), for a screen that joins or resyncs; importing drops every point (begin() again)
++void export_all(Cpu& c, std::vector<uint8_t>& out);
++void import_all(Cpu& c, const uint8_t* data, size_t size);
++
+ struct Statistics {
+     size_t points;
+     size_t logged_pages;
+diff --git a/engine/src/app/wasm_api.cpp b/engine/src/app/wasm_api.cpp
+index f82080b..c9cce05 100644
+--- a/engine/src/app/wasm_api.cpp
++++ b/engine/src/app/wasm_api.cpp
+@@ -8,6 +8,9 @@
+ #include <string>
+ 
+ #include "wp/cpu.h"
++#include <cstring>
++#include "wp/frame_input.h"
++#include "wp/memory.h"
+ #include "wp/determinism.h"
+ #include "wp/runtime.h"
+ #include "wp/state.h"
+@@ -17,9 +20,12 @@
+ int prepare(const std::string& extracted, std::string nand_root, uint32_t& entry);
+ 
+ namespace {
++// entrada del sitio por asiento (muestra de 15 B del formato .wpin); la toma el próximo retrace (como el parche 0007 de isla-recomp)
++wp::frame_input::Packed g_entrada[wp::frame_input::kChannels];
+ wp::Cpu g_cpu{};
+ uint32_t g_entry = 0;
+ bool g_marking = false;
++uint8_t* g_exportado = nullptr;
+ }
+ 
+ extern "C" {
+@@ -31,9 +37,37 @@ EMSCRIPTEN_KEEPALIVE int wp_iniciar(const char* extracted, const char* nand) {
+     }
+     wp::video::start();
+     wp::init_threads(g_cpu);
++    for (uint32_t canal = 0; canal < wp::frame_input::kChannels; canal++) {
++        wp::frame_input::set_remote_source(canal, [](uint64_t, uint32_t c, wp::frame_input::Packed& out) {
++            out = g_entrada[c];
++            return true;
++        });
++    }
+     return 0;
+ }
+ 
++// muestra del asiento `canal` (15 B) o nullptr = desconectado; la usa el próximo retrace
++EMSCRIPTEN_KEEPALIVE void wp_entrada(uint32_t canal, const uint8_t* muestra) {
++    if (canal >= wp::frame_input::kChannels) {
++        return;
++    }
++    if (muestra) {
++        std::memcpy(g_entrada[canal].bytes, muestra, wp::frame_input::kPackedSize);
++    } else {
++        g_entrada[canal] = wp::frame_input::Packed{};
++    }
++}
++
++// memoria de la Wii para el sitio (relevo por la CPU, MAPA § 7.1): lectura big endian de 1, 2 o 4 bytes, y escritura de un byte por wr8,
++// así entra en el registro de páginas del rollback
++EMSCRIPTEN_KEEPALIVE uint32_t wp_leer(uint32_t direccion, uint32_t bytes) {
++    return bytes == 1 ? wp::rd8(direccion) : bytes == 2 ? wp::rd16(direccion) : wp::rd32(direccion);
++}
++
++EMSCRIPTEN_KEEPALIVE void wp_escribir8(uint32_t direccion, uint32_t valor) {
++    wp::wr8(direccion, static_cast<uint8_t>(valor));
++}
++
+ // runs the guest until the first poll after the next retrace
+ EMSCRIPTEN_KEEPALIVE void wp_cuadro() {
+     wp::run_frame(g_cpu, g_entry);
+@@ -53,6 +87,24 @@ EMSCRIPTEN_KEEPALIVE void wp_restaurar(uint32_t id) {
+     wp::state::rewind(g_cpu, id);
+ }
+ 
++// estado completo (runtime + MEM1 + MEM2) para quien entra o se resincroniza: wp_exportar() deja los bytes en wp_exportado()/wp_exportado_tam()
++EMSCRIPTEN_KEEPALIVE uint32_t wp_exportar() {
++    static std::vector<uint8_t> buffer;
++    wp::state::export_all(g_cpu, buffer);
++    g_exportado = buffer.data();
++    return static_cast<uint32_t>(buffer.size());
++}
++
++EMSCRIPTEN_KEEPALIVE uint8_t* wp_exportado() {
++    return g_exportado;
++}
++
++// carga un estado exportado; borra los puntos (el próximo wp_guardar empieza de nuevo)
++EMSCRIPTEN_KEEPALIVE void wp_importar(const uint8_t* datos, uint32_t tam) {
++    wp::state::import_all(g_cpu, datos, tam);
++    g_marking = false;
++}
++
+ // no rollback before `id` any more: frees the older points
+ EMSCRIPTEN_KEEPALIVE void wp_olvidar_antes(uint32_t id) {
+     wp::state::forget_before(id);
+diff --git a/engine/src/core/state.cpp b/engine/src/core/state.cpp
+index b555d3f..d790cd9 100644
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -155,6 +155,38 @@ void forget_before(uint32_t id) {
+     }
+ }
+ 
++constexpr uint32_t kMem1Size = 0x01800000, kMem2Base = 0x10000000, kMem2Size = 0x04000000;
++
++void export_all(Cpu& c, std::vector<uint8_t>& out) {
++    std::vector<uint8_t> runtime;
++    save_runtime(c, runtime);
++    out.clear();
++    Writer w{out};
++    w.value(static_cast<uint32_t>(runtime.size()));
++    w.bytes(runtime.data(), runtime.size());
++    w.bytes(g_memory, kMem1Size);
++    w.bytes(g_memory + kMem2Base, kMem2Size);
++}
++
++void import_all(Cpu& c, const uint8_t* data, size_t size) {
++    Reader r{data, data + size};
++    uint32_t n;
++    r.value(n);
++    if (n > size) {
++        fatal_error("snapshot: bad exported state");
++    }
++    std::vector<uint8_t> runtime(n);
++    r.bytes(runtime.data(), n);
++    r.bytes(g_memory, kMem1Size);
++    r.bytes(g_memory + kMem2Base, kMem2Size);
++    for (Point& point : g_points) {
++        release(point);
++    }
++    g_points.clear();
++    load_runtime(c, runtime);
++    next_epoch();
++}
++
+ Statistics statistics() {
+     Statistics s{g_points.size(), 0, g_points.empty() ? 0 : g_points.back().runtime.size()};
+     for (const Point& point : g_points) {

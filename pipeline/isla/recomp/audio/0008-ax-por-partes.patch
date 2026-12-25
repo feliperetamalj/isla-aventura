@@ -1,0 +1,192 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+SPDX-License-Identifier: GPL-3.0-only
+
+Aplicar antes de traducir.sh. Si el árbol ya está traducido, ejecutar
+python3 recompiler/dsp/recomp_dsp.py y volver a compilar el motor.
+
+El traductor reparte el código de AX en funciones que el compilador web
+puede optimizar por separado. Elige el ancho y el desplazamiento de los
+bloques sin separar una cadena de banderas diferidas. Dentro del bloque
+mantiene los saltos directos. Entre bloques, next identifica el destino
+o queda en -1 para devolver el control al motor. El bit 16 indica que la
+excepción ya consumió su ciclo. No cambia el reloj ni el formato de audio.
+
+diff --git a/recompiler/dsp/recomp_dsp.py b/recompiler/dsp/recomp_dsp.py
+--- a/recompiler/dsp/recomp_dsp.py
++++ b/recompiler/dsp/recomp_dsp.py
+@@ -122,6 +122,16 @@
+                 self.in_chain.update(chain[:-1])
+                 self.clears.add(chain[-1])
+ 
++        # Keep all deferred flags local: no page boundary may split a chain.
++        for width in range(256, IRAM_WORDS + 1, 16):
++            for bias in range(width):
++                self.width, self.bias = width, bias
++                if all(self.page_of(a) == self.page_of(self.following[a]) for a in self.in_chain):
++                    return
++
++    def page_of(self, address):
++        return (address + self.bias) // self.width
++
+     def immediate(self, address):
+         template = self.tables.template(self.words[address])
+         return self.words[address + 1] if template.size > 1 and address + 1 < len(self.words) else 0
+@@ -158,7 +168,8 @@
+     def enter(self, target):
+         return [
+             f"if (__builtin_expect((s.control_reg & DSP::CR_HALT) != 0, 0)) {{ s.pc = 0x{target:04x}; return cycles; }}",
+-            f"goto L_{target:04x};",
++            (f"goto L_{target:04x};" if self.page_of(target) == self.page
++             else f"next = 0x{target:04x}; return cycles;"),
+         ]
+ 
+     def jump(self, target):
+@@ -194,6 +205,8 @@
+             lines += self.loop_end((following - 1) & 0xFFFF)
+         if following not in self.entry:
+             lines += [f"s.pc = 0x{following:04x};", "goto dispatch;"]
++        elif self.page_of(following) != self.page:
++            lines.append(f"next = 0x{following:04x}; return cycles;")
+         return lines
+ 
+ 
+@@ -251,7 +264,7 @@
+     return None
+ 
+ 
+-def emit_instruction(program, address, slow):
++def emit_instruction(program, address):
+     words = program.words
+     tables = program.tables
+     inst = words[address]
+@@ -259,16 +272,13 @@
+     following = program.following[address]
+     lines = [
+         f"L_{address:04x}:",
+-        f"    if (__builtin_expect(cycles <= 0 || s.exceptions != 0, 0)) goto S_{address:04x};",
++        "    if (__builtin_expect(cycles <= 0 || s.exceptions != 0, 0)) {",
++        f"        s.pc = 0x{address:04x};",
++        "        if (cycles <= 0) return cycles;",
++        "        if (s.CheckExceptions()) { cycles--; goto exception; }",
++        "    }",
+         f"B_{address:04x}:",
+         "    cycles--;",
+-    ]
+-    slow += [
+-        f"S_{address:04x}:",
+-        f"    if (cycles <= 0) {{ s.pc = 0x{address:04x}; return cycles; }}",
+-        f"    cycles--; s.pc = 0x{address:04x};",
+-        "    if (s.CheckExceptions()) goto exception;",
+-        f"    cycles++; goto B_{address:04x};",
+     ]
+     if address in EXCEPTION_VECTORS:
+         lines.append(f"E_{address:04x}:")
+@@ -286,7 +296,7 @@
+         lines += [f"        {line}" for line in body]
+         lines.append("    }")
+         if address in program.in_chain:
+-            lines.append(f"    if (__builtin_expect(cycles <= 0 || s.exceptions != 0, 0)) {{ {inline_ops.MATERIALIZE} goto S_{following:04x}; }}")
++            lines.append(f"    if (__builtin_expect(cycles <= 0 || s.exceptions != 0, 0)) {{ {inline_ops.MATERIALIZE} goto L_{following:04x}; }}")
+             lines.append(f"    goto B_{following:04x};")
+             return lines, True
+         lines += [f"    {line}" for line in program.fall_through(address)]
+@@ -311,41 +321,66 @@
+ 
+ def emit_function(name, words, tables):
+     program = Program(words, tables)
+-    out = [
++    pages = {}
++    for address in program.starts:
++        pages.setdefault(program.page_of(address), []).append(address)
++    out = []
++    inlined = 0
++    for page, addresses in pages.items():
++        page_start = len(out)
++        program.page = page
++        out.extend([
++            f"[[gnu::noinline]] static int {name}_{page}(DSP::Interpreter::Interpreter& in, DSP::SDSP& s, int cycles, bool& idle, int& next) {{",
++            "    [[maybe_unused]] s64 fv = 0;",
++            "    [[maybe_unused]] bool fc = false;",
++            "    [[maybe_unused]] bool fo = false;",
++            "    [[maybe_unused]] bool pending = false;",
++            "    int entry = next;",
++            "    next = -1;",
++            "    goto select;",
++            "changed:",
++            "    if (s.GetAnalyzer().IsLoopEnd(static_cast<u16>(s.pc - 1))) in.HandleLoop();",
++            "dispatch:",
++            "    if (cycles <= 0 || (s.control_reg & DSP::CR_HALT)) return cycles;",
++            "    if (s.GetAnalyzer().IsIdleSkip(s.pc)) { idle = true; return cycles; }",
++            f"    if (((s.pc + {program.bias}) / {program.width}) != {page}) {{ next = s.pc; return cycles; }}",
++            "    entry = s.pc;",
++            "select:",
++            "    switch (entry) {",
++        ])
++        for address in addresses:
++            out.append(f"    case 0x{address:04x}: goto L_{address:04x};")
++            if address in EXCEPTION_VECTORS:
++                out.append(f"    case 0x1{address:04x}: goto E_{address:04x};")
++        out.extend(["    default: return cycles;", "    }", "exception:", "    switch (s.pc) {"])
++        for vector in EXCEPTION_VECTORS:
++            if vector in program.entry:
++                out.append(f"    case 0x{vector:04x}: next = 0x1{vector:04x}; return cycles;")
++        out.extend(["    default: cycles++; return cycles;", "    }"])
++        for address in addresses:
++            lines, was_inlined = emit_instruction(program, address)
++            out.extend(lines)
++            inlined += was_inlined
++        out.append("}")
++        # Some pages do not use deferred flags or all internal jump targets.
++        page_lines = out[page_start:]
++        used = set(re.findall(r"\bgoto (\w+);", "\n".join(page_lines)))
++        out[page_start:] = [line for line in page_lines if not line.endswith(":") or line[:-1] in used]
++    out.extend([
+         f"int {name}(DSP::Interpreter::Interpreter& in, DSP::SDSP& s, int cycles, bool& idle) {{",
+-        "    s64 fv = 0;",
+-        "    bool fc = false;",
+-        "    bool fo = false;",
+-        "    bool pending = false;",
+         "    if (cycles <= 0 || (s.control_reg & DSP::CR_HALT)) return cycles;",
+-        "    goto select;",
+-        "changed:",
+-        "    if (s.GetAnalyzer().IsLoopEnd(static_cast<u16>(s.pc - 1))) in.HandleLoop();",
+-        "dispatch:",
+-        "    if (cycles <= 0 || (s.control_reg & DSP::CR_HALT)) return cycles;",
+-        "    if (s.GetAnalyzer().IsIdleSkip(s.pc)) { idle = true; return cycles; }",
+-        "select:",
+-        "    switch (s.pc) {",
+-    ]
+-    for address in program.starts:
+-        out.append(f"    case 0x{address:04x}: goto L_{address:04x};")
+-    out.append("    default: return cycles;")
+-    out.append("    }")
+-    out.append("exception:")
+-    out.append("    switch (s.pc) {")
+-    for vector in EXCEPTION_VECTORS:
+-        if vector in program.entry:
+-            out.append(f"    case 0x{vector:04x}: goto E_{vector:04x};")
+-    out.append("    default: cycles++; return cycles;")
+-    out.append("    }")
+-    slow = []
+-    inlined = 0
+-    for address in program.starts:
+-        lines, was_inlined = emit_instruction(program, address, slow)
+-        out.extend(lines)
+-        inlined += was_inlined
+-    out.extend(slow)
+-    out.append("}")
++        f"    static constexpr decltype(&{name}_{min(pages)}) parts[] = {{",
++        "        " + ", ".join(f"&{name}_{i}" if i in pages else "nullptr" for i in range(max(pages)+1)),
++        "    };",
++        "    int next = s.pc;",
++        "    while (next >= 0) {",
++        f"        const unsigned part = ((next & 0xffff) + {program.bias}) / {program.width};",
++        "        if (part >= sizeof(parts) / sizeof(*parts) || !parts[part]) return cycles;",
++        "        cycles = parts[part](in, s, cycles, idle, next);",
++        "    }",
++        "    return cycles;",
++        "}",
++    ])
+     return out, inlined, len(program.starts), len(program.deferred)
+ 
+ 

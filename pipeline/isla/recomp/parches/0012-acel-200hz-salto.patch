@@ -1,0 +1,62 @@
+Parche de Isla Aventura para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0 (ver ../LICENSE). Va después de 0010. En modo determinista, con los hilos en reposo, el reloj virtual salta al
+siguiente retrazado y el Wii Remote emulado alcanza a mandar un solo reporte por cuadro: de la cola de 200 Hz (0010) solo se usaba la
+primera muestra. Con cola en el cuadro, el salto no pasa del próximo reporte. Sin cola todo queda igual. Comprobada la sintaxis
+(-fsyntax-only); sin compilar el wasm ni probar en el juego.
+
+diff -ru a/engine/include/wp/wiimote.h b/engine/include/wp/wiimote.h
+--- a/engine/include/wp/wiimote.h	2026-12-23 23:15:08.236668286 -0300
++++ b/engine/include/wp/wiimote.h	2026-12-23 23:15:15.478954128 -0300
+@@ -17,6 +17,8 @@
+ void reset(uint32_t index);
+ void output_report(uint32_t index, const uint8_t* data, uint32_t size, const Sender& send);
+ void update(uint32_t index, const Sender& send);
++// Con cola de 200 Hz en el cuadro: ns virtuales del próximo reporte posterior a now (INT64_MAX si no hay).
++int64_t next_queued_report_ns(int64_t now);
+ void camera_objects(uint8_t mode, const input::Sample& sample, uint8_t* data);
+ 
+ struct SpeakerDecoder {
+diff -ru a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+--- a/engine/src/core/interrupts.cpp	2026-12-23 23:15:08.226956570 -0300
++++ b/engine/src/core/interrupts.cpp	2026-12-23 23:15:15.480684887 -0300
+@@ -24,6 +24,7 @@
+ #include "wp/threads.h"
+ #include "wp/vclock.h"
+ #include "wp/video.h"
++#include "wp/wiimote.h"
+ 
+ namespace wp {
+ 
+@@ -326,6 +327,8 @@
+                 dma_waits_max = g_dma_waits;
+                 std::fprintf(stderr, "DMA waits %u\n", dma_waits_max);
+             }
++            // acelerómetro a 200 Hz (0012): sin esto el salto pasa de largo y sale un solo reporte por retrazado
++            target = std::min(target, wiimote::next_queued_report_ns(vclock::now_ns()));
+             vclock::jump_to_ns(target);
+         } else {
+             vclock::advance(kBusyStep);
+diff -ru a/engine/src/input/wiimote.cpp b/engine/src/input/wiimote.cpp
+--- a/engine/src/input/wiimote.cpp	2026-12-23 23:15:08.231631559 -0300
++++ b/engine/src/input/wiimote.cpp	2026-12-23 23:15:15.479462876 -0300
+@@ -636,6 +636,20 @@
+     }
+ }
+ 
++int64_t next_queued_report_ns(int64_t now) {
++    int64_t next = INT64_MAX;
++    for (uint32_t i = 0; i < kMaxWiimotes; i++) {
++        if (frame_input::current_accel(i).count == 0) {
++            continue;
++        }
++        int64_t at = vclock::ns_of(g_state[i].next_report);
++        if (at > now) {   // un canal sin reportes (desconectado) se queda atrás y no frena el reloj
++            next = std::min(next, at);
++        }
++    }
++    return next;
++}
++
+ void update(uint32_t index, const Sender& send) {
+     if (index >= kMaxWiimotes) {
+         return;

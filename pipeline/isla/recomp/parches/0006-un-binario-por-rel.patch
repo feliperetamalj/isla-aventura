@@ -1,0 +1,139 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (ver ../LICENSE). Se aplica con `git apply`, en orden, sobre 2bf022c.
+
+diff --git a/engine/src/core/modules.cpp b/engine/src/core/modules.cpp
+index a8e938c..944b126 100644
+--- a/engine/src/core/modules.cpp
++++ b/engine/src/core/modules.cpp
+@@ -12,6 +12,13 @@
+ #include "wp/log.h"
+ #include "wp/runtime.h"
+ 
++#ifdef WP_DYNAMIC_MODULES
++#include <dlfcn.h>
++
++#include <cstdlib>
++#include <map>
++#endif
++
+ namespace wp {
+ 
+ namespace {
+@@ -50,9 +57,42 @@ uint32_t signature_of(uint32_t info) {
+     return mix(hash, rd32(info + kHeaderBssSize));
+ }
+ 
++#ifdef WP_DYNAMIC_MODULES
++// isla: un binario por REL. g_module_table es un índice liviano (sin funciones); el código se carga al enlazarlo el juego.
++const ModuleDescriptor* load_module(const ModuleDescriptor& index) {
++    static std::map<std::string, const ModuleDescriptor*> loaded;
++    auto found = loaded.find(index.name);
++    if (found != loaded.end()) {
++        return found->second;
++    }
++    const char* folder = std::getenv("WP_REL_DIR");
++#ifdef __EMSCRIPTEN__
++    std::string path = std::string(folder ? folder : "rel") + "/" + index.name + ".wasm";
++#else
++    std::string path = std::string(folder ? folder : "rel") + "/" + index.name + ".so";
++#endif
++    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
++    if (!handle) {
++        log::write("modules", "cannot load %s: %s", path.c_str(), dlerror());
++        return nullptr;
++    }
++    std::string symbol = "g_descriptor_" + std::string(index.name);
++    symbol = "_ZN2wp" + std::to_string(symbol.size()) + symbol + "E";
++    auto* descriptor = static_cast<const ModuleDescriptor*>(dlsym(handle, symbol.c_str()));
++    log::write("modules", "loaded %s (%s)", path.c_str(), descriptor ? "ok" : "no descriptor");
++    loaded[index.name] = descriptor;
++    return descriptor;
++}
++#endif
++
+ const ModuleDescriptor* find_descriptor(uint32_t signature) {
+     for (size_t i = 0; i < g_module_count; i++) {
+         if (g_module_table[i]->signature == signature) {
++#ifdef WP_DYNAMIC_MODULES
++            if (!g_module_table[i]->functions) {
++                return load_module(*g_module_table[i]);
++            }
++#endif
+             return g_module_table[i];
+         }
+     }
+diff --git a/games/wiiparty/CMakeLists.txt b/games/wiiparty/CMakeLists.txt
+index d967a5e..c62a62a 100644
+--- a/games/wiiparty/CMakeLists.txt
++++ b/games/wiiparty/CMakeLists.txt
+@@ -28,6 +28,40 @@ if(WP_MODULES)
+     configure_file("${WP_TABLE}.tmp" "${WP_TABLE}" COPYONLY)
+     set(WP_MODULE_SOURCES ${WP_KEPT_SOURCES} "${WP_TABLE}")
+ endif()
++
++# isla: WP_DYNAMIC_MODULES=ON → cada REL (los de WP_MODULES, o todos) es su propio binario en <build>/rel/<nombre>.so|.wasm,
++# cargado con dlopen cuando el juego lo enlaza; el ejecutable lleva un índice de los 115 (nombre, id, firma) sin su código.
++option(WP_DYNAMIC_MODULES "Un binario por REL, cargado con dlopen" OFF)
++if(WP_DYNAMIC_MODULES)
++    file(GLOB WP_ALL_DESCRIPTORS CONFIGURE_DEPENDS "${WP_GENERATED}/modules/*/*_module.cpp")
++    set(WP_INDEX_ITEMS "")
++    set(WP_INDEX_COUNT 0)
++    foreach(WP_FILE ${WP_ALL_DESCRIPTORS})
++        file(STRINGS "${WP_FILE}" WP_LINE REGEX "^const ModuleDescriptor g_descriptor_")
++        string(REGEX REPLACE "^.*= \\{(\"[^\"]+\"), ([0-9]+), (0x[0-9a-f]+u), ([0-9]+),.*$" "{\\1, \\2, \\3, \\4, nullptr, nullptr, 0, nullptr, 0}" WP_ITEM "${WP_LINE}")
++        string(APPEND WP_INDEX_ITEMS "const ModuleDescriptor i${WP_INDEX_COUNT} = ${WP_ITEM};\n")
++        math(EXPR WP_INDEX_COUNT "${WP_INDEX_COUNT} + 1")
++    endforeach()
++    set(WP_INDEX_POINTERS "")
++    math(EXPR WP_LAST "${WP_INDEX_COUNT} - 1")
++    foreach(WP_I RANGE ${WP_LAST})
++        string(APPEND WP_INDEX_POINTERS "    &i${WP_I},\n")
++    endforeach()
++    set(WP_INDEX "${CMAKE_CURRENT_BINARY_DIR}/modules_index_isla.cpp")
++    file(WRITE "${WP_INDEX}.tmp" "#include \"wp/modules.h\"\nnamespace wp {\nnamespace {\n${WP_INDEX_ITEMS}}\nconst ModuleDescriptor* const g_module_table[] = {\n${WP_INDEX_POINTERS}    nullptr,\n};\nconst size_t g_module_count = ${WP_INDEX_COUNT};\n}\n")
++    configure_file("${WP_INDEX}.tmp" "${WP_INDEX}" COPYONLY)
++    if(WP_MODULES)
++        set(WP_SHARED_MODULES ${WP_MODULES})
++    else()
++        set(WP_SHARED_MODULES "")
++        foreach(WP_FILE ${WP_ALL_DESCRIPTORS})
++            get_filename_component(WP_DIR "${WP_FILE}" DIRECTORY)
++            get_filename_component(WP_NAME "${WP_DIR}" NAME)
++            list(APPEND WP_SHARED_MODULES ${WP_NAME})
++        endforeach()
++    endif()
++    set(WP_MODULE_SOURCES "${WP_INDEX}")
++endif()
+ if(NOT WP_DOL_SOURCES)
+     message(STATUS "No generated code in ${WP_GENERATED}/dol: run recompiler/recomp.py to build the game")
+     return()
+@@ -63,6 +97,29 @@ if(WIN32)
+     target_sources(wiiparty PRIVATE "${WP_RC_OBJECT}")
+ endif()
+ target_link_libraries(wiiparty PRIVATE wp_app ${WP_CODE_LIBS})
++if(WP_DYNAMIC_MODULES)
++    foreach(WP_MODULE ${WP_SHARED_MODULES})
++        file(GLOB WP_ONE CONFIGURE_DEPENDS "${WP_GENERATED}/modules/${WP_MODULE}/*.cpp")
++        add_library(rel_${WP_MODULE} MODULE ${WP_ONE})
++        set_source_files_properties(${WP_ONE} PROPERTIES COMPILE_OPTIONS "${WP_CODE_OPT}")
++        target_include_directories(rel_${WP_MODULE} PRIVATE "${WP_GENERATED}/dol" "${CMAKE_SOURCE_DIR}/engine/include")
++        target_compile_options(rel_${WP_MODULE} PRIVATE -fPIC -Wno-unused-label ${WP_FP_FLAGS})
++        set_target_properties(rel_${WP_MODULE} PROPERTIES OUTPUT_NAME ${WP_MODULE} PREFIX "" LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/rel")
++        if(EMSCRIPTEN)
++            set_target_properties(rel_${WP_MODULE} PROPERTIES SUFFIX ".wasm")
++            target_compile_options(rel_${WP_MODULE} PRIVATE -sSIDE_MODULE=1)
++            target_link_options(rel_${WP_MODULE} PRIVATE -sSIDE_MODULE=1)
++        else()
++            set_target_properties(rel_${WP_MODULE} PROPERTIES SUFFIX ".so")
++        endif()
++        add_dependencies(wiiparty rel_${WP_MODULE})
++    endforeach()
++    target_compile_definitions(wp_engine PRIVATE WP_DYNAMIC_MODULES)
++    if(NOT EMSCRIPTEN)
++        target_link_options(wiiparty PRIVATE -rdynamic)
++        target_link_libraries(wiiparty PRIVATE ${CMAKE_DL_LIBS})
++    endif()
++endif()
+ target_compile_options(wiiparty PRIVATE -Wall -Wextra)
+ if(WIN32 AND NOT WP_CONSOLE)
+     set_target_properties(wiiparty PROPERTIES WIN32_EXECUTABLE ON)
