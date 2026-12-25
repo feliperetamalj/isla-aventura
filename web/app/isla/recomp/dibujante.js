@@ -3,10 +3,12 @@
 // lo mismo que dibujaría el juego. Del dibujo no vuelve nada al juego, así que no cambia huellas ni rollback.
 import { acelerarWebGL } from './webgl-rapido.js';
 import { leerCopias } from '../net/simwasm.js';
+import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 
 acelerarWebGL();
 let M = null;
 let ptr = 0, cabe = 0;
+let grabador = null;   // sin WebGL2 en trabajadores: graba aquí y dibuja la página
 
 function leer(gl) {   // lo presentado, en la misma tarea (sin preserveDrawingBuffer): solo pruebas
   const { width: w, height: h } = M.canvas, rgba = new Uint8Array(w * h * 4), antes = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
@@ -17,8 +19,9 @@ function leer(gl) {   // lo presentado, en la misma tarea (sin preserveDrawingBu
 }
 
 const acciones = {
-  async iniciar({ base, env, canvas, aspecto }) {
-    canvas.addEventListener('webglcontextlost', () => postMessage({ sinGraficos: true }));
+  async iniciar({ base, env, canvas, info, aspecto }) {
+    if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
+    else canvas.addEventListener('webglcontextlost', () => postMessage({ sinGraficos: true }));
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[dibujo]', t) });
     M._wp_dibujante(aspecto);
@@ -30,11 +33,14 @@ const acciones = {
     M.HEAPU8.set(new Uint8Array(datos), ptr);
     M._wp_dibujante_aplicar(ptr, n);
     const ms = performance.now() - t;
-    return { ms, png: captura ? leer(M.canvas.getContext('webgl2')) : null };
+    return { ms, capturar: captura, png: captura && !grabador ? leer(M.canvas.getContext('webgl2')) : null };
   },
   // las texturas de una sola vez para la instantánea (net/simwasm.js § leerCopias): solo están aquí
-  copias() { return { copias: leerCopias(M) }; },
-  tamano({ ancho, alto }) { M.canvas.width = ancho; M.canvas.height = alto; return {}; },
+  copias() { return { copias: grabador ? null : leerCopias(M) }; },
+  tamano({ ancho, alto }) {
+    if (grabador) grabador.tamano(ancho, alto); else { M.canvas.width = ancho; M.canvas.height = alto; }
+    return {};
+  },
   graficos({ escala, muestras, cada }) { M._wp_graficos?.(escala, muestras, cada); return {}; },
 };
 
@@ -43,7 +49,8 @@ onmessage = ({ data }) => {
   turno = turno.then(async () => {
     try {
       const r = await acciones[data.tipo](data);
-      postMessage({ ok: true, ...r }, r.png ? [r.png.rgba] : []);
+      const g = grabador?.tomar(), grabacion = g?.cmds.length ? g : null;
+      postMessage({ ok: true, ...r, grabacion }, grabacion?.transferir ?? (r.png ? [r.png.rgba] : []));
     } catch (e) { postMessage({ ok: false, error: `${e}\n${e?.stack ?? ''}` }); }
   });
 };

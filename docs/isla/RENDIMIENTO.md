@@ -247,6 +247,7 @@ Contra la v5.2b sin parche (los dos con TL=0), equipo compartido:
   se comparan: las dos corridas tuvieron carga distinta y en el plan B `wp_cuadro` no incluye el dibujo.
 - TL=1 (T&L en la GPU) da huellas iguales pero cambia píxeles en 31/34 capturas (peor 0,15 % de los píxeles, 0,002 % > 8/255) y en la RTX
   casi no gana sobre TL=0. Solo valdría la pena si el iPhone muestra lo contrario.
+- El plan B también usa el segundo trabajador (`WP_GX_REMOTO=1`): `dibujante.js` analiza y graba, y la página ejecuta lo grabado. WebKit de Linux, tablero: ~50 → ~20 ms por cuadro del juego, misma imagen y memoria.
 - Trampa del plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el grabador contesta 0 y los índices se
   toman como memoria del cliente. Por eso el parche los vuelve a enlazar tras cada cambio de VAO. Las pruebas de WebKit con
   `ISLA_DIBUJAR=0` no ven este tipo de fallo.

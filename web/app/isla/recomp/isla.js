@@ -40,7 +40,7 @@ export async function crearIsla({
   const sinGraficos = () => alEvento({ tipo: 'error', error: 'El navegador cerró los gráficos del juego (pasa al dejarlo mucho rato en segundo plano). Vuelve a entrar.' });
   senal?.addEventListener('abort', () => trabajador.terminate());
   let siguiente = 0;
-  let gl = null, reproductor = null;
+  let gl = null, reproductor = null, capturado = null;
   // ?fps=1: desglose para el letrero (shell/play.js); se suma por respuesta y diag() lo entrega y lo reinicia
   const diagnostico = new URLSearchParams(location.search).get('fps') === '1';
   const D0 = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, resp: 0, ida: 0, planB: 0, planBCmds: 0, audio: 0, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, dibujoMs: 0, dibujoKB: 0, disco: 0, discoKB: 0, discoMs: 0 });
@@ -50,9 +50,11 @@ export async function crearIsla({
     const t = diagnostico ? performance.now() : 0;
     if (data.grabacion) {   // plan B: el cuadro grabado se dibuja aquí, en la misma tarea en que se lee la captura
       reproductor.ejecutar(data.grabacion);
-      if (data.capturar) data.png = leerLienzo(gl);
+      if (data.capturar) capturado = leerLienzo(gl);
       if (diagnostico) { D.planB += performance.now() - t; D.planBCmds += data.grabacion.cmds.length; }
     }
+    if (!data.id) return;   // lo grabado por el segundo trabajador viene aparte de las respuestas
+    if (data.capturar && capturado) { data.png = capturado; capturado = null; }
     const p = pendientes.get(data.id);
     pendientes.delete(data.id);
     if (data.diag) {

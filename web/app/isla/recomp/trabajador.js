@@ -2,7 +2,7 @@
 // El juego lee el disco de forma síncrona: por eso vive en un trabajador, con los archivos del disco y los wasm de cada REL como archivos
 // perezosos (XHR síncrono, permitido en trabajadores) y el dibujo en un OffscreenCanvas (WebGL2, video_web.cpp).
 // Sin WebGL2 en el trabajador, el dibujo va a un lienzo grabador cuyas llamadas GL se mandan a la página con cada respuesta
-// (../gx/gl-remoto.js).
+// (../gx/gl-remoto.js); con WP_GX_REMOTO=1 ese lienzo está en el segundo trabajador.
 // Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, graficos, huella, guardar, restaurar, olvidarAntes.
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
@@ -36,6 +36,7 @@ function crearDibujante() {
   dibujante = new Worker(new URL('./dibujante.js', import.meta.url), { type: 'module' });
   dibujante.onmessage = ({ data }) => {
     if (data.sinGraficos) { postMessage(data); return; }
+    if (data.grabacion) postMessage({ grabacion: { cmds: data.grabacion.cmds }, capturar: data.capturar }, data.grabacion.transferir);   // plan B: directo a la página, en orden
     const p = enDibujo.shift();
     if (data.ok) p.resolver(data); else p.fallar(new Error(data.error));
   };
@@ -217,7 +218,8 @@ function audio() {
 const acciones = {
   async iniciar({ base, disco, lista, rels, env, canvas, info, sesion, archivos = [], diagnostico = false, precargas = null, arranque = null }) {
     precarga = precargas;
-    if (info) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
+    const remoto = env?.WP_GX_REMOTO === '1' && !!(canvas || info), lienzo = canvas;   // sin imagen, un solo trabajador
+    if (info && !remoto) { grabador = crearLienzoGrabador(info); canvas = grabador.canvas; }
     if (diagnostico) diag = nuevoDiag();
     // iOS puede quitar el contexto con la página en segundo plano: el juego no sabe rehacer sus texturas y quedaría en negro sin explicación
     if (!info) canvas?.addEventListener('webglcontextlost', () => postMessage({ sinGraficos: true }));
@@ -230,7 +232,6 @@ const acciones = {
         return c;
       };
     }
-    const remoto = env?.WP_GX_REMOTO === '1' && canvas && !info ? canvas : null;   // en el plan B (la página dibuja) o sin imagen, un solo trabajador
     env = { ...env, WP_GX_REMOTO: remoto ? '1' : '0' };
     if (remoto) { crearDibujante(); canvas = null; }
     const crear = (await import(base + 'wiiparty.js')).default;
@@ -249,7 +250,7 @@ const acciones = {
       carpeta(NAND.slice(1) + ruta);
       M.FS.writeFile(NAND + ruta, new Uint8Array(bytes));
     }
-    if (remoto) await alDibujante({ tipo: 'iniciar', base, env: { ...env, WP_GX_REMOTO: '0' }, canvas: remoto, aspecto: M._wp_aspecto() }, [remoto]);
+    if (remoto) await alDibujante({ tipo: 'iniciar', base, env: { ...env, WP_GX_REMOTO: '0' }, canvas: lienzo, info, aspecto: M._wp_aspecto() }, lienzo ? [lienzo] : []);
     firmaGuardado = firma();
     vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
     // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
