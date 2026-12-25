@@ -6,11 +6,12 @@ Sigue **isla-iphone**. Todo lo que derive del juego (árboles, wasm, paquetes) e
 
 1. **El salto que se escapa en WebKit ARM64** (es lo que tiene apagado el motor nuevo en Local). `__c_longjmp` sale de `wp_cuadro` tras retrocesos y el motor queda roto. Medido por isla-red: el `jmp_buf` está sano; el `catch` de `run_frame` corre con un valor viejo del puntero de la pila, no reconoce el salto y lo relanza.
    - Hecho: **v5.7** = v5.6 + `parches/0022-salto-sin-atrapar.patch` + la envoltura de `_wp_cuadro` en `web/pre-web.js`. La envoltura parte cada cuadro con la misma pila y, si el salto sale igual, llama a `wp_retomar`, que termina el mismo cuadro.
-   - Probado en Node con escapes forzados: 2627 saltos retomados en 3400 cuadros, mismas huellas que la v5.5 y la v5.6. Esa corrida es anterior a fijar la pila de entrada.
+   - Probado en Node con escapes forzados: 2627 saltos retomados en 3400 cuadros, mismas huellas que la v5.5 y la v5.6. Con la pila fija, otros 1148 en 1400 cuadros, también con las mismas huellas.
+   - La pila, medida en Node: ninguna llamada `_wp_*` la deja corrida. No hay una fuga que tapar en el motor.
    - **Sin comprobar: que arregle la falla con el juego en WebKit ARM64.** Yo nunca reproduje la falla (ni en Node, ni en WebKit x86, ni en un caso mínimo sin juego en el Air).
    - Cómo seguir: la sala de isla-red en el Air con la v5.7. Mirar `Module.saltosSueltos` (o el aviso de consola «salto sin atrapar en el cuadro, retomado»). 0 y sin excepción = bastó con la pila fija; mayor que 0 y 0 desvíos = trabajó la red; excepción o desvíos = no sirve.
    - Si la v5.7 no está en el sitio, la pila fija se puede probar sola sobre la v5.5: es la línea `stackRestore(pila)` antes de `_wp_cuadro`, solo JS, sin compilar.
-2. **Puertas de la v5.7.** Quedan corriendo solas al cierre; el resultado está en `~/isla-recomp-build/puertas57.txt` (termina con «fin») y los registros en `~/isla-recomp-build/puertas-v57/`. No incluyen los 30 000 cuadros, los 4 mandos ni la velocidad.
+2. **Puertas de la v5.7.** Las cortas están en verde: huellas 15/15 = nativo en Node, Chrome y WebKit x86, sonido igual, rehacer 10/10 y arranque directo. Faltan los 30 000 cuadros, los 4 mandos, los dos trabajadores (`chrome2`) y la velocidad. Resumen en `~/isla-recomp-build/puertas57.txt`, registros en `puertas-v57/`.
 3. **Velocidad de la v5.6 y la v5.7 contra la v5.5:** sin medir. Vale solo ABBA en el mismo turno, carga menor que 8 al partir y al menos 3 pares: `SOLO=costo BASE=<paquete v5.5>/recomp-isla puertas56.sh …`.
 4. **0021 de isla-iphone (memoria):** no está integrado en ninguna versión.
 5. **`pistas.mjs` está dos veces en main:** el que usa `empaquetar.sh` es `pipeline/isla/recomp/web/pistas.mjs`; el de `pipeline/isla/recomp/` sobra.
