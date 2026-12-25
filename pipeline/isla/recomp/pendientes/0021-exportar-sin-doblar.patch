@@ -1,0 +1,15 @@
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -197,6 +197,12 @@
+     g_full = true;
+     save_runtime(c, runtime);
+     g_full = false;
++    // exact size, and the old buffer goes first: growing by doubling asked for 235 MB at once, and a browser that cannot grow the memory throws
++    size_t size = sizeof(uint32_t) + runtime.size() + kMem1Size + kMem2Size + std::size(kRegisterBlocks) * kRegisterBlockSize;
++    if (out.capacity() < size) {
++        out = {};
++        out.reserve(size + (1u << 20));
++    }
+     out.clear();
+     Writer w{out};
+     w.value(static_cast<uint32_t>(runtime.size()));

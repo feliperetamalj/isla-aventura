@@ -1,0 +1,177 @@
+diff -ruN b/engine/include/wp/memory.h c/engine/include/wp/memory.h
+--- b/engine/include/wp/memory.h	2026-12-24 22:03:14.189866423 -0300
++++ c/engine/include/wp/memory.h	2026-12-24 22:03:14.207764553 -0300
+@@ -398,6 +398,80 @@
+     wr64_frame(base, offset, bits);
+ }
+ 
++// Several writes off the same base (direct.py, group_writes): the pages of the first and last byte serve them all.
++inline bool ready(uint32_t first, uint32_t last) noexcept {
++#ifdef WP_PAGE_LOG
++    return (g_page_ready[first >> kPageShift] & g_page_ready[last >> kPageShift]) != 0;
++#else
++    return !slow_address(first) && !slow_address(last);
++#endif
++}
++
++inline uint8_t* near_direct(uint32_t base, uint32_t offset, uint32_t size) noexcept {
++#if defined(WP_CHECK_DIRECT) && defined(WP_PAGE_LOG)
++    if (!g_page_ready[(base + offset) >> kPageShift] || !g_page_ready[(base + offset + size - 1) >> kPageShift]) {
++        __builtin_trap();
++    }
++#endif
++    (void)size;
++    return direct(base, offset);
++}
++
++inline void wr8_in(bool near, uint32_t base, uint32_t offset, uint8_t value) noexcept {
++    if (!near) [[unlikely]] {
++        write8_slow(base + offset, value);
++        return;
++    }
++    *near_direct(base, offset, 1) = value;
++}
++
++inline void wr16_in(bool near, uint32_t base, uint32_t offset, uint16_t value) noexcept {
++    if (!near) [[unlikely]] {
++        write16_slow(base + offset, value);
++        return;
++    }
++    value = __builtin_bswap16(value);
++    std::memcpy(near_direct(base, offset, 2), &value, sizeof value);
++}
++
++inline void wr32_in(bool near, uint32_t base, uint32_t offset, uint32_t value) noexcept {
++    if (!near) [[unlikely]] {
++        write32_slow(base + offset, value);
++        return;
++    }
++    value = __builtin_bswap32(value);
++    std::memcpy(near_direct(base, offset, 4), &value, sizeof value);
++}
++
++inline void wr64_in(bool near, uint32_t base, uint32_t offset, uint64_t value) noexcept {
++    if (!near) [[unlikely]] {
++        write64_slow(base + offset, value);
++        return;
++    }
++    value = __builtin_bswap64(value);
++    std::memcpy(near_direct(base, offset, 8), &value, sizeof value);
++}
++
++inline void wrf32_in(bool near, uint32_t base, uint32_t offset, float value) noexcept {
++    uint32_t bits;
++    std::memcpy(&bits, &value, sizeof bits);
++    if (value != value) [[unlikely]] {
++        write32_slow(base + offset, guest_float_bits(bits));
++        return;
++    }
++    wr32_in(near, base, offset, bits);
++}
++
++inline void wrf64_in(bool near, uint32_t base, uint32_t offset, double value) noexcept {
++    uint64_t bits;
++    std::memcpy(&bits, &value, sizeof bits);
++    if (value != value) [[unlikely]] {
++        write64_slow(base + offset, guest_double_bits(bits));
++        return;
++    }
++    wr64_in(near, base, offset, bits);
++}
++
+ inline void dcbz(uint32_t address) noexcept {
+     before_host_write(address & ~31u, 32);
+     std::memset(host(address & ~31u), 0, 32);
+diff -ruN b/recompiler/ppc/direct.py c/recompiler/ppc/direct.py
+--- b/recompiler/ppc/direct.py	2026-12-24 22:03:14.199411966 -0300
++++ c/recompiler/ppc/direct.py	2026-12-24 22:03:14.228818779 -0300
+@@ -12,6 +12,8 @@
+ MULTIPLE = re.compile(r"\s*for \(uint32_t k = (\d+); k < 32; k\+\+\) \{ (?:c\.r\[k\] = wp::rd32\(ea\)|wp::wr32\(ea, c\.r\[k\]\)); ea \+= 4; \}$")   # lmw, stmw
+ SAVED_LR = 8   # the caller's back chain and the slot of the saved LR, right above the frame
+ PAGE = 4096
++CHECKED = re.compile(r"    wp::(wrf?(\d+))\(ea, (.*)\);$")
++QUIET = re.compile(r"    (?:(?:c\.|ea = |q = |wp::(?:rdf?\d+|fixed|cr_\w+|compare_\w+|wrf?\d+_frame)\b).*;|if \([^{}]*\) goto \w+;)$")   # neither writes elsewhere nor calls
+ 
+ 
+ def loads_from(line):
+@@ -41,6 +43,32 @@
+     return (found if found and found[1] <= PAGE else None), True
+ 
+ 
++def group_writes(lines):
++    """Writes off the same base with nothing in between that could write elsewhere: their pages are looked up once (wp::ready)."""
++    lines, groups, group, address = list(lines), [], [], None
++    for n, line in enumerate(lines):
++        previous, address = address, ADDRESS.match(line)
++        if address:
++            continue
++        write = CHECKED.match(line) if previous and int(previous[2], 16) < 0x8000 else None
++        if write:
++            if not group or group[0][1] != previous[1]:
++                groups.append(group := [])
++            group.append((n, previous[1], int(previous[2], 16), write))
++        elif not QUIET.match(line) or (group and f"c.r[{group[0][1]}] = " in line):
++            group = []
++    for group in groups:
++        first = min(offset for _, _, offset, _ in group)
++        last = max(offset + int(write[2]) // 8 for _, _, offset, write in group) - 1
++        if len(group) == 1 or last - first >= PAGE:
++            continue
++        for n, base, offset, write in group:
++            lines[n] = f"    wp::{write[1]}_in(near, c.r[{base}], {u32(offset)}, {write[3]});"
++        n, base = group[0][:2]
++        lines[n] = f"    near = wp::ready(c.r[{base}] + {u32(first)}, c.r[{base}] + {u32(last)});\n{lines[n]}"
++    return lines
++
++
+ def direct_memory(lines, fixed=None):
+     """The same lines, one by one, and the statement that declares the frame again when the function resumes.
+     fixed: registers that hold a constant in the whole program ({13: value, 2: value} in the DOL)."""
+@@ -81,4 +109,4 @@
+     if frame:
+         ready = f"wp::frame_ready(c.r[1], {u32(frame[1])}); "
+         result = [line.replace(RESUME + "{", f"{RESUME}{{\n        {ready.strip()}") for line in result]
+-    return result, ready if frame else ""
++    return group_writes(result), ready if frame else ""
+diff -ruN b/recompiler/recomp.py c/recompiler/recomp.py
+--- b/recompiler/recomp.py	2026-12-24 22:03:14.192640559 -0300
++++ c/recompiler/recomp.py	2026-12-24 22:03:14.216683028 -0300
+@@ -194,7 +194,7 @@
+     for instr in instrs:
+         if instr.mn in ("b", "bc") and not instr.lk and emitter.inside(instr.target) and instr.target <= instr.addr:
+             emitter.resume_after(instr.target)
+-    lines = [f"void {function_name(start)}(WP_NOESCAPE wp::Cpu& __restrict c) {{", f"    WP_ENTER({u32(start)});", "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] uint32_t q = 0;"]
++    lines = [f"void {function_name(start)}(WP_NOESCAPE wp::Cpu& __restrict c) {{", f"    WP_ENTER({u32(start)});", "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] bool near = false;", "    [[maybe_unused]] uint32_t q = 0;"]
+     body = []
+     for index, instr in enumerate(instrs):
+         if instr.addr in labels:
+@@ -224,7 +224,7 @@
+     lines.extend(body)
+     saved = saved_registers(start, bodies or {})
+     if saved:
+-        lines = lines[:3] + saved
++        lines = lines[:4] + saved
+     lines, _ = direct_memory(lines, fixed)
+     lines.append("}")
+     stats["functions"] += 1
+diff -ruN b/recompiler/recomp_rel.py c/recompiler/recomp_rel.py
+--- b/recompiler/recomp_rel.py	2026-12-24 22:03:14.195012357 -0300
++++ c/recompiler/recomp_rel.py	2026-12-24 22:03:14.220200736 -0300
+@@ -229,7 +229,7 @@
+                 cases.setdefault(target, f"L_{target:08x}")
+         result += [
+             f"[[gnu::noinline]] static uint32_t {function}_p{k}(WP_NOESCAPE wp::Cpu& __restrict c, uint32_t pc) {{",
+-            "    [[maybe_unused]] uint32_t ea = 0;",
++            "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] bool near = false;",
+             "    [[maybe_unused]] uint32_t q = 0;",
+             "    switch (pc) {",
+         ]
+@@ -314,7 +314,7 @@
+         lines = [
+             f"void f_{name}_{start:08x}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
+             f"    WP_ENTER({u32(start)});",
+-            "    [[maybe_unused]] uint32_t ea = 0;",
++            "    [[maybe_unused]] uint32_t ea = 0;", "    [[maybe_unused]] bool near = false;",
+             "    [[maybe_unused]] uint32_t q = 0;",
+         ]
+         if emitter.save_sites:
