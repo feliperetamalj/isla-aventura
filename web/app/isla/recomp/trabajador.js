@@ -101,9 +101,10 @@ function traer(url, desde, hasta) {
   if (!(xhr.status >= 200 && xhr.status < 300)) throw new Error(`No se pudo leer ${url}: estado ${xhr.status}`);
   return new Uint8Array(xhr.response);
 }
-// Precarga por escena (precarga.json junto al disco, pipeline/isla/recomp/web/precarga.py): al leerse el REL de una escena se piden en
+// Precarga por escena (precarga.json junto al disco, pipeline/isla/recomp/web/precarga.py): al leerse del disco el REL de una escena se piden en
 // paralelo con fetch los archivos (≤ 1 trozo) que esa carga suele leer; el juego los va leyendo en los ~100 cuadros siguientes y entre
 // cuadro y cuadro llegan. Lo que no alcanzó a llegar se lee como siempre: cambia cuándo llegan los bytes, no cuáles.
+// El REL del disco se lee en cada entrada a la escena; su wasm (rel/*.wasm) solo la primera vez.
 let precarga = null;
 const delDisco = new Map();   // ruta del disco → { c, url, tamano }
 const listos = new Map();     // url → bytes traídos antes de que el juego los pidiera
@@ -111,7 +112,8 @@ let listosBytes = 0;
 function precargar(rel) {
   for (const ruta of precarga?.[rel] ?? []) {
     const a = delDisco.get(ruta);
-    if (!a || a.tamano === null || a.tamano > TROZO || a.c.chunks[0] || a.pidiendo || listos.has(a.url)) continue;
+    if (!a || a.tamano === null || a.tamano > TROZO || a.pidiendo || listos.has(a.url)) continue;
+    if (a.c.chunks[0]) { listos.set(a.url, a.c.chunks[0]); listosBytes += a.c.chunks[0].length; continue; }   // la caché acotada puede soltarlo antes de que la escena lo lea
     a.pidiendo = true;
     fetch(a.url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => {
       if (!b || b.byteLength !== a.tamano || a.c.chunks[0]) return;
@@ -129,21 +131,22 @@ function tomar(url) {
   if (diag) diag.precarga++;
   return b;
 }
-function perezoso(ruta, url, { tamano = null, entero = false, rel = null } = {}) {
+function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
   const c = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents;
   acotar(c);
   if (entero) {   // el largo sale del mismo GET que trae los bytes
     c.cacheLength = function () {
       let primero = traer(url);
       Object.assign(this, { _length: primero.length, _chunkSize: Math.max(1, primero.length), lengthKnown: true });
-      this.setDataGetter(() => {
-        if (this.chunks[0] === undefined && rel) precargar(rel);   // el juego enlaza el REL: empieza su escena
-        return (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]);
-      });
+      this.setDataGetter(() => (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]));
     };
   } else if (tamano !== null) {
     Object.assign(c, { _length: tamano, _chunkSize: TROZO, lengthKnown: true });
-    c.setDataGetter((n) => (c.chunks[n] ??= (n === 0 && tomar(url)) || traer(url, n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1)));
+    const rel = /^disc\/files\/rel\/(\w+)\.rel\.lz$/.exec(ruta)?.[1];
+    c.setDataGetter((n) => {
+      if (rel && n === 0) precargar(rel);   // empieza su escena
+      return (c.chunks[n] ??= (n === 0 && tomar(url)) || traer(url, n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1));
+    });
     if (ruta.startsWith('disc/')) delDisco.set(ruta.slice(5), { c, url, tamano });
   }
 }
@@ -240,7 +243,7 @@ const acciones = {
     if (arranque && !(M._wp_arranque && M._wp_arranque_estado)) throw new Error('versión del juego desactualizada, recarga la página');
     // manifiesto: lista de rutas o {ruta: bytes}
     for (const [ruta, tamano] of Array.isArray(lista) ? lista.map((r) => [r, null]) : Object.entries(lista)) perezoso('disc/' + ruta, disco + ruta, { tamano });
-    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true, rel: nombre });
+    for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true });
     if (sesion) perezoso('sesion.wpin', sesion);
     M.FS.mkdir('/nand');
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);

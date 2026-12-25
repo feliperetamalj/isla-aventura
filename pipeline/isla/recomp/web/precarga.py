@@ -7,12 +7,26 @@
 # Entrada: registros del runtime (game.log de las corridas nativas: «module loaded modules: X» y «disc read … from <ruta>»).
 # Por cada carga de un REL se toman las primeras LECTURAS lecturas hasta la carga siguiente; entra a la lista lo que aparece en al menos
 # MINIMO de las cargas de ese REL (así el menú o las instrucciones no arrastran los archivos de todos los minijuegos).
+# La pantalla de posiciones y la vuelta al tablero se piden con el minijuego: su REL (inst) es el mismo de las instrucciones, así que sus lecturas
+# no llegan al MINIMO de inst, y cuando empieza ya es tarde (el juego se detenía ~0,7 s con 80 ms de red, todas las rondas la primera vez). Se
+# cuentan aparte, solo en las rondas que de verdad vuelven al tablero (se lee mr001.rel), y se suman a la lista de cada minijuego.
+# Igual con lo que el tablero lee solo al volver (los dados del premio): se suma a la lista de mr001.
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
 # Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 1048576] ~/isla-recomp-build/corridas/*/game.log > precarga.json
 import argparse, json, re
 
 MOD = re.compile(r'\bmodule\s+loaded modules: (\S+)')
+MG = re.compile(r'mg\d+$')
+INST, TABLERO = 'files/rel/inst.rel.lz', 'files/rel/mr001.rel.lz'
 LEE = re.compile(r'\bdisc\s+read \d+ bytes from \S*?/(files/\S+?|sys/\S+?)(?: \(missing\))? in ')
+
+def comunes(cargas, minimo):
+    cuenta, orden = {}, {}
+    for carga in cargas:
+        for i, ruta in enumerate(carga):
+            cuenta[ruta] = cuenta.get(ruta, 0) + 1
+            orden[ruta] = min(orden.get(ruta, i), i)
+    return sorted((r for r in cuenta if cuenta[r] >= minimo * len(cargas)), key=lambda r: orden[r])
 
 def main():
     a = argparse.ArgumentParser()
@@ -34,26 +48,45 @@ def main():
                 import os
                 validas = {r for r in validas if os.path.getsize(os.path.join(o.disco, r)) <= o.tope}
     cargas = {}   # rel → [dict ordenado de rutas de cada carga]
+    rondas = []   # lecturas desde que termina un minijuego hasta el REL siguiente al de posiciones
+    vueltas = []  # cargas de mr001 que siguen a una de esas rondas
     for nombre in o.registros:
-        actual = None
+        actual = rel = ronda = volvio = None
         with open(nombre, errors='replace') as f:
             for linea in f:
                 if (m := MOD.search(linea)):
-                    actual = {}
-                    cargas.setdefault(m.group(1), []).append(actual)
-                elif actual is not None and len(actual) < o.lecturas and (m := LEE.search(linea)):
-                    if validas is None or m.group(1) in validas:
-                        actual.setdefault(m.group(1), None)
+                    if ronda is not None and not (MG.match(rel) and m.group(1) == 'inst'):
+                        if TABLERO in ronda:
+                            rondas.append(ronda)
+                        ronda = None
+                    volvio = volvio or MG.match(rel or '')
+                    actual, rel = {}, m.group(1)
+                    cargas.setdefault(rel, []).append(actual)
+                    if rel == 'mr001' and volvio:
+                        vueltas.append(actual)
+                        volvio = None
+                elif actual is not None and (m := LEE.search(linea)):
+                    ruta = m.group(1)
+                    if MG.match(rel) and ruta == INST:
+                        ronda = {}
+                    if validas is not None and ruta not in validas:
+                        continue
+                    if ronda is not None:
+                        ronda.setdefault(ruta, None)
+                    if len(actual) < o.lecturas:
+                        actual.setdefault(ruta, None)
+        if ronda is not None and TABLERO in ronda:
+            rondas.append(ronda)
     salida = {}
+    posiciones = comunes(rondas, o.minimo)
     for rel, lista in sorted(cargas.items()):
-        cuenta, orden = {}, {}
-        for carga in lista:
-            for i, ruta in enumerate(carga):
-                cuenta[ruta] = cuenta.get(ruta, 0) + 1
-                orden[ruta] = min(orden.get(ruta, i), i)
-        elegidas = [r for r in cuenta if cuenta[r] >= o.minimo * len(lista)]
+        elegidas = comunes(lista, o.minimo)
+        if MG.match(rel):
+            elegidas += [r for r in posiciones if r not in elegidas]
+        if rel == 'mr001' and vueltas:
+            elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
         if elegidas:
-            salida[rel] = sorted(elegidas, key=lambda r: orden[r])
+            salida[rel] = elegidas
     print(json.dumps(salida, ensure_ascii=False, separators=(',', ':')))
 
 if __name__ == '__main__':

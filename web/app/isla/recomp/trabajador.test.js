@@ -52,3 +52,23 @@ test('un mensaje que llega con un cuadro a medias espera a que termine (WebKit, 
   await new Promise((ok) => setTimeout(ok, 20));
   assert.deepEqual(globalThis.visto, ['entra', 'sale', 'graficos 2']);
 });
+
+test('cada entrada a una escena precarga su lista, también lo que la caché suelta entre medio', async (t) => {
+  const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, sincronas = [];
+  t.after(() => Object.assign(globalThis, antes));
+  globalThis.XMLHttpRequest = class { open(_, url) { this.url = url; } setRequestHeader() {} send() { sincronas.push(this.url); this.status = 206; this.response = new ArrayBuffer(4); } };
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) });
+  const discos = globalThis.discos = {}, leer = (r) => discos[r].getter(0), soltar = (r) => { delete discos[r].chunks[0]; };
+  const A = 'files/rel/mg400.rel.lz', B = 'files/rel/mr001.rel.lz', C = 'files/dado';
+  await globalThis.onmessage({ data: { id: 5, tipo: 'iniciar', disco: '', rels: [], lista: { [A]: 4, [B]: 4, [C]: 4 }, precargas: { mg400: [B, C] },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //`)}` } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  leer(B);   // el tablero ya se leyó: está en memoria cuando empieza el minijuego
+  for (let ronda = 0; ronda < 2; ronda++) {
+    leer(A); await new Promise((ok) => setTimeout(ok));
+    soltar(B); leer(B); leer(C);
+    soltar(A); soltar(C);
+  }
+  assert.deepEqual(sincronas, [B, A, A]);
+});
