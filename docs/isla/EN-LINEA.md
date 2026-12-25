@@ -46,7 +46,8 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   (`il.sigue {startsAt, ritmo, suave, desde}`, desde 12 cuadros de atraso). Ese freno se descuenta de a poco (`SUAVE_MS`; `suave` = lo que falta, `desde` =
   la hora del servidor en que empezó) con la misma cuenta en el servidor y en las pantallas: de golpe, la que va al día se detenía. Mientras hay
   freno la pantalla no recorta su adelanto (la holgura dura más y parece que sobra). Si van TODAS atrás, esa parte se corre entera y de golpe.
-  La que ni a 30 alcanza pide el estado de otra (`il.snap {atraso, c}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más
+  A la que corre a menos de 30 cuadros/s (el servidor lo mide cada 2 s con `c`) no se la espera, y la partida va al ritmo de la más lenta de las otras:
+  esperarla bajaba a las demás a 37 y ella igual se saltaba partes. Esa pide el estado de otra (`il.snap {atraso, c}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más
   viejo que lo suyo). Si ninguna va 60 cuadros más adelante que ella (más lo que avanzó la última que pidió, mientras el estado subía), el servidor
   contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
   Ese atraso sale del reloj de la pantalla: el servidor lo compara con el que calcula con su propia hora y el cuadro `c`, y usa el menor (con un

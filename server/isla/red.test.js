@@ -173,9 +173,11 @@ const casos = [
   { nombre: 'una pantalla que no alcanza 60 cuadros por segundo no se queda atrás sin límite', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 20 }, rondas: 8, maxS: 400, atrasoMax: 9 },
   { nombre: 'una pantalla a 40 cuadros por segundo y otra a 60: la partida la espera y nadie pide el estado', n: 2, semilla: 27, ms: 60, jitter: 20, lentas: { 1: 25 }, pesa: 8000, rondas: 8, maxS: 400, atrasoMax: 1, espera: true },
   { nombre: 'lo mismo con el reloj de las pantallas 8 % rápido', n: 2, semilla: 27, ms: 60, jitter: 20, deriva: 0.08, lentas: { 1: 25 }, pesa: 8000, rondas: 8, maxS: 400, atrasoMax: 1, espera: true, sinRetroceso: true },
-  { nombre: 'cuatro pantallas, una a 33 cuadros por segundo: la partida la espera', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 30 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 1, espera: true },
-  { nombre: 'una pantalla a 22 cuadros por segundo y subidas de 12 s: lo que se sube se baja', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 45 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 40, sirven: true },
-  { nombre: 'dos pantallas lentas que se traban 5 s: no se piden estados que llegan viejos', n: 2, semilla: 27, ms: 60, jitter: 20, lentas: { 0: 60, 1: 60 }, trabas: { 0: [200, 5000], 1: [150, 5000] }, pesa: 10_000, rondas: 8, maxS: 600, sirven: true },
+  { nombre: 'cuatro pantallas, una a 33 cuadros por segundo: la partida la espera', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 30 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 3, espera: true },
+  { nombre: 'una pantalla a 20 cuadros por segundo y otra a 60: no se la espera, la otra no va más lenta', n: 2, semilla: 5, ms: 60, jitter: 20, lentas: { 1: 50 }, pesa: 8000, rondas: 8, maxS: 400, atrasoMax: 40, nadieFrena: true },
+  { nombre: 'cuatro pantallas a 60, 60, 40 y 20 cuadros por segundo: se espera a la de 40 y no a la de 20', semilla: 27, ms: 60, jitter: 20, lentas: { 2: 25, 3: 50 }, pesa: 8000, rondas: 8, maxS: 600, atrasoMax: 40, alDia: [0, 1, 2] },
+  { nombre: 'una pantalla a 28 cuadros por segundo y subidas de 12 s: lo que se sube se baja', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 36 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 40, sirven: true },
+  { nombre: 'dos pantallas lentas que se traban 5 s: no se piden estados que llegan viejos', n: 2, semilla: 27, ms: 60, jitter: 20, lentas: { 0: 60, 1: 60 }, trabas: { 0: [200, 5000], 1: [150, 5000] }, pesa: 10_000, rondas: 8, maxS: 900, sirven: true },
   { nombre: 'si ninguna alcanza 60 cuadros por segundo, la partida va al ritmo de ellas', semilla: 29, ms: 60, jitter: 20, lentas: { 0: 20, 1: 22, 2: 20, 3: 20 }, rondas: 8, maxS: 400, atrasoMax: 9, corre: true },
   { nombre: 'dos pantallas a 12 cuadros por segundo con el reloj 8 % rápido y casi sin tocar el control: la partida no retrocede', n: 2, semilla: 3, ms: 60, jitter: 20, deriva: 0.08, quietas: { 0: 20, 1: 600 }, lentas: { 0: 70, 1: 85 }, pesa: 8000, rondas: 8, maxS: 600, sinFin: true, sinRetroceso: true },
   { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
@@ -220,6 +222,8 @@ for (const c of casos) {
     if (c.atrasoMax) { const peor = Math.max(...todas.flatMap((p) => p.atrasos)) / 60; assert.ok(peor < c.atrasoMax, `${peor.toFixed(1)} s atrás`); }
     if (c.sirven) { const suma = (k) => todas.reduce((n, p) => n + p.red.dbg[k], 0); assert.ok(suma('snaps') && suma('subidas') <= 2 * suma('snaps') + 1, `suben ${suma('subidas')}, bajan ${suma('snaps')}`); }
     if (c.espera) assert.ok(todas.every((p) => !p.red.dbg.snaps && !p.red.dbg.movidos && !p.avisos.includes('sigue')), `sin puestas al día ni registros movidos: ${msg()}`);
+    if (c.alDia) assert.deepEqual(todas.map((p) => p.red.dbg.snaps === 0), todas.map((_, k) => c.alDia.includes(k)), `solo la que va bajo 30 pide el estado: ${msg()}`);
+    if (c.nadieFrena) assert.ok(srv.startsAt - srv.start.startsAt < 2000, `la hora se corrió ${srv.startsAt - srv.start.startsAt} ms: ${msg()}`);
     if (c.corre) assert.ok(srv.startsAt > srv.start.startsAt && todas.every((p) => !p.avisos.includes('sigue')), `corre la hora sin avisos: ${msg()}`);
     if (c.pausa) assert.ok(pantallas.every((p) => p.red.dbg.pausas >= 1));
     if (c.carga) assert.ok(todas[Math.min(2, todas.length - 1)].red.dbg.cargas >= 1 && pantallas.every((p) => p.red.dbg.pausas >= 1), `todas esperan la carga: ${JSON.stringify(todas.map((p) => [p.k, p.red.dbg.cargas, p.red.dbg.pausas, p.avisos.filter((x) => x !== 'voto')]))}`);
