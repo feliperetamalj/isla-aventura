@@ -119,7 +119,8 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   - 0018 (isla-graf55): `wp_graficos(escala, muestras, cada)` cambia la calidad del dibujo en vivo. 0019 (isla-red): al importar un estado
     se rechaza una copia de pantalla con dirección fuera de la memoria del juego. audio/0009 (isla-audio-astra): las escrituras del DMA
     del DSP se anotan por tramo y no de a una.
-  - **v5.6** (en pruebas) = v5.5 + 0020-funciones-bajo-el-tope-de-safari + pistas de rama. Mismas huellas que la v5.4.
+  - **v5.6** = v5.5 + 0020-funciones-bajo-el-tope-de-safari + pistas de rama. Mismas huellas que la v5.4 en 30 000 cuadros (Chrome y Node); velocidad contra la v5.5 sin medir, sin instalar.
+  - **v5.7** = v5.6 + 0022-salto-sin-atrapar + la envoltura de `_wp_cuadro` en `web/pre-web.js`: si WebKit ARM64 no atrapa el salto que cierra el cuadro, `wp_retomar` termina el mismo cuadro. Mismo código traducido. Con escapes forzados en Node, mismas huellas que la v5.5; falta probarla con el juego en WebKit ARM64. Sin instalar.
   - 0020 (isla-iphone): Safari nunca optimiza una función wasm de más de 100 000 bytes. El traductor de los REL parte las que estima sobre
     85 000 en trozos llamados por una tabla (sin la tabla, wasm-opt los vuelve a juntar). Son 7 funciones en cuatro REL, los únicos que hay
     que volver a traducir, con `build/wiiparty/{generated,symbols}` propio: `python3 -B recompiler/recomp_rel.py mr001 mg102 mg109 inst`.

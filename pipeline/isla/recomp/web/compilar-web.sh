@@ -16,7 +16,7 @@ OPT=${WP_OPT:--O2}   # del código traducido, separadas por ;
 # con el módulo principal en dirección fija (0017, desde la v5.5) va sin -fPIC: solo lo llevan los REL y gx_render_gl.cpp (CMake)
 PIC=-fPIC; [ -e "$S/recompiler/fix_cpu.py" ] && PIC=-fvisibility=default
 CF="-DWP_SINGLE_STACK -DWP_PAGE_LOG -fwasm-exceptions -sSUPPORT_LONGJMP=wasm $PIC"
-EXPORTA=_main,_wp_iniciar,_wp_cuadro,_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella,_wp_dibujar,_wp_entrada
+EXPORTA=_main,_wp_iniciar,_wp_cuadro,$([ -z "$(grep -l wp_retomar "$S/engine/src/app/wasm_api.cpp")" ] || echo _wp_retomar,)_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella,_wp_dibujar,_wp_entrada
 EXPORTA+=,_wp_audio_disponible,_wp_audio_tasa,_wp_audio_leer,_wp_audio_descartar,_wp_leer,_wp_escribir8,_wp_exportar,_wp_exportado,_wp_importar,_wp_estado_mapa,_wp_copias_saltadas,_wp_arranque,_wp_arranque_estado,_wp_entrada_acel,_malloc,_free
 LF="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sMAIN_MODULE=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=crearWiiParty -sINVOKE_RUN=0"
 LF+=" -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=16MB -sFORCE_FILESYSTEM=1"

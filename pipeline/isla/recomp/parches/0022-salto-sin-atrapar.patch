@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · si el longjmp que cierra el cuadro sale de wp_cuadro sin que run_frame lo atrape (visto en WebKit ARM64), wp_retomar termina el mismo cuadro; lo llama web/pre-web.js (isla-recomp).
+--- a/engine/src/app/wasm_api.cpp
++++ b/engine/src/app/wasm_api.cpp
+@@ -32,6 +32,7 @@ uint8_t* g_exportado = nullptr;
+ }
+ 
+ namespace wp::arranque { void antes_del_cuadro(); }   // arranque directo en Isla Aventura (core/arranque.cpp)
++namespace wp { void resume_frame(WP_NOESCAPE Cpu& c); }   // core/threads.cpp (declared here: the generated code includes threads.h)
+ 
+ extern "C" {
+ 
+@@ -90,6 +91,11 @@ EMSCRIPTEN_KEEPALIVE void wp_cuadro() {
+     wp::run_frame(g_cpu, g_entry);
+ }
+ 
++// the frame's longjmp escaped wp_cuadro: with the stack pointer back where it was, finishes the frame (pre-web.js)
++EMSCRIPTEN_KEEPALIVE void wp_retomar() {
++    wp::resume_frame(g_cpu);
++}
++
+ // a snapshot point at the current frame boundary (the first one starts the page log); its id
+ EMSCRIPTEN_KEEPALIVE uint32_t wp_guardar() {
+     if (!g_marking) {
+--- a/engine/src/core/threads.cpp
++++ b/engine/src/core/threads.cpp
+@@ -512,12 +512,24 @@ namespace {
+ std::jmp_buf* g_top = nullptr;
+ uint32_t g_unwind_target = 0;
+ uint64_t g_unwinds = 0;
++#ifdef WP_TEST_ESCAPE
++// test build only: one jump out of WP_TEST_ESCAPE finds the id of its setjmp erased, so run_frame rethrows it and it reaches the page
++void test_escape() {
++    static uint32_t jumps = 0;
++    if (++jumps % WP_TEST_ESCAPE == 0) {
++        *reinterpret_cast<void**>(g_top) = nullptr;
++    }
++}
++#endif
+ }
+ 
+ [[noreturn]] void unwind_to(uint32_t address) {
+     interrupt_left();
+     g_unwind_target = address;
+     g_unwinds++;
++#ifdef WP_TEST_ESCAPE
++    test_escape();
++#endif
+     std::longjmp(*g_top, 1);
+ }
+ 
+@@ -559,6 +571,9 @@ void pause_at_poll() {
+     g_frame_next = g_poll_resume;
+     g_paused = true;
+     g_repeat_poll = true;
++#ifdef WP_TEST_ESCAPE
++    test_escape();
++#endif
+     std::longjmp(*g_top, 1);
+ }
+ 
+@@ -589,6 +604,19 @@ void run_frame(WP_NOESCAPE Cpu& c, uint32_t entry) {
+     std::abort();
+ }
+ 
++// The jump to `top` left run_frame without being caught (seen in WebKit on ARM64): everything the jump needs was written before it, so
++// the caller, once the host stack pointer is back, finishes here what the setjmp branch above would have done.
++void resume_frame(WP_NOESCAPE Cpu& c) {
++    if (g_paused) {
++        g_paused = false;
++        release_unlinked_modules();
++        return;
++    }
++    g_frame_next = g_unwind_target;
++    g_repeat_poll = false;
++    run_frame(c, g_frame_next);
++}
++
+ void save_context(WP_NOESCAPE Cpu& c, std::jmp_buf*) {
+     uint32_t context = c.r[3];
+     store(c, context);
