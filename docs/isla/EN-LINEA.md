@@ -182,6 +182,11 @@ consenso entre Chrome y WebKit.
 Alcance (corregido el 24-12): esta corrida y las de 18 min de ese banco (`net/prueba.js`) corrieron sin imagen y sin el arranque directo, así
 que partían en el título y no se sabe si llegaron al tablero. Valen para la red y el consenso, no para el dibujo ni para el juego en la isla.
 
+**Con el juego real en una máquina que no lo tiene** (24-12 20:11): con `E2E_SITIO=<carpeta del motor en el sitio>` el script pone un intermediario delante del servidor
+local, que baja del sitio (`E2E_BASE`, cuenta `E2E_USER`/`E2E_PASS`) cada archivo del juego la primera vez que se pide y los borra al terminar; la página, la red y el
+servidor son los del árbol, y anota la huella del motor que bajó. Primera corrida, en un Mac, sala corta de 2 (Chrome + WebKit iPhone, con imagen, motor actual): tablero,
+un minijuego y una recarga, **0 desvíos**, 152 MB.
+
 **En el A18** (isla-rend 23-12, RENDIMIENTO § Rollback; jsc, sin dibujo, punto cada 2): sin rehacer 2,4 ms p50 y 6,9 p95 por cuadro;
 rehaciendo 2 cuadros 7,7 y 16,4. Con el dibujo (8–12 ms) un minijuego con objetivo 2 no cabe en 16,7 ms, así que el objetivo es **1**.
 Red virtual, cuadros rehechos por cuadro en minijuegos con objetivo 2 → 1: 30 ms 1,55 → 0,62 · 60 ms 1,63 → 0,65 · 100 ms 1,68 → 0,42

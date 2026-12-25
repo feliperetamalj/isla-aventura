@@ -29,7 +29,7 @@ export function asientosDe(start, yo, control) {
 function jugar(app, start, motor, reanudar = false) {
   if (reanudar && motor?.includes(':') && (start.motor ?? null) !== motor) {
     app.ws.send({ t: 'il.leave' });
-    toast('El juego se actualizó y ya no puedes volver a esa partida. La CPU juega por ti.');
+    toast('El juego se actualizó y ya no puedes volver a esa partida. La CPU juega por ti.', { timeout: 8000 });
     app.go('islaOnline', {}, { replace: true });
     return;
   }
@@ -175,7 +175,7 @@ export function renderIslaSala(app, { create, join }) {
     ws.on('il.invited', (m) => { if (m.username) toast(m.delivered ? 'Invitación enviada.' : 'Ese amigo está desconectado.'); }),
     ws.on('_open', () => { if (codigo) ws.send({ t: 'il.join', code: codigo, motor }); }),
     ws.on('error', (m) => {
-      if (m.message) toast(m.message);
+      if (m.message) toast(m.message, m.code === 'otro_motor' ? { timeout: 8000 } : {});   // son dos frases: no se alcanzan a leer en 3 s
       if (!codigo || ['sala_no_existe', 'sin_sala'].includes(m.code)) volver();
     }),
   ];

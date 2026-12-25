@@ -227,10 +227,12 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const yo = playerOf(sala, userId);
     sala.players = sala.players.filter((p) => p.userId !== userId);
     if (sala.status === 'playing' && yo && yo.seat < sala.humanos) {
-      avanzar(sala);
-      aCpu(sala, yo.seat);
-      if (sala.pausa?.motivos.has(`falta:${yo.seat}`)) seguir(sala, `falta:${yo.seat}`);
-      if (!enJuego(sala).length) terminar(sala, 'abandono'); else revisarFin(sala);
+      avanzar(sala);   // puede sacar a otra con la gracia vencida y terminar la partida
+      if (sala.status === 'playing') {
+        aCpu(sala, yo.seat);
+        if (sala.pausa?.motivos.has(`falta:${yo.seat}`)) seguir(sala, `falta:${yo.seat}`);
+        if (!enJuego(sala).length) terminar(sala, 'abandono'); else revisarFin(sala);
+      }
     }
     if (!sala.players.length) { clearInterval(sala.timer); byCode.delete(sala.code); hub.broadcastPresence(userId); return; }
     if (!hostOf(sala)) sala.hostId = sala.players[0].userId;
@@ -439,14 +441,13 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const otras = hub.screensOf?.(conn.userId).filter((c) => c !== conn) ?? [];
     if (otras.length) { me.conn = otras[0]; return; }
     if (sala.status !== 'playing') return leave(conn.userId);
-    me.conn = null;
+    me.conn = null; me.corteAt = clock();   // antes de avanzar(): con la hora de un corte anterior, el asiento se perdía en el acto
     if (me.seat >= sala.humanos || sala.cpu.has(me.seat)) return;
     avanzar(sala);
     aquietar(sala, me.seat);
     sala.esperan.delete(me.seat);
     seguir(sala, `falta:${me.seat}`);   // nadie espera la carga de quien se cortó (al volver carga el estado)
     if (sala.sube?.s === me.seat) pedirSubida(sala, new Set([me.seat]));
-    me.corteAt = clock();
     todos(sala, { t: 'il.espera', partida: sala.partida, s: me.seat });
     revisarFin(sala);
   });

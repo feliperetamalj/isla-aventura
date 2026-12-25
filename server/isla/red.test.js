@@ -224,8 +224,8 @@ function salaDe(n) {
   for (const c of conns.slice(1)) { m('il.join', c, { code }); m('il.ready', c); }
   m('il.start', a);
   const sala = isla.sala(code);
-  const ir = (f) => { t = sala.startsAt + (f + 8.5) * DT; isla.avanzar(code); };
-  return { a, b, conns, m, sala, ir, isla, fines, enviados, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
+  const hora = (f) => { t = sala.startsAt + (f + 8.5) * DT; }, ir = (f) => { hora(f); isla.avanzar(code); };
+  return { a, b, conns, m, sala, ir, hora, isla, fines, enviados, cortar: (conn) => { for (const fn of hooks.close) fn(conn); } };
 }
 const salaDeDos = () => salaDe(2);
 
@@ -350,4 +350,41 @@ test('el anfitrión recarga en pausa: al volver (sin menú) la partida sigue', (
   assert.ok(sala.pausa, 'durante el corte las demás esperan');
   m('il.snap', { userId: 1, ws: { open: true } }, { partida: sala.partida });
   assert.equal(sala.pausa, null);
+});
+
+// sala de 4 en el Air, 24-12 20:31: el segundo corte de una pantalla se medía desde el primero; sin nadie más conectado, la excepción botaba el servidor
+test('segundo corte de la misma pantalla, pasada la gracia del primero: vuelve a tener su minuto', () => {
+  const { a, b, m, sala, ir, cortar } = salaDeDos();
+  ir(100); cortar(b); ir(200);
+  const b2 = { userId: 2, ws: { open: true } };
+  m('il.snap', b2, { partida: sala.partida });
+  const tarde = 200 + (RECONEXION_MS + 5000) / DT;
+  ir(tarde);
+  cortar(b2);
+  assert.ok(!sala.cpu.has(1), 'conserva su asiento');
+  ir(tarde + (RECONEXION_MS - 1000) / DT);
+  assert.ok(!sala.cpu.has(1), 'durante todo el minuto');
+  ir(tarde + (RECONEXION_MS + 1000) / DT);
+  assert.ok(sala.cpu.has(1), 'y después la CPU lo toma');
+  m('il.leave', a);
+  assert.equal(sala.status, 'lobby');
+});
+test('la última conectada se corta por segunda vez: la sala la espera, sin excepción', () => {
+  const { a, b, m, sala, ir, cortar } = salaDeDos();
+  ir(100); cortar(a); ir(200);
+  const a2 = { userId: 1, ws: { open: true } };
+  m('il.snap', a2, { partida: sala.partida });
+  m('il.leave', b);
+  const tarde = 200 + (RECONEXION_MS + 5000) / DT;
+  ir(tarde); cortar(a2);
+  assert.equal(sala.status, 'playing');
+  ir(tarde + (RECONEXION_MS + 1000) / DT);
+  assert.equal(sala.status, 'lobby');
+});
+test('la última conectada se va justo cuando vence la gracia de la otra: la sala termina, sin excepción', () => {
+  const { a, b, m, sala, ir, hora, cortar } = salaDeDos();
+  ir(100); cortar(b);
+  hora(100 + (RECONEXION_MS + 1000) / DT);
+  m('il.leave', a);
+  assert.equal(sala.status, 'lobby');
 });
