@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · dibujo en otro trabajador: una lista de dibujo que sigue igual se repasa sin volver a analizarla, y lectura directa de la caché bloqueada. Solo cambia el motor (isla-iphone).
+--- a/engine/src/core/io.cpp
++++ b/engine/src/core/io.cpp
+@@ -75,7 +75,9 @@
+ 
+ uint32_t read32(uint32_t address) noexcept {
+     if ((address & 0xF0000000) == kLockedCacheBase) {   // ni registro ni página: directo
+-        return read_memory<uint32_t>(address, [](uint32_t v) { return __builtin_bswap32(v); });
++        uint32_t value;
++        std::memcpy(&value, host(address), sizeof value);
++        return __builtin_bswap32(value);
+     }
+     if (dsp_register(address)) {
+         return (static_cast<uint32_t>(dsp::read16(address)) << 16) | dsp::read16(address + 2);
+--- a/engine/src/gpu/gx.cpp
++++ b/engine/src/gpu/gx.cpp
+@@ -1422,6 +1422,8 @@
+ // Dibujo remoto: de las páginas escritas viajan solo las que el tramo lee; el resto espera en g_unsent hasta que alguien las lea.
+ constexpr uint32_t kRemotePageCount = 0x14000;   // hasta el final de MEM2
+ uint32_t g_unsent[kRemotePageCount / 32];
++uint32_t g_section = 0;                         // tramos analizados
++uint32_t g_page_section[kRemotePageCount];      // en cuál apareció escrita cada página por última vez
+ std::vector<uint32_t> g_needed;
+ void remote_tlut(uint32_t offset, const uint8_t* data, uint32_t bytes);
+ bool g_remote_textures = true;   // cambió algún registro de textura, o empezó un tramo, desde la última revisión
+@@ -1455,16 +1457,21 @@
+     return bits != 0;
+ }
+ 
+-void need_primitive(const Layout& layout, const uint8_t* data, uint32_t count) {
+-    if (g_remote_textures) {
+-        g_remote_textures = false;
+-        for (uint32_t map = 0; map < 8; map++) {
+-            const render::TextureRequest request = render::describe_texture(map);
+-            if (request.valid) {   // una copia del EFB se coteja con sus propios bytes por texel: a lo más 4
+-                need(request.address, std::max<size_t>(request.total, size_t{4} * request.width * request.height));
+-            }
++void need_textures() {
++    if (!g_remote_textures) {
++        return;
++    }
++    g_remote_textures = false;
++    for (uint32_t map = 0; map < 8; map++) {
++        const render::TextureRequest request = render::describe_texture(map);
++        if (request.valid) {   // una copia del EFB se coteja con sus propios bytes por texel: a lo más 4
++            need(request.address, std::max<size_t>(request.total, size_t{4} * request.width * request.height));
+         }
+     }
++}
++
++void need_primitive(const Layout& layout, const uint8_t* data, uint32_t count) {
++    need_textures();
+     if (count == 0) {
+         return;
+     }
+@@ -1983,6 +1990,7 @@
+ }
+ 
+ size_t parse(const uint8_t* data, size_t size, bool list);
++void parse_list(uint32_t address, uint32_t length);
+ 
+ size_t parse_one(const uint8_t* data, size_t size, bool list) {
+     uint8_t command = data[0];
+@@ -2035,7 +2043,7 @@
+ #ifdef __EMSCRIPTEN__
+             need(address, length);
+ #endif
+-            parse(host(address), length, true);
++            parse_list(address, length);
+         }
+         return 9;
+     }
+@@ -2081,6 +2089,184 @@
+     return offset;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Dibujo remoto: el juego llama las mismas listas en cada cuadro y aquí solo importan sus registros y qué páginas leen sus dibujos.
++// Una lista que sigue igual se repasa desde sus pasos: los dibujos seguidos son uno solo, con el rango de índices de cada arreglo.
++constexpr uint32_t kListDraws = 0;   // paso de dibujos; los demás llevan su comando
++constexpr uint32_t kMaxListSize = 1u << 18;
++constexpr size_t kMaxListBytes = 8u << 20;   // de todas las listas guardadas
++
++struct ListRange {
++    uint32_t array, low, high;
++};
++
++struct ListDraws {
++    uint32_t vat, key[5];   // con otro formato de vértices los rangos no valen
++    uint32_t draws, vertices, range_count;   // siguen sus rangos
++};
++
++struct ListStep {
++    uint32_t command, offset, value;   // value: del registro; en los dibujos sigue un ListDraws
++};
++
++struct ParsedList {
++    uint32_t address = 0, length = 0, section = 0;
++    bool parsed = false;
++    std::vector<uint8_t> bytes;
++    std::vector<uint32_t> steps;
++};
++
++ParsedList g_lists[1u << 13][2];
++size_t g_list_bytes = 0;
++
++template <class T>
++T& list_append(std::vector<uint32_t>& steps, const T& value) {
++    const size_t at = steps.size();
++    steps.resize(at + sizeof(T) / 4);
++    return *new (&steps[at]) T(value);
++}
++
++void format_key(uint32_t vat, uint32_t* key) {
++    key[0] = g_vat[0][vat];
++    key[1] = g_vat[1][vat];
++    key[2] = g_vat[2][vat];
++    key[3] = g_vcd_low;
++    key[4] = g_vcd_high;
++}
++
++// suma un dibujo al paso de dibujos que está en `at`
++void record_draw(std::vector<uint32_t>& steps, size_t at, const Layout& layout, const uint8_t* data, uint32_t count) {
++    ListDraws& run = *reinterpret_cast<ListDraws*>(&steps[at]);
++    run.draws++;
++    run.vertices += count;
++    ListRange* ranges = reinterpret_cast<ListRange*>(&run + 1);
++    for (uint32_t c = 0; c < layout.column_count; c++) {
++        const Column& column = layout.columns[c];
++        const uint8_t* p = data + column.offset;
++        for (uint32_t i = 0; i < count; i++, p += layout.size) {
++            const uint32_t index = column.wide ? be16(p) : *p;
++            ranges[c].low = std::min(ranges[c].low, index);
++            ranges[c].high = std::max(ranges[c].high, index);
++        }
++    }
++}
++
++// como parse(data, length, true), anotando los pasos
++void record_list(ParsedList& list, const uint8_t* data) {
++    if (g_list_bytes + list.length > kMaxListBytes) {
++        for (auto& set : g_lists) {
++            for (ParsedList& other : set) {
++                other.parsed = false;
++                other.bytes = {};
++            }
++        }
++        g_list_bytes = 0;
++    }
++    g_list_bytes += list.length - list.bytes.size();
++    list.bytes.assign(data, data + list.length);
++    list.steps.clear();
++    size_t draws = 0;   // el paso de dibujos abierto
++    uint32_t vat = 0;
++    for (uint32_t offset = 0; offset < list.length;) {
++        const uint8_t* p = data + offset;
++        const uint8_t command = p[0];
++        const Layout* layout = command & kCommandDrawMask ? &make_layout(command & 7) : nullptr;
++        const size_t used = parse_one(p, list.length - offset, true);
++        if (used == 0) {
++            break;
++        }
++        if (layout) {
++            if (draws == 0 || vat != (command & 7)) {
++                vat = command & 7;
++                list_append(list.steps, ListStep{kListDraws, offset, 0});
++                draws = list.steps.size();
++                format_key(vat, list_append(list.steps, ListDraws{vat, {}, 0, 0, layout->column_count}).key);
++                for (uint32_t c = 0; c < layout->column_count; c++) {
++                    list_append(list.steps, ListRange{layout->columns[c].array, 0xFFFF, 0});
++                }
++            }
++            record_draw(list.steps, draws, *layout, p + 3, be16(p + 1));
++        } else if (command != kCommandNop) {
++            list_append(list.steps, ListStep{command, offset, command == kCommandLoadBp ? be32(p + 1) : 0});
++            draws = 0;
++        }
++        offset += static_cast<uint32_t>(used);
++    }
++    list.steps.shrink_to_fit();
++    list.parsed = true;
++}
++
++void replay_list(ParsedList& list, const uint8_t* data) {
++    const uint32_t* at = list.steps.data();
++    for (const uint32_t* end = at + list.steps.size(); at != end;) {
++        const ListStep& step = *reinterpret_cast<const ListStep*>(at);
++        at += sizeof(ListStep) / 4;
++        if (step.command == kCommandLoadBp) {
++            load_bp(step.value);
++            continue;
++        }
++        if (step.command != kListDraws) {
++            parse_one(data + step.offset, list.length - step.offset, true);
++            continue;
++        }
++        const ListDraws& run = *reinterpret_cast<const ListDraws*>(at);
++        const ListRange* ranges = reinterpret_cast<const ListRange*>(&run + 1);
++        at = reinterpret_cast<const uint32_t*>(ranges + run.range_count);
++        uint32_t key[5];
++        format_key(run.vat, key);
++        if (std::memcmp(key, run.key, sizeof(key)) != 0) {
++            list.parsed = false;
++            parse(data + step.offset, list.length - step.offset, true);
++            return;
++        }
++        need_textures();
++        for (uint32_t r = 0; r < run.range_count; r++) {
++            const ListRange& range = ranges[r];
++            if (range.low <= range.high) {
++                const size_t stride = g_array_stride[range.array];
++                need((g_array_base[range.array] & kArrayAddressMask) + static_cast<uint32_t>(range.low * stride), (range.high - range.low) * stride + 64);
++            }
++        }
++        g_stats.draws += run.draws;
++        g_stats.vertices += run.vertices;
++    }
++}
++
++void parse_list(uint32_t address, uint32_t length) {
++    const uint8_t* data = host(address);
++    const uint32_t first = (address & kAddressMask) >> 12, last = ((address & kAddressMask) + length - 1) >> 12;
++    if (!g_remote || !g_remote_draws || g_log_draws || length == 0 || length > kMaxListSize || (address & 0xF0000000) == kLockedCacheBase || last >= kRemotePageCount) {
++        parse(data, length, true);
++        return;
++    }
++    ParsedList* set = g_lists[((address >> 5) * 0x9E3779B1u) >> 19];
++    const auto is = [&](const ParsedList& list) { return list.address == address && list.length == length; };
++    ParsedList& list = set[is(set[0]) ? 0 : is(set[1]) ? 1 : set[1].section < set[0].section];
++    const bool same = is(list);
++    bool untouched = same;
++    for (uint32_t page = first; page <= last && untouched; page++) {
++        untouched = g_page_section[page] <= list.section;
++    }
++    list.section = g_section;
++    if (same && list.parsed && (untouched || std::memcmp(list.bytes.data(), data, length) == 0)) {
++        replay_list(list, data);
++        return;
++    }
++    list.address = address;
++    list.length = length;
++    list.parsed = false;
++    if (untouched) {   // la segunda vez que se la ve igual
++        record_list(list, data);
++    } else {
++        parse(data, length, true);
++    }
++}
++#else
++void parse_list(uint32_t address, uint32_t length) {
++    parse(host(address), length, true);
++}
++#endif
++
+ }
+ 
+ const uint32_t* bp_registers() {
+@@ -2425,9 +2611,11 @@
+         state::track_writes();
+     }
+     state::take_written(pages);
++    g_section++;
+     for (uint32_t page : pages) {
+         if (page < kRemotePageCount) {
+             g_unsent[page / 32] |= 1u << (page % 32);
++            g_page_section[page] = g_section;
+         }
+     }
+     g_needed.clear();

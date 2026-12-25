@@ -14,6 +14,7 @@
 #   el mismo cuadro. Mismo código traducido y mismas huellas que la 5.6.
 #   VERSION=5.8: la 5.7 + accesos a memoria con la dirección conocida al traducir (0023). Mismas huellas. Cambia el traductor: hay que volver
 #   a traducir todo (recompiler/recomp.py y recomp_rel.py --all).
+#   VERSION=5.9: la 5.8 + listas de dibujo ya analizadas (0024). Mismo código traducido y mismas huellas que la 5.8: los REL no cambian.
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
 # recompiler/recomp.py y recomp_rel.py --all en el árbol: por el 0015 cambia la firma de todas las funciones, también en los REL.
@@ -21,7 +22,7 @@
 set -euo pipefail
 REPO=${1:-$(cd "$(dirname "$0")/../../../.." && pwd)}; P=$REPO/pipeline/isla/recomp
 DEST=${2:-$HOME/isla-recomp-build/web}; VERSION=${VERSION:-5.3}
-case $VERSION in 5.3|5.4|5.5|5.6|5.7|5.8) ;; *) echo "VERSION=$VERSION: solo 5.3 a 5.8"; exit 2;; esac
+case $VERSION in 5.3|5.4|5.5|5.6|5.7|5.8|5.9) ;; *) echo "VERSION=$VERSION: solo 5.3 a 5.9"; exit 2;; esac
 PARCHES=(
   parches/0001-emscripten-headless.patch parches/0002-tiempos-por-cuadro.patch parches/0003-null-render-load-tlut.patch
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
@@ -65,12 +66,14 @@ else
     parches/0017-modulo-fijo-y-cola.patch                                                        # isla-iphone (Cpu en dirección fija; recompila todo)
     parches/0018-calidad-grafica.patch                                                           # isla-graf55 (wp_graficos)
     parches/0019-copias-direccion-valida.patch)                                                  # isla-red (importar solo direcciones del juego)
-  [[ $VERSION != 5.[678] ]] || PARCHES+=(
+  [[ $VERSION != 5.[6789] ]] || PARCHES+=(
     parches/0020-funciones-bajo-el-tope-de-safari.patch)                                         # isla-iphone (traductor de los REL)
-  [[ $VERSION != 5.[78] ]] || PARCHES+=(
+  [[ $VERSION != 5.[789] ]] || PARCHES+=(
     parches/0022-salto-sin-atrapar.patch)                                                        # isla-recomp (wp_retomar)
-  [ "$VERSION" != 5.8 ] || PARCHES+=(
+  [[ $VERSION != 5.[89] ]] || PARCHES+=(
     parches/0023-accesos-directos.patch)                                                         # isla-iphone (traductor: todo de nuevo)
+  [ "$VERSION" != 5.9 ] || PARCHES+=(
+    parches/0024-listas-ya-analizadas.patch)                                                     # isla-iphone (solo el motor)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"
