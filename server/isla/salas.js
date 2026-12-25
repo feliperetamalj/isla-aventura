@@ -11,7 +11,7 @@
 // Servidor → cliente: il.state {sala}, il.pings, il.salas {salas, mia}, il.left, il.invited, il.start {partida, seed, startsAt, holgura, cada,
 //   humanos, asientos}, il.in {partida, s, d}, il.mov {partida, de, a}, il.cf {partida, f, a, l, m}, il.desvio {partida, f}, il.sube {partida},
 //   il.snap {partida, f, regs, a, startsAt, pausa}, il.espera / il.vuelve / il.sale {partida, s}, il.pausa {partida, f, motivo, votos}, il.sigue {partida,
-//   startsAt}, il.fin {partida, motivo, resultado}.
+//   startsAt, ritmo, suave, desde}, il.fin {partida, motivo, resultado}.
 import crypto from 'node:crypto';
 import { uniqueCode, normalizeCode, wsFail } from '../hub.js';
 import { fail, readBody } from '../http.js';
@@ -38,7 +38,10 @@ export const SUBIR_CADA = 60 * 60;   // con una sola persona conectada, una inst
 export const SUBIR_CADA_VARIAS = 5 * SUBIR_CADA;   // con más, el estado se le pide a otra: esta solo acota los registros guardados
 export const PAUSA_ADELANTO = HOLGURA + 12;   // la pausa cae en frente + esto: todas las pantallas la reciben antes de llegar ahí
 export const REANUDA_MS = 3000;
-export const ATRASO_TODAS = 12, CORRE_CADA_MS = 2000;   // si TODAS van al menos esto atrás, la hora de la partida se corre (a lo más cada 2 s)
+export const ATRASO_TODAS = 12, CORRE_CADA_MS = 400;   // si TODAS van al menos esto atrás, la hora de la partida se corre (a lo más cada CORRE_CADA_MS)
+// Si va atrás solo alguna, la partida la espera sin bajar de 30 cuadros por segundo: se corre a lo más la mitad de lo que pasó desde la última vez (tope,
+// SUAVE_MS / 2), y se descuenta de a poco en SUAVE_MS, aquí y en las pantallas (de golpe, la que va al día se detenía)
+export const SUAVE_MS = 1000;
 export const ATRASO_LEJOS = 60;      // con más atraso que esto no es la primera opción para subir el estado
 export const MAX_INSTANTANEA = 64 * 1024 * 1024;
 export const TICK_MS = 16;
@@ -84,7 +87,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   function vigente(regs, f) { for (let i = regs.length - 1; i >= 0; i--) if (regs[i][0] <= f) return regs[i]; return null; }
   // por dónde va una pantalla (il.va, il.snap); una página anterior solo manda su atraso
   const cuadroDe = (sala, msg) => (Number.isInteger(msg.c) ? msg.c : Math.floor((clock() - sala.startsAt) / DT) - msg.atraso);
-  const reloj = (sala) => Math.floor((clock() - sala.startsAt) / DT) - HOLGURA;
+  const frenado = ({ freno }) => freno.ms * Math.max(0, 1 - (clock() - freno.t) / SUAVE_MS);   // ms del freno que faltan por descontar
+  const reloj = (sala) => Math.floor((clock() - sala.startsAt + frenado(sala)) / DT) - HOLGURA;
   function avanzar(sala) {
     if (sala.status !== 'playing') return;
     let objetivo = reloj(sala);
@@ -197,7 +201,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (sala.pausa.motivos.size) return;
     // la nueva hora de comienzo pone el cuadro de la pausa en ahora + REANUDA_MS (el frente nunca retrocede)
     avanzar(sala);
-    sala.startsAt = Math.max(sala.startsAt, clock() + REANUDA_MS - sala.pausa.f * DT);
+    sala.startsAt = Math.max(sala.startsAt, clock() + REANUDA_MS - sala.pausa.f * DT); sala.freno.ms = 0;
     sala.pausa = null; sala.votos.clear();
     todos(sala, { t: 'il.sigue', partida: sala.partida, startsAt: sala.startsAt });
   }
@@ -337,7 +341,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
     sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
-    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.solos = new Map(); sala.avance = 0; sala.va = Array(h).fill(null); sala.van = Array(h).fill(-1); sala.correAt = -Infinity; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
+    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.solos = new Map(); sala.avance = 0; sala.va = Array(h).fill(null); sala.van = Array(h).fill(-1); sala.correAt = -Infinity; sala.freno = { ms: 0, t: 0 }; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
     sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel, motor: sala.motor,
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
@@ -372,8 +376,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     hs.set(me.seat, msg.h);
     comparar(sala, msg.f);
   });
-  // atraso de cada pantalla (cuadros). Si ninguna alcanza los 60 por segundo, la partida va al ritmo de la que menos se atrasa: se corre la hora
-  // de comienzo y el frente (que nunca retrocede) la espera. Con una sola al día no se corre: la lenta pide el estado (il.snap)
+  // atraso de cada pantalla (cuadros). La partida va al ritmo de la más lenta: se corre la hora de comienzo y el frente (que nunca retrocede) la
+  // espera, hasta la mitad de la velocidad. La que ni así alcanza pide el estado (il.snap). suave: lo que falta descontar de a poco
   hub.on('il.va', (conn, msg = {}) => {
     const [sala, me] = enPartida(conn, msg);
     if (!sala || !Number.isInteger(msg.atraso) || msg.atraso < 0) return;
@@ -384,12 +388,14 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.va[me.seat] = { ahora: atraso, antes: sala.va[me.seat]?.ahora ?? 0 };
     if (sala.sube?.s === me.seat) sala.sube.va = clock();
     if (sala.pausa || clock() - sala.correAt < CORRE_CADA_MS) return;
-    const d = Math.min(...conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => { const v = sala.va[p.seat]; return v ? Math.min(v.ahora, v.antes) : 0; }));
+    const van = conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => { const v = sala.va[p.seat]; return v ? Math.min(v.ahora, v.antes) : 0; });
+    const todas = Math.min(...van), d = Math.max(todas, Math.min(Math.max(...van), Math.min(clock() - sala.correAt, SUAVE_MS) / DT / 2));
     if (d < ATRASO_TODAS || d === Infinity) return;
     avanzar(sala);
     if (sala.status !== 'playing') return;
-    sala.correAt = clock(); sala.startsAt += d * DT; sala.va.fill(null);
-    todos(sala, { t: 'il.sigue', partida: sala.partida, startsAt: sala.startsAt, ritmo: true });   // ritmo: no había pausa, nada que avisar
+    sala.freno = { ms: frenado(sala) + (d - (todas < ATRASO_TODAS ? 0 : todas)) * DT, t: clock() };
+    sala.correAt = clock(); sala.startsAt += d * DT; sala.va = sala.va.map((v) => v && { ahora: Math.max(0, v.ahora - d), antes: Math.max(0, v.antes - d) });
+    todos(sala, { t: 'il.sigue', partida: sala.partida, startsAt: sala.startsAt, ritmo: true, suave: sala.freno.ms, desde: sala.freno.t });   // ritmo: no había pausa, nada que avisar
   });
   // estado (desvío propio, reconexión, recarga o atraso): la referencia sube uno nuevo
   hub.on('il.snap', (conn, msg = {}) => {

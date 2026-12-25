@@ -41,11 +41,14 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). Con una sola persona
   conectada sube además una por minuto de juego (su vuelta tras recargar); con varias, cada 5 minutos, solo para acotar los registros guardados. Exportar la devuelve a esa huella y rehace hasta el presente:
   si con eso queda más de 300 cuadros atrás, se pone al día sola y no pide el estado de otra (que se atrasaría igual al subirlo).
-- **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso y su cuadro cada 0,5 s (`il.va {atraso, c}`). Si alguna va al día, la lenta pide el
-  estado de otra (`il.snap {atraso, c}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si ninguna
-  va 60 cuadros más adelante que ella (más lo que avanzó la última que pidió, mientras el estado subía), el servidor contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Si van todas 12 cuadros o más
-  atrás, el servidor corre la hora de comienzo (`il.sigue {startsAt, ritmo}`, a lo más cada 2 s) y la partida va al ritmo de la que menos se
-  atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día para correr la hora.
+- **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso y su cuadro cada 0,5 s (`il.va {atraso, c}`) y la partida va al ritmo de la
+  más lenta, sin bajar de 30 cuadros/s: el servidor corre la hora de comienzo a lo más la mitad del tiempo que pasó desde la última vez
+  (`il.sigue {startsAt, ritmo, suave, desde}`, desde 12 cuadros de atraso). Ese freno se descuenta de a poco (`SUAVE_MS`; `suave` = lo que falta, `desde` =
+  la hora del servidor en que empezó) con la misma cuenta en el servidor y en las pantallas: de golpe, la que va al día se detenía. Mientras hay
+  freno la pantalla no recorta su adelanto (la holgura dura más y parece que sobra). Si van TODAS atrás, esa parte se corre entera y de golpe.
+  La que ni a 30 alcanza pide el estado de otra (`il.snap {atraso, c}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más
+  viejo que lo suyo). Si ninguna va 60 cuadros más adelante que ella (más lo que avanzó la última que pidió, mientras el estado subía), el servidor
+  contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
   Ese atraso sale del reloj de la pantalla: el servidor lo compara con el que calcula con su propia hora y el cuadro `c`, y usa el menor (con un
   reloj 8 % rápido la hora se corría de más, el frente se detenía y la partida retrocedía).
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor

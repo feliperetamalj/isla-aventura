@@ -14,8 +14,9 @@ export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los mi
 export const OBJETIVO = { minijuego: 1, tablero: 0 };   // 1 y no 2: medido en el A18 (EN-LINEA § Costo)
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
+const SUAVE_MS = 1000;        // en cuánto se descuenta un freno (il.sigue suave); el mismo de server/isla/salas.js
 const PASOS_MAX = 30, PASO_MS = 100, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
-const REVISA_MS = 20_000, VA_MS = 500;   // cada cuánto mira si se está poniendo al día, y cada cuánto le dice su atraso al servidor
+const REVISA_MS = 20_000, VA_MS = 500;   // cada cuánto mira si se está poniendo al día y cada cuánto le dice su atraso al servidor
 const POR_COMPARAR = 4096;    // huellas por avalar: con 64, la pantalla que iba más de 32 s atrás no avalaba ninguna ni podía subir su estado
 const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16); return s; };
 
@@ -62,7 +63,10 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   // reloj: igual que tanques/net/br/red.js (cotas seguras con il.cf: f + holgura y l)
   const H = start.holgura ?? 8, altos = [], bajos = [], minimos = [];
   let ajuste = 0, ignorar = 0;
-  const presente = () => Math.floor((now() + ajuste - startsAt) / DT);
+  // freno: el servidor corrió la hora para esperar a una más lenta (il.sigue suave, ms); los dos lo descuentan de a poco, desde la misma hora (la del servidor)
+  let freno = { ms: 0, t: 0 };
+  const frenado = () => freno.ms * Math.max(0, 1 - Math.max(0, now() + ajuste - freno.t) / SUAVE_MS);
+  const presente = () => Math.floor((now() + ajuste - startsAt + frenado()) / DT);
   function calibrar(m) {
     if (ignorar > 0 || pausa) { ignorar = Math.max(0, ignorar - 1); return; }
     // adaptar: lo único que importa es que lo propio llegue antes del frente; cada cuadro de adelanto de más es un cuadro rehecho por cada
@@ -79,6 +83,8 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     const sobra = adaptar && minimos.length === VENTANA && minimo > MARGEN + 1 ? MARGEN - minimo : 0;
     const d = alto < 0 ? Math.max(-alto, tarde) : tarde || sobra || (bajo > 1 ? 1 - bajo : 0);
     if (!d) return;
+    // con freno la holgura dura más y parece que sobra adelanto: si lo recorta, al volver a la velocidad normal sus registros llegan tarde
+    if (d < 0 && frenado()) { altos.length = 0; bajos.length = 0; minimos.length = 0; return; }
     ajuste += d * DT; dbg.ajuste = Math.round(ajuste / DT); (dbg.calib ??= []).push([m.f, alto, bajo, tarde, d]); if (dbg.calib.length > 10) dbg.calib.shift(); altos.length = 0; bajos.length = 0; minimos.length = 0; ignorar = 2;
   }
   // retardo de entrada: sube si los registros ajenos llegan más tarde que el objetivo (p75) y baja si llegan antes; al subir R, el registro
@@ -212,7 +218,13 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       pausa = { f: m.f, motivo: m.motivo }; dbg.pausas++;
       emit('aviso', { tipo: m.motivo === 'pausa' ? 'pausa' : 'espera-carga', f: m.f });
     })),
-    ws.on('il.sigue', enOrden((m) => { pausa = null; startsAt = m.startsAt; altos.length = 0; bajos.length = 0; ignorar = 2; if (!m.ritmo) emit('aviso', { tipo: 'sigue' }); })),
+    ws.on('il.sigue', enOrden((m) => {
+      // un freno de a poco no toca la calibración (el frente lo descuenta igual); un salto de golpe sí. Borrarla cada vez la dejaba sin terminar nunca
+      const golpe = !m.ritmo || m.startsAt - startsAt - ((m.suave ?? 0) - frenado()) > 3 * DT;
+      freno = { ms: m.suave ?? 0, t: m.desde ?? 0 }; pausa = null; startsAt = m.startsAt;
+      if (golpe) { altos.length = 0; bajos.length = 0; ignorar = 2; }
+      if (!m.ritmo) emit('aviso', { tipo: 'sigue' });
+    })),
     ws.on('_close', () => { perdidos = ultimoF; pendientes.length = 0; ultimo = null; faltaDicha = false; if (!cerrada) emit('aviso', { tipo: 'corte' }); }),
     ws.on('_open', () => { if (!cerrada) { snapAt = -Infinity; pedirSnap(); } }),
     ws.on('il.espera', (m) => { if (m.partida === partidaId) emit('aviso', { tipo: 'espera', s: m.s }); }),
