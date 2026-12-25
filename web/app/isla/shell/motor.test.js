@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, crearReloj, PASO_MS, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, crearReloj, PASO_MS, BASE, BASE_54, NUEVO_POR_OMISION, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -37,7 +37,7 @@ test('navegador sin SIMD: si el paquete lo exige, se avisa sin bajar el motor; s
     WebAssembly.validate = () => false;
     sitio(['simd']);
     await assert.rejects(crearMotor(opciones), viejo);
-    assert.deepEqual(pedidos, ['/assets/isla/recomp54/wiiparty.wasm', '/assets/isla/recomp54/necesita.json'], 'solo el HEAD del motor y la marca');
+    assert.deepEqual(pedidos, ['wiiparty.wasm', 'necesita.json'].map((f) => (NUEVO_POR_OMISION ? BASE_54 : BASE) + f), 'solo el HEAD del motor y la marca');
     for (const n of [null, []]) { sitio(n); await assert.rejects(crearMotor(opciones), (e) => !e.navegadorViejo && /no pudo arrancar/.test(e.message)); }
   } finally { WebAssembly.validate = validate; }
 });
@@ -59,7 +59,7 @@ test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin 
   } finally { process.off('unhandledRejection', anotar); globalThis.AudioContext = antes; }
 });
 
-test('en local, el motor nuevo con los dos trabajadores; en línea, con ?motor=53 o si no está instalado, el de siempre', async () => {
+test('en local, ?motor=54 (o la omisión, si está encendida) da el motor nuevo con los dos trabajadores; en línea, con ?motor=53 o si no está instalado, el de siempre', async () => {
   const antes = { fetch: globalThis.fetch, location: globalThis.location, Worker: globalThis.Worker };
   let pedidos, iniciar;
   globalThis.Worker = class {
@@ -75,12 +75,12 @@ test('en local, el motor nuevo con los dos trabajadores; en línea, con ?motor=5
   };
   try {
     const publicado = { base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', remoto: undefined }, nuevo = { ...publicado, base: '/assets/isla/recomp54/', remoto: '1' };
-    assert.deepEqual(await pide(''), nuevo);
+    assert.deepEqual(await pide(''), NUEVO_POR_OMISION ? nuevo : publicado);
     assert.deepEqual(await pide('?motor=54&fps=1'), nuevo);
     assert.deepEqual(await pide('?motor=53'), publicado);
     assert.deepEqual(await pide('?motor=54', { enLinea: true }), publicado);
     assert.deepEqual(await pide('', { enLinea: true }), publicado);
-    assert.deepEqual(await pide('', {}, false), publicado);
+    assert.deepEqual(await pide('?motor=54', {}, false), publicado);
   } finally { Object.assign(globalThis, antes); if (!antes.location) delete globalThis.location; if (!antes.Worker) delete globalThis.Worker; }
 });
 
