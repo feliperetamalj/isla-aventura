@@ -9,6 +9,7 @@ import { controlSala } from '../../shell/controlSala.js';
 import { miiFace } from '../../shell/miiface.js';
 import { pingChip } from '../../shell/pingChip.js';
 import { getPairing } from '../../shell/pairing.js';
+import { controlEn, fuentesDe } from '../../fifa/shell/puestos.js';
 import { invitable, presenceText } from '../../shell/friends.js';
 import { panelCrear, panelCodigo, panelSalas, VIS } from '../../shell/online.js';
 import { NIVELES, NIVEL_BASE } from '../shell/arranque.js';
@@ -24,6 +25,13 @@ export function asientosDe(start, yo, control) {
     : { humano: true, control: s === yo ? control : null, mii: a.mii ?? null, nombre: nombre(a), slot: 1, tipo: 'cuenta', username: a.username }));
 }
 
+// el control de esta persona (puesto 1 del shell). Un mando PS/Xbox y un Wii Remote ocupan el puesto igual que un celular (connected), pero el
+// mando entra al juego por otro camino (shell/play.js conectarControles): hay que decir cuál es
+export function controlPropio(app, tactil = matchMedia('(pointer: coarse)').matches) {
+  const c = controlEn(1, fuentesDe(app));
+  return c === 'nunchuk' ? 'wiimote' : c ?? (getPairing(app).connected(1) ? 'celular' : tactil ? 'tactil' : 'teclado');
+}
+
 // motor = el de esta pantalla. Al empezar ya es el de la sala (il.join lo exige); al volver tras recargar puede haberse instalado otro, que no lee
 // el estado de la partida: el asiento queda para la CPU en vez de esperar la gracia. Sin «:» no se supo cuál es y se intenta igual
 function jugar(app, start, motor, reanudar = false) {
@@ -34,8 +42,7 @@ function jugar(app, start, motor, reanudar = false) {
     return;
   }
   const yo = start.asientos.findIndex((a) => a.username === app.user.username);
-  const control = getPairing(app).connected(1) ? 'celular' : matchMedia('(pointer: coarse)').matches ? 'tactil' : 'teclado';
-  app.go('islaPlay', { asientos: asientosDe(start, yo, control), enLinea: { start, yo, code: start.code, reanudar } }, { replace: true });
+  app.go('islaPlay', { asientos: asientosDe(start, yo, controlPropio(app)), enLinea: { start, yo, code: start.code, reanudar } }, { replace: true });
 }
 
 export function renderIslaOnline(app) {

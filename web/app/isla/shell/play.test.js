@@ -22,27 +22,29 @@ class Nodo {
 }
 const doc = Object.assign(new Nodo('document'), { createElement: (t) => new Nodo(t), createElementNS: (_, t) => new Nodo(t), createTextNode: (t) => t, createDocumentFragment: () => new Nodo(),
   head: new Nodo('head'), body: new Nodo('body'), documentElement: new Nodo('html'), getElementById: () => null, visibilityState: 'visible', hidden: false });
+let cuadro = null;   // lo que el juego pidió para el próximo cuadro
 const almacen = { getItem: () => null, setItem() {}, removeItem() {} };
 Object.assign(globalThis, { document: doc, Node: Nodo, Element: Nodo, HTMLElement: Nodo, location: { search: '', href: 'http://sitio.prueba/', hash: '' }, localStorage: almacen, sessionStorage: almacen,
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }), ResizeObserver: class { observe() {} disconnect() {} }, screen: {}, innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
-  customElements: { get: () => true, define() {} }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {} });
+  customElements: { get: () => true, define() {} }, requestAnimationFrame: (f) => { cuadro = f; return 1; }, cancelAnimationFrame() {}, addEventListener() {}, removeEventListener() {} });
 
 // el trabajador del juego: contesta a todo mientras vive (el segundo solo prueba si hay WebGL2 en un trabajador: gl-remoto.js le manda 0)
 globalThis.OffscreenCanvas = class {};
 let trabajadores = [];
-globalThis.Worker = class { vivo = true; eventos = []; constructor() { trabajadores.push(this); }
-  postMessage(d) { setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: d.tipo.startsWith('red.') ? this.eventos.splice(0) : [] } }); }); }
+globalThis.Worker = class { vivo = true; eventos = []; pedidos = []; constructor() { trabajadores.push(this); }
+  postMessage(d) { this.pedidos.push(d); setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: d.tipo.startsWith('red.') ? this.eventos.splice(0) : [] } }); }); }
   terminate() { this.vivo = false; } };
 const conJuego = (llega) => { globalThis.fetch = async () => { if (!llega) await new Promise(() => {}); return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }; }; };
 conJuego(true);
 const { renderIslaPlay } = await import('./play.js');
+const { desempaquetar } = await import('../input/muestra.js'), { BIT } = await import('../input/entrada.js');
 
-function abrir({ enLinea = true } = {}) {
+function abrir({ enLinea = true, control = 'teclado' } = {}) {
   trabajadores = [];
   const enviados = [], oyentes = {};
   const app = { user: { username: 'a' }, api: {}, go() {}, toast() {}, pairing: null,
     ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
-  const asientos = [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? 'teclado' : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
+  const asientos = [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
   const vista = renderIslaPlay(app, { asientos, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
   return { vista, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
 }
@@ -99,4 +101,19 @@ test('la partida local no manda nada a la sala', async () => {
   const p = abrir({ enLinea: false });
   p.vista.destroy();
   assert.equal(p.salidas(), 0);
+});
+
+// 'teclado' = la partida empezó sin control (al recargar, el mando todavía no había vuelto) y el celular o el Wii Remote llega después
+for (const control of ['celular', 'wiimote', 'teclado']) test(`en línea, los botones y el puntero del control propio llegan a la red (empezó con ${control})`, async () => {
+  conJuego(true);
+  const p = abrir({ control });
+  await jugando(p);
+  p.recibir('rm', { slot: 1, k: 'pose', p: [0.5, -0.25] });
+  p.recibir('rm', { slot: 1, k: 'btn', b: 'A', down: true });
+  const pasos = () => trabajadores.flatMap((t) => t.pedidos).filter((d) => d.tipo === 'red.paso' && d.muestra);
+  for (let i = 1, t = performance.now(); i < 60 && !pasos().length; i++) { cuadro?.(t + i * 17); await new Promise((r) => setTimeout(r, 2)); }
+  assert.ok(pasos().length, 'la red pide pasos');
+  const m = desempaquetar(pasos()[0].muestra);
+  assert.deepEqual([m.buttons, m.pointer_valid, m.pointer_x, m.pointer_y], [BIT.A, true, 0.5, -0.25]);
+  p.vista.destroy();
 });

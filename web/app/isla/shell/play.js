@@ -93,13 +93,15 @@ export function renderIslaPlay(app, params = {}) {
   const alGuardar = cuenta.guardar;
 
   // ---- celular: le decimos cómo se sostiene el mando en el minijuego (remote.ui) y se lo repetimos si se reconecta
-  const celulares = asientos.filter((a) => a.humano && a.control === 'celular');
-  const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected') P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui(asientos.indexOf(a) + 1) }); };
+  // (en línea vale también el que se conecta con la partida andando: al recargar, el mando aparece recién al apretar un botón)
+  const tardio = (a) => !!enLinea && !!a.control;   // el asiento propio en línea: el único que lleva control
+  const celulares = asientos.filter((a) => a.humano && (a.control === 'celular' || tardio(a)));
+  const enviarUi = () => { for (const a of celulares) if (P.slots[a.slot]?.state === 'connected' && (a.control === 'celular' || P.slots[a.slot].link !== 'wiimote')) P.send(a.slot, { t: 'remote.ui', screen: 'game', data: entrada.ui(asientos.indexOf(a) + 1) }); };
   offs.push(entrada.alCambiar(enviarUi), app.ws.on('pair.joined', (m) => celulares.some((a) => a.slot === m.slot) && enviarUi()));
 
   // se fue un control (celular bloqueado, mando sin pila): se suelta lo que tenía apretado y la partida local espera en pausa
   offs.push(app.ws.on('pair.left', (m) => {
-    const i = asientos.findIndex((a) => a.humano && a.slot === m.slot && /^(celular|wiimote|gamepad)$/.test(a.control));
+    const i = asientos.findIndex((a) => a.humano && a.slot === m.slot && (/^(celular|wiimote|gamepad)$/.test(a.control) || tardio(a)));
     if (i < 0 || !listo) return;
     entrada.asiento(i + 1).soltar();
     const t = `Se desconectó el control del Jugador ${i + 1}. ${asientos[i].control === 'celular' ? 'Vuelve a abrir la página en el celular: se reconecta solo.' : 'Enciéndelo con cualquier botón: se reconecta solo.'}`;
@@ -124,9 +126,9 @@ export function renderIslaPlay(app, params = {}) {
       if (!a.humano) return;
       const as = entrada.asiento(i + 1);
       // + y HOME son del sitio (onRemote): el + que cierra el menú no debe abrir además la pausa propia del juego
-      if (a.control === 'celular' || a.control === 'wiimote') offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !recienCerrada && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
-      else if (a.control === 'gamepad' && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
-      else if (a.control === 'teclado') teclas.push(as);
+      if (a.control === 'celular' || a.control === 'wiimote' || tardio(a)) offs.push(app.ws.on('rm', (m) => { if (m.slot === a.slot && !pausa && !recienCerrada && !(m.k === 'btn' && /^(PLUS|HOME)$/.test(m.b))) as.rm(m); }));
+      if ((a.control === 'gamepad' || tardio(a)) && app.mandos) import('../../shell/mando/isla.js').then((M) => { if (!destroyed) offs.push(M.engancharMando(app.mandos, as, { slot: () => a.slot, activo: () => !pausa })); });
+      if (a.control === 'teclado') teclas.push(as);
       else if (a.control === 'tactil') { btnPausa.style.right = 'auto'; btnPausa.style.left = 'calc(50% + 6px)'; const t = montarTactil({ host: el, entrada, asiento: as, area: () => canvas.getBoundingClientRect() }); offs.push(() => t.destroy?.()); }
     });
     // teclado y mouse: del asiento que lo activó. Esc y P pausan desde onKey (el keydown global de main.js haría app.back())
