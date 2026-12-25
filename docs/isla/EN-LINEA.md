@@ -111,6 +111,9 @@ red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
   corre **dentro del trabajador** (`net/trabajadorRed.js` + `net/simwasm.js`, versión del navegador del `simwasm.mjs` de isla-vm): el
   rollback llama al juego síncrono y la página solo reenvía los `il.*`, la muestra propia y lo que la red manda al servidor
   (`isla.red(tipo, datos)`). Probado en `server/isla/red.test.js` (dos pantallas por el puente, con copia estructurada como `postMessage`).
+- **De a uno** (`recomp/fila.js`): el juego lee el disco con XHR síncrono dentro de `wp_cuadro`, y WebKit puede hacer sonar un
+  temporizador durante esa espera. Mensajes, temporizador de la red e instantánea bajada pasan por la fila: nadie corre un cuadro
+  con otro a medias (el de afuera volvía al punto del de adentro y la partida quedaba negra).
 - **Enganchado**: `recomp/trabajador.js` atiende `red.*` con `simWasm`, `isla.red()` lleva la red al trabajador, `shell/play.js` usa
   `islaEnLinea` si hay `params.enLinea` y el menú muestra «En línea» con `?isla=enlinea`.
 - **Avisos**: la pantalla recibe `{ tipo: 'red', aviso: { tipo, s } }` (corte, espera, vuelve, sale, desvío, carga, pausa, voto).

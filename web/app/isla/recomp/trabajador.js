@@ -8,6 +8,7 @@ import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
 import { crearCacheAcotada } from './cache-acotada.js';
+import { crearFila } from './fila.js';
 import { conReintentos } from './reintentar.js';
 import { vigilarPartida, vigilarEscena } from './eventos.js';
 import { acelerarWebGL } from './webgl-rapido.js';
@@ -365,9 +366,10 @@ const acciones = {
   restaurar: ({ punto }) => { M._wp_restaurar(punto); return {}; },
   olvidarAntes: ({ punto }) => { M._wp_olvidar_antes(punto); return {}; },
 };
+const fila = crearFila();   // nadie toca el juego con un cuadro a medias
 // en línea (docs/isla/EN-LINEA.md): la red y su rollback corren aquí, sobre el juego síncrono; la página solo reenvía (net/enlinea.js)
 Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDibujo.length < 2,
-  copias: grabador ? () => null : dibujante ? async () => (await alDibujante({ tipo: 'copias' })).copias : undefined })));
+  copias: grabador ? () => null : dibujante ? async () => (await alDibujante({ tipo: 'copias' })).copias : undefined }), { entrar: fila.entrar }));
 // en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
 const pasoRed = acciones['red.paso'];
 let escenaRed = null;
@@ -378,7 +380,8 @@ acciones['red.paso'] = (d) => {
   return r;
 };
 
-onmessage = async ({ data }) => {
+onmessage = ({ data }) => fila.entrar(() => atender(data));
+async function atender(data) {
   try {
     const t = performance.now();
     const { transferir = [], ...r } = await acciones[data.tipo](data);
@@ -402,4 +405,4 @@ onmessage = async ({ data }) => {
     const pila = String(e?.stack ?? '');   // la de Safari no trae el mensaje, y la pantalla muestra la primera línea
     postMessage({ id: data.id, ok: false, error: pila.includes(String(e)) ? pila : `${e}\n${pila}` });
   }
-};
+}

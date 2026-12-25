@@ -8,7 +8,7 @@ import { NEUTRO } from './rollback.js';
 
 const QUIETO = Uint8Array.from(NEUTRO.match(/../g), (x) => parseInt(x, 16));
 
-export function accionesRed(crearSim, { transporte, ahora = () => performance.timeOrigin + performance.now() } = {}) {
+export function accionesRed(crearSim, { transporte, entrar, ahora = () => performance.timeOrigin + performance.now() } = {}) {
   let red = null, sim = null, propio = QUIETO, estado = 'closed', base = 0, arranque = 0;
   const salida = [], eventos = [], handlers = new Map();
   // el WebSocket de la página, visto desde aquí; la hora del servidor = reloj del trabajador + la diferencia que midió la página
@@ -29,7 +29,7 @@ export function accionesRed(crearSim, { transporte, ahora = () => performance.ti
     'red.iniciar'({ start, yo, reanudar = false, base: b = 0, estado: e = 'open' }) {
       base = b; estado = e;
       sim = crearSim(start);
-      red = crearRedIsla({ ws, start, yo, sim, entrada: () => propio, reanudar, now: ws.now, ...(transporte ? { transporte } : {}) });
+      red = crearRedIsla({ ws, start, yo, sim, entrada: () => propio, reanudar, now: ws.now, entrar, ...(transporte ? { transporte } : {}) });
       red.on('aviso', (a) => eventos.push({ tipo: 'aviso', ...a }));
       red.on('fin', (m) => eventos.push({ tipo: 'fin', m }));
       return respuesta();

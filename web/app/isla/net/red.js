@@ -36,9 +36,10 @@ export const transporteHttp = (base = '') => ({
 const horaServidor = (ws) => ws.clock?.now?.() ?? ws.now?.() ?? Date.now();
 // reanudar = la pantalla perdió la partida (recargó): no juega hasta recibir il.snap. now: hora del servidor (reloj monótono anclado una vez)
 // opciones (las pruebas miden con y sin): adaptar = retardo por la latencia y adelanto mínimo; cuantizar = puntero y acelerómetro a lo
-// que el juego distingue; cadaSnap = cada cuántos cuadros un punto de rollback
+// que el juego distingue; cadaSnap = cada cuántos cuadros un punto de rollback. entrar: quien toca el juego fuera de paso() y de los mensajes
+// (el temporizador, lo bajado) pasa por la fila del trabajador (recomp/fila.js)
 export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false, transporte = transporteHttp(),
-  now = ((b) => () => performance.now() + b)(horaServidor(ws) - performance.now()), adaptar = true, cuantiza = true, cadaSnap = 2, maxAtras = 120 }) {
+  now = ((b) => () => performance.now() + b)(horaServidor(ws) - performance.now()), adaptar = true, cuantiza = true, cadaSnap = 2, maxAtras = 120, entrar = (fn) => fn() }) {
   const partidaId = start.partida, n = start.humanos;
   const rb = crearRollbackIsla({ sim, humanos: n, cadaHash: start.cada ?? 30, cadaSnap, maxAtras });
   const inicial = sim.exportar();   // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo)
@@ -147,7 +148,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       if (res && !finDicho) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f, r: res }); }
     }
   }
-  const timer = setInterval(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) avanzar(true); }, 100);
+  const timer = setInterval(() => entrar(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) avanzar(true); }), 100);
 
   // mientras baja una instantánea, lo que llega se guarda y se aplica después
   const enOrden = (fn) => (m) => { if (m.partida !== partidaId) return; if (cargando) enEspera.push(() => fn(m)); else fn(m); };
@@ -157,6 +158,9 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     cargando = m;
     let foto = null;
     try { foto = await transporte.bajar({ partida: partidaId }); } catch { foto = null; }
+    entrar(() => aplicar(m, foto));
+  }
+  function aplicar(m, foto) {
     if (cerrada || cargando !== m) return;
     cargando = null;
     if (!foto || foto.f !== m.f) { enEspera.length = 0; snapAt = -Infinity; pedirSnap(); return; }

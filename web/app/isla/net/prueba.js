@@ -44,10 +44,8 @@ async function conWasm(start) {
     if (ocupado) return;
     ocupado = true;
     const t = performance.now();
-    isla.entrada(yo, bot(f++));
-    await isla.cuadro();
-    p.pasoMs.push(performance.now() - t);
-    ocupado = false;
+    // una excepción del motor sale como error de la página (falla de la prueba), pero la partida sigue y se ve qué pasa después
+    try { isla.entrada(yo, bot(f++)); await isla.cuadro(); p.pasoMs.push(performance.now() - t); } finally { ocupado = false; }
   }, 1000 / 60);
   p.dbgWasm = async () => (await motor.red('dbg')).dbg;
 }

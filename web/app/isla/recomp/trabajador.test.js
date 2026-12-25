@@ -42,3 +42,13 @@ test('la calidad del dibujo llega al motor; uno anterior, sin wp_graficos, sigue
   const r = await pedir();
   assert.equal(r.ok, true); assert.equal(r.completo, false);
 });
+
+test('un mensaje que llega con un cuadro a medias espera a que termine (WebKit, lectura síncrona del disco)', async () => {
+  globalThis.visto = [];
+  await iniciar(`_wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_graficos: (e) => visto.push('graficos ' + e), _wp_cuadro() {
+    visto.push('entra'); onmessage({ data: { id: 4, tipo: 'graficos', escala: 2 } }); visto.push('sale'); }`, null);
+  await globalThis.onmessage({ data: { id: 3, tipo: 'cuadro' } });
+  assert.deepEqual(globalThis.visto, ['entra', 'sale']);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.deepEqual(globalThis.visto, ['entra', 'sale', 'graficos 2']);
+});
