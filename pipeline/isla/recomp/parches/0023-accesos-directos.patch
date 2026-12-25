@@ -1,0 +1,488 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · accesos a memoria con la dirección conocida al traducir (pila, áreas chicas y desplazamientos cortos) y exportar sin doblar la memoria. Cambia el traductor: hay que volver a traducir todo (isla-iphone).
+--- a/engine/include/wp/memory.h
++++ b/engine/include/wp/memory.h
+@@ -237,6 +237,167 @@
+     wr64(address, bits);
+ }
+ 
++// Accesses whose place is known when translating (recompiler/ppc/direct.py): base + offset does not leave the region of base, so one
++// mask serves every offset and the offset goes in the instruction. WP_CHECK_DIRECT traps where the general path would do something else.
++inline uint8_t* direct(uint32_t base, uint32_t offset) noexcept {
++#ifdef WP_CHECK_DIRECT
++    if (slow_address(base + offset) || ((base + offset) & kAddressMask) != (base & kAddressMask) + offset) {
++        __builtin_trap();
++    }
++#endif
++    return g_memory + (base & kAddressMask) + offset;
++}
++
++inline uint32_t fixed(uint32_t value, uint32_t constant) noexcept {
++#ifdef WP_CHECK_DIRECT
++    if (value != constant) {
++        __builtin_trap();
++    }
++#else
++    (void)value;
++#endif
++    return constant;
++}
++
++uint8_t read8_slow(uint32_t address) noexcept;
++uint16_t read16_slow(uint32_t address) noexcept;
++uint32_t read32_slow(uint32_t address) noexcept;
++uint64_t read64_slow(uint32_t address) noexcept;
++
++// the stack: always RAM
++inline uint8_t rd8_frame(uint32_t base, uint32_t offset) noexcept {
++    return *direct(base, offset);
++}
++
++inline uint16_t rd16_frame(uint32_t base, uint32_t offset) noexcept {
++    uint16_t value;
++    std::memcpy(&value, direct(base, offset), sizeof value);
++    return __builtin_bswap16(value);
++}
++
++inline uint32_t rd32_frame(uint32_t base, uint32_t offset) noexcept {
++    uint32_t value;
++    std::memcpy(&value, direct(base, offset), sizeof value);
++    return __builtin_bswap32(value);
++}
++
++inline uint64_t rd64_frame(uint32_t base, uint32_t offset) noexcept {
++    uint64_t value;
++    std::memcpy(&value, direct(base, offset), sizeof value);
++    return __builtin_bswap64(value);
++}
++
++// any register with an offset under 0x8000: one comparison per base instead of one per address
++constexpr bool near_slow(uint32_t base) {
++    return base >= kSlowAddresses - 0x8000;
++}
++
++inline uint8_t rd8_at(uint32_t base, uint32_t offset) noexcept {
++    return __builtin_expect(near_slow(base), 0) ? read8_slow(base + offset) : rd8_frame(base, offset);
++}
++
++inline uint16_t rd16_at(uint32_t base, uint32_t offset) noexcept {
++    return __builtin_expect(near_slow(base), 0) ? read16_slow(base + offset) : rd16_frame(base, offset);
++}
++
++inline uint32_t rd32_at(uint32_t base, uint32_t offset) noexcept {
++    return __builtin_expect(near_slow(base), 0) ? read32_slow(base + offset) : rd32_frame(base, offset);
++}
++
++inline uint64_t rd64_at(uint32_t base, uint32_t offset) noexcept {
++    return __builtin_expect(near_slow(base), 0) ? read64_slow(base + offset) : rd64_frame(base, offset);
++}
++
++inline float rdf32_frame(uint32_t base, uint32_t offset) noexcept {
++    uint32_t bits = rd32_frame(base, offset);
++    float value;
++    std::memcpy(&value, &bits, sizeof value);
++    return value;
++}
++
++inline double rdf64_frame(uint32_t base, uint32_t offset) noexcept {
++    uint64_t bits = rd64_frame(base, offset);
++    double value;
++    std::memcpy(&value, &bits, sizeof value);
++    return value;
++}
++
++inline float rdf32_at(uint32_t base, uint32_t offset) noexcept {
++    uint32_t bits = rd32_at(base, offset);
++    float value;
++    std::memcpy(&value, &bits, sizeof value);
++    return value;
++}
++
++inline double rdf64_at(uint32_t base, uint32_t offset) noexcept {
++    uint64_t bits = rd64_at(base, offset);
++    double value;
++    std::memcpy(&value, &bits, sizeof value);
++    return value;
++}
++
++// A function's stack frame is copied to the page log once, when it is created or resumed (its at most two pages stay ready until the
++// next snapshot point, which only happens with no guest function running); the stores inside need no check.
++#ifdef WP_PAGE_LOG
++extern uint8_t g_frame_page[1u << (32 - kPageShift)];
++void frame_slow(uint32_t address, uint32_t size) noexcept;
++inline void frame_ready(uint32_t address, uint32_t size) noexcept {
++    if (!(g_frame_page[address >> kPageShift] & g_frame_page[(address + size - 1) >> kPageShift])) [[unlikely]] {
++        frame_slow(address, size);
++    }
++}
++#else
++inline void frame_ready(uint32_t, uint32_t) noexcept {}
++#endif
++
++inline uint8_t* frame(uint32_t base, uint32_t offset, [[maybe_unused]] uint32_t size) noexcept {
++#if defined(WP_CHECK_DIRECT) && defined(WP_PAGE_LOG)
++    if (!g_page_ready[(base + offset) >> kPageShift] || !g_page_ready[(base + offset + size - 1) >> kPageShift]) {
++        __builtin_trap();
++    }
++#endif
++    return direct(base, offset);
++}
++
++inline void wr8_frame(uint32_t base, uint32_t offset, uint8_t value) noexcept {
++    *frame(base, offset, 1) = value;
++}
++
++inline void wr16_frame(uint32_t base, uint32_t offset, uint16_t value) noexcept {
++    value = __builtin_bswap16(value);
++    std::memcpy(frame(base, offset, 2), &value, sizeof value);
++}
++
++inline void wr32_frame(uint32_t base, uint32_t offset, uint32_t value) noexcept {
++    value = __builtin_bswap32(value);
++    std::memcpy(frame(base, offset, 4), &value, sizeof value);
++}
++
++inline void wr64_frame(uint32_t base, uint32_t offset, uint64_t value) noexcept {
++    value = __builtin_bswap64(value);
++    std::memcpy(frame(base, offset, 8), &value, sizeof value);
++}
++
++inline void wrf32_frame(uint32_t base, uint32_t offset, float value) noexcept {
++    uint32_t bits;
++    std::memcpy(&bits, &value, sizeof bits);
++    if (value != value) [[unlikely]] {
++        write32_slow(base + offset, guest_float_bits(bits));
++        return;
++    }
++    wr32_frame(base, offset, bits);
++}
++
++inline void wrf64_frame(uint32_t base, uint32_t offset, double value) noexcept {
++    uint64_t bits;
++    std::memcpy(&bits, &value, sizeof bits);
++    if (value != value) [[unlikely]] {
++        write64_slow(base + offset, guest_double_bits(bits));
++        return;
++    }
++    wr64_frame(base, offset, bits);
++}
++
+ inline void dcbz(uint32_t address) noexcept {
+     before_host_write(address & ~31u, 32);
+     std::memset(host(address & ~31u), 0, 32);
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -18,6 +18,7 @@
+ #endif
+ uint32_t g_page_epoch = 0;
+ uint8_t g_page_ready[1u << (32 - kPageShift)];
++uint8_t g_frame_page[1u << (32 - kPageShift)];
+ #endif
+ 
+ namespace state {
+@@ -59,6 +60,7 @@
+ std::vector<uint32_t> g_written;
+ }
+ std::vector<uint32_t> g_ready;   // las páginas con g_page_ready en 1
++std::vector<uint32_t> g_frames;  // las páginas con g_frame_page en 1
+ namespace {
+ uint32_t g_undo_epoch = 0;
+ uint32_t g_undo_stamp[kPageCount];
+@@ -108,12 +110,24 @@
+         g_page_ready[page] = 0;
+     }
+     g_ready.clear();
++    // en medio de un cuadro (take_written) los marcos de pila declarados siguen listos: cuentan como escritos otra vez
++    for (uint32_t page : g_frames) {
++        before_write((page << kPageShift) & kAddressMask);
++        g_page_ready[page] = 1;
++        g_ready.push_back(page);
++    }
+ #endif
+ }
+ 
+ void next_epoch() {
+     g_epoch++;
+     g_undo_epoch = g_epoch;
++#ifdef WP_PAGE_LOG
++    for (uint32_t page : g_frames) {   // ninguna función del juego está a medias
++        g_frame_page[page] = 0;
++    }
++    g_frames.clear();
++#endif
+     page_epoch();
+ }
+ 
+@@ -197,6 +211,12 @@
+     g_full = true;
+     save_runtime(c, runtime);
+     g_full = false;
++    // exact size, and the old buffer goes first: growing by doubling asked for 235 MB at once, and a browser that cannot grow the memory throws
++    size_t size = sizeof(uint32_t) + runtime.size() + kMem1Size + kMem2Size + std::size(kRegisterBlocks) * kRegisterBlockSize;
++    if (out.capacity() < size) {
++        out = {};
++        out.reserve(size + (1u << 20));
++    }
+     out.clear();
+     Writer w{out};
+     w.value(static_cast<uint32_t>(runtime.size()));
+@@ -312,6 +332,37 @@
+ }
+ }
+ 
++uint8_t read8_slow(uint32_t address) noexcept {
++    return rd8(address);
++}
++
++uint16_t read16_slow(uint32_t address) noexcept {
++    return rd16(address);
++}
++
++uint32_t read32_slow(uint32_t address) noexcept {
++    return rd32(address);
++}
++
++uint64_t read64_slow(uint32_t address) noexcept {
++    return rd64(address);
++}
++
++#ifdef WP_PAGE_LOG
++void frame_slow(uint32_t address, uint32_t size) noexcept {
++    for (uint32_t end : {address, address + size - 1}) {
++        const uint32_t page = end >> kPageShift;
++        if (g_frame_page[page] || slow_address(end)) {
++            continue;
++        }
++        before_write(end & kAddressMask);
++        page_ready(end);
++        g_frame_page[page] = 1;
++        state::g_frames.push_back(page);
++    }
++}
++#endif
++
+ void write8_slow(uint32_t address, uint8_t value) noexcept {
+     if (slow_address(address)) {
+         mmio::write8(address, value);
+--- a/recompiler/recomp.py
++++ b/recompiler/recomp.py
+@@ -9,6 +9,7 @@
+ import game
+ from ppc import cfg
+ from ppc.decoder import Instr
++from ppc.direct import direct_memory
+ from ppc.emit import Emitter, declarations, function_name, label, resume_label, u32
+ 
+ ROOT = Path(__file__).resolve().parent.parent
+@@ -141,7 +142,47 @@
+             and not branch.lk and branch.target == load.addr)
+ 
+ 
+-def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump, name=None):
++def small_data_bases(bodies):
++    """r2 and r13 as the startup code sets them (lis + ori); nothing else changes r13, and what changes r2 is seen in direct_memory."""
++    for instrs in bodies.values():
++        value = {}
++        for high, low in zip(instrs, instrs[1:]):
++            if high.mn == "addis" and high.ra == 0 and low.mn == "ori" and high.rt == low.ra == low.rs and high.rt in (2, 13):
++                value[high.rt] = (high.simm << 16 | low.uimm) & 0xFFFFFFFF
++        if len(value) == 2:
++            return value
++    return {}
++
++
++def saved_registers(start, bodies):
++    """_savegpr_N, _restgpr_N, _savefpr_N and _restfpr_N: every entry point falls into the next. All the accesses at once."""
++    chain = []
++    while start in bodies:
++        instrs = bodies[start]
++        returns = instrs[-1].mn == "bclr" and instrs[-1].bo == 20 and not instrs[-1].lk
++        own = instrs[:-1] if returns else instrs
++        if not all(i.mn in ("stw", "lwz", "stfd", "lfd") and i.ra == 11 for i in own):
++            break
++        joined = chain + own
++        if len({i.mn for i in joined}) > 1 or not all(-0x100 <= i.simm < 0 for i in joined) or any(a.simm >= b.simm for a, b in zip(joined, joined[1:])):
++            break
++        chain, start = joined, start + 4 * len(instrs)
++        if returns:
++            start = None
++    if not chain:
++        return None
++    size, function = -chain[0].simm, {"stw": "wr32", "lwz": "rd32", "stfd": "wrf64", "lfd": "rdf64"}[chain[0].mn]
++    register = "c.f" if "f" in function else "c.r"
++    lines = [f"    ea = c.r[11] - {u32(size)};"]
++    if function.startswith("wr"):
++        lines += [f"    wp::frame_ready(ea, {u32(size)});"]
++        lines += [f"    wp::{function}_frame(ea, {u32(size + i.simm)}, {register}[{i.rs}]);" for i in chain]
++    else:
++        lines += [f"    {register}[{i.rt}] = wp::{function}_frame(ea, {u32(size + i.simm)});" for i in chain]
++    return lines + [f"    {function_name(start)}(c);" if start else "    return;"]
++
++
++def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump, name=None, bodies=None, fixed=None):
+     if start in replacements:
+         return render_replacement(start, replacements[start], stats)
+     end = start + 4 * len(instrs)
+@@ -181,6 +222,10 @@
+         lines.append(f"    std::jmp_buf wp_jump[{emitter.save_sites}];")
+     lines.extend(emitter.resume_prologue())
+     lines.extend(body)
++    saved = saved_registers(start, bodies or {})
++    if saved:
++        lines = lines[:3] + saved
++    lines, _ = direct_memory(lines, fixed)
+     lines.append("}")
+     stats["functions"] += 1
+     stats["instructions"] += len(instrs)
+@@ -247,10 +292,11 @@
+     entry_set = set(entries)
+     stats = {"functions": 0, "instructions": 0, "illegal": 0, "jump_tables": 0, "unresolved_jumps": 0, "replaced": 0, "unsupported": collections.Counter(), "resumes": []}
+ 
++    fixed = small_data_bases(bodies)
+     chunks = []
+     current = []
+     for start in entries:
+-        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump, names.get(start)))
++        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump, names.get(start), bodies, fixed))
+         current.append("")
+         if len(current) >= LINES_PER_FILE:
+             chunks.append(current)
+--- a/recompiler/recomp_rel.py
++++ b/recompiler/recomp_rel.py
+@@ -8,6 +8,7 @@
+ import game
+ import rel
+ from ppc.decoder import Instr
++from ppc.direct import RESUME, direct_memory
+ from ppc.emit import declarations, resume_label, u32
+ from ppc.module_emit import ModuleEmitter, split, synthetic
+ 
+@@ -216,7 +217,7 @@
+     return points
+ 
+ 
+-def render_parts(function, start, blocks, points, resume_points):
++def render_parts(function, start, blocks, points, resume_points, ready):
+     limits = [start, *points, 1 << 32]
+     jumps = [(address, int(target, 16)) for address, lines in blocks for target in GOTO.findall("\n".join(lines))]
+     result = []
+@@ -247,7 +248,7 @@
+         f"void {function}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
+         f"    WP_ENTER({u32(start)});",
+         f"    uint32_t pc = {u32(start)};",
+-        "    if (wp::g_resume_address != 0) [[unlikely]] pc = wp::take_resume_address();",
++        f"    if (wp::g_resume_address != 0) [[unlikely]] {{ {ready}pc = wp::take_resume_address(); }}",
+         "    do {",
+         f"        pc = {function}_parts[{' + '.join(f'(pc >= {u32(p)})' for p in points)}](c, pc);",
+         "    } while (pc != 0);",
+@@ -302,10 +303,13 @@
+     elif end in emitter.resume_points:
+         tail.append(f"    wp::unresolved_jump(c, {u32(end)});")
+     blocks.append((end, tail))
++    direct, ready = direct_memory([line for _, body in blocks for line in body])
++    for _, body in blocks:
++        body[:], direct = direct[:len(body)], direct[len(body):]
+     points = [] if emitter.save_sites else split_points(blocks)
+     if points:
+         stats["split"].append(f"{start:08x}/{len(points) + 1}")
+-        lines = render_parts(f"f_{name}_{start:08x}", start, blocks, points, emitter.resume_points)
++        lines = render_parts(f"f_{name}_{start:08x}", start, blocks, points, emitter.resume_points, ready)
+     else:
+         lines = [
+             f"void f_{name}_{start:08x}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
+@@ -315,7 +319,7 @@
+         ]
+         if emitter.save_sites:
+             lines.append(f"    std::jmp_buf wp_jump[{emitter.save_sites}];")
+-        lines += emitter.resume_prologue()
++        lines += [line.replace(RESUME + "{", f"{RESUME}{{ {ready}".rstrip()) for line in emitter.resume_prologue()]
+         for _, body in blocks:
+             lines += body
+         lines.append("}")
+--- /dev/null
++++ b/recompiler/ppc/direct.py
+@@ -0,0 +1,84 @@
++"""Memory accesses of the generated C++ whose place is known when translating (engine/include/wp/memory.h, "direct")."""
++
++import re
++
++from ppc.emit import u32
++
++ADDRESS = re.compile(r"\s*ea = c\.r\[(\d+)\] \+ 0x([0-9a-f]+)u;")
++READ = re.compile(r"wp::(rdf?\d+)\(ea\)")
++WRITE = re.compile(r"wp::(wrf?(\d+))\(ea, (.*)\);$")
++STACK = re.compile(r"\s*c\.r\[1\] = (.*);")
++RESUME = "if (wp::g_resume_address != 0) [[unlikely]] "
++MULTIPLE = re.compile(r"\s*for \(uint32_t k = (\d+); k < 32; k\+\+\) \{ (?:c\.r\[k\] = wp::rd32\(ea\)|wp::wr32\(ea, c\.r\[k\]\)); ea \+= 4; \}$")   # lmw, stmw
++SAVED_LR = 8   # the caller's back chain and the slot of the saved LR, right above the frame
++PAGE = 4096
++
++
++def loads_from(line):
++    """First register that a lmw loads (32: it is not a lmw)."""
++    multiple = MULTIPLE.match(line)
++    return int(multiple[1]) if multiple and "rd32" in line else 32
++
++
++def frame_of(lines):
++    """Index of the line that creates the frame and the bytes it owns, when that is the only thing the function does to r1."""
++    found = None
++    for n, line in enumerate(lines):
++        change = STACK.match(line)
++        if not change:
++            if loads_from(line) <= 1:
++                return None, False
++            continue
++        if change[1] == "ea" and found is None and n > 1 and lines[n - 1].strip() == "wp::wr32(ea, c.r[1]);":
++            address = ADDRESS.match(lines[n - 2])
++            size = -int(address[2], 16) & 0xFFFFFFFF if address and address[1] == "1" else 0
++            if 0 < size <= 0x8000:
++                found = (n - 1, size + SAVED_LR)
++                continue
++        grown = re.fullmatch(r"c\.r\[1\] \+ 0x([0-9a-f]+)u", change[1])
++        if not grown or int(grown[1], 16) > 0x8000:
++            return None, False
++    return (found if found and found[1] <= PAGE else None), True
++
++
++def direct_memory(lines, fixed=None):
++    """The same lines, one by one, and the statement that declares the frame again when the function resumes.
++    fixed: registers that hold a constant in the whole program ({13: value, 2: value} in the DOL)."""
++    frame, stack = frame_of(lines)
++    text = "\n".join(lines)
++    fixed = {r: v for r, v in (fixed or {}).items() if f"c.r[{r}] = " not in text and all(loads_from(line) > r for line in lines)}
++    result, base, offset, inside = [], None, 0, False
++    for n, line in enumerate(lines):
++        address = ADDRESS.match(line)
++        if address:
++            base, offset = int(address[1]), int(address[2], 16)
++            if base in fixed:
++                line = line.replace(f"c.r[{base}]", f"wp::fixed(c.r[{base}], {u32(fixed[base])})")
++                base = None
++        elif base is not None:
++            if frame and n == frame[0]:
++                line = f"    wp::frame_ready(ea, {u32(frame[1])});\n    wp::wr32_frame(ea, 0x0u, c.r[1]);"
++                inside = True
++            elif multiple := MULTIPLE.match(line):
++                first = int(multiple[1])
++                each = f"(c.r[1], {u32(offset)} + 4 * (k - {first})"
++                if base == 1 and stack and offset < 0x7F00:
++                    line = line.replace("wp::rd32(ea); ea += 4;", f"wp::rd32_frame{each});")
++                    if inside and offset + 4 * (32 - first) <= frame[1]:
++                        line = line.replace("wp::wr32(ea, c.r[k]); ea += 4;", f"wp::wr32_frame{each}, c.r[k]);")
++            elif offset < 0x8000:
++                kind = "frame" if base == 1 and stack else "at"
++                line = READ.sub(lambda m: f"wp::{m[1]}_{kind}(c.r[{base}], {u32(offset)})", line)
++                write = WRITE.search(line)
++                if write and base == 1 and inside and offset + int(write[2]) // 8 <= frame[1]:
++                    line = f"{line[:write.start()]}wp::{write[1]}_frame(c.r[1], {u32(offset)}, {write[3]});"
++            base = None
++        if frame and STACK.match(line) and n > frame[0] + 1:
++            inside = False   # the frame is gone up to the next label
++        elif frame and n > frame[0] and re.match(r"[LR]_[0-9a-f]{8}:$", line):
++            inside = True
++        result.append(line)
++    if frame:
++        ready = f"wp::frame_ready(c.r[1], {u32(frame[1])}); "
++        result = [line.replace(RESUME + "{", f"{RESUME}{{\n        {ready.strip()}") for line in result]
++    return result, ready if frame else ""

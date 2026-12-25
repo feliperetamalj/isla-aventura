@@ -96,7 +96,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
   isla-sonido (audio/0001) + isla-rend (rend/1-memoria-fija) + 0008, en ese orden. Emscripten 7.0.5, `-O2`, pila única,
   `-fwasm-exceptions -sSUPPORT_LONGJMP=wasm`, MAIN_MODULE + un SIDE_MODULE por REL, WebGL2. 8,5 min a -j4 con 11 REL.
   Con los 115 REL: 27–34 min a -j4. Principal 28,3 MB (wiiparty.wasm) + 615 KB (wiiparty.js); cada REL 5,7–12,7 MB (sin comprimir).
-- **Versiones de la receta (24-12)**: `VERSION=5.3|5.4|5.5|5.6 web/armar-arbol.sh` (sin VERSION = 5.3). Las cuatro reproducen el árbol
+- **Versiones de la receta (24-12)**: `VERSION=5.3|…|5.8 web/armar-arbol.sh` (sin VERSION = 5.3). Las cuatro reproducen el árbol
   compilado sin una línea de diferencia (engine, recompiler, games, tests).
   - **v5.3** = base v5.1 + gl/0004 (dibujo por pase) + 0011-ir-giro + 0012-acel-200hz-salto-sin-audio. **Sin** audio/0002 ni 0011-dma: el
     juego sigue mezclando ~20 % del audio y sus huellas son las de `isla-es-pila-unica.txt` (v4–v5.1).
@@ -121,6 +121,7 @@ empaquetado — isla-recomp; imagen — isla-gx; sonido — isla-sonido; muestra
     del DSP se anotan por tramo y no de a una.
   - **v5.6** = v5.5 + 0020-funciones-bajo-el-tope-de-safari + pistas de rama. Mismas huellas que la v5.4 en 30 000 cuadros (Chrome y Node); velocidad contra la v5.5 sin medir, sin instalar.
   - **v5.7** = v5.6 + 0022-salto-sin-atrapar + la envoltura de `_wp_cuadro` en `web/pre-web.js`: si WebKit ARM64 no atrapa el salto que cierra el cuadro, `wp_retomar` termina el mismo cuadro. Mismo código traducido. Con escapes forzados en Node, mismas huellas que la v5.5; falta probarla con el juego en WebKit ARM64. Sin instalar.
+  - **v5.8** = v5.7 + 0023-accesos-directos (`VERSION=5.8`; cambia el traductor: volver a traducir todo). Mismas huellas y sonido en Node, Chrome (uno y dos trabajadores) y WebKit x64 en las puertas cortas. Tablero en WebKit sin dibujar: 91,5 → 87,0 M instrucciones por cuadro contra la v5.7. El principal, 22,0 → 19,5 MB. Tiempo por cuadro sin decidir; faltan puertas largas y minijuegos. Sin instalar.
   - 0020 (isla-iphone): Safari nunca optimiza una función wasm de más de 100 000 bytes. El traductor de los REL parte las que estima sobre
     85 000 en trozos llamados por una tabla (sin la tabla, wasm-opt los vuelve a juntar). Son 7 funciones en cuatro REL, los únicos que hay
     que volver a traducir, con `build/wiiparty/{generated,symbols}` propio: `python3 -B recompiler/recomp_rel.py mr001 mg102 mg109 inst`.

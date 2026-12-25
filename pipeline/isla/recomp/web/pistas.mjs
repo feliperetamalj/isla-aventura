@@ -6,7 +6,7 @@
 // Lenta = rama que llega en línea recta a una función de FRIAS o a tocar g_taken_resume_address (la reanudación).
 import fs from 'node:fs';
 const [de, a, simbolos] = process.argv.slice(2);
-const FRIAS = /^_ZN2wp(\d+(write\d+_slow|log_page|bad_resume|unresolved_jump|unsupported_instruction|illegal_instruction|poll_interrupts|(load|store)_quantized_general|trap)\w*$|4mmio)|^(abort|__cxa_throw|_ZSt9terminatev|_ZNSt3__2\d+__throw_\w+|_ZNKSt3__2\d+__\w*__throw_\w+|_ZdlPv\w*)$/;
+const FRIAS = /^_ZN2wp(\d+((read|write)\d+_slow|frame_slow|log_page|bad_resume|unresolved_jump|unsupported_instruction|illegal_instruction|poll_interrupts|(load|store)_quantized_general|trap)\w*$|4mmio)|^(abort|__cxa_throw|_ZSt9terminatev|_ZNSt3__2\d+__throw_\w+|_ZNKSt3__2\d+__\w*__throw_\w+|_ZdlPv\w*)$/;
 let b, p; const u = () => { let r = 0, s = 0, x; do { x = b[p++]; r += (x & 127) * 2 ** s; s += 7; } while (x > 127); return r; };
 const txt = () => { const n = u(), t = b.toString('latin1', p, p + n); p += n; return t; };
 const lim = () => { const f = u(); u(); if (f & 1) u(); };
