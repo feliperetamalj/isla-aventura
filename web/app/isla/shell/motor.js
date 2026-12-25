@@ -5,9 +5,9 @@
 // Los dos motores hablan la misma interfaz (entrada, cuadro —sincrónico o con promesa—, huella, guardar/restaurar, cerrar).
 import { crearIslaSimulada } from './simulada.js';
 
-export const BASE = '/assets/isla/recomp/';   // el motor de las salas en línea y el de respaldo: wiiparty.js, wiiparty.wasm, rel/… (cuelgan de assets/isla/, solo con sesión)
-export const BASE_54 = '/assets/isla/recomp54/';   // el motor nuevo, solo en local (una imagen por retrazado, dibujo en un segundo trabajador)
-export const NUEVO_POR_OMISION = true;   // en local, sin ?motor= en la dirección: true = el de BASE_54, false = el de BASE. ?motor=54 y ?motor=53 mandan siempre
+export const BASE = '/assets/isla/recomp/';   // el motor de respaldo: wiiparty.js, wiiparty.wasm, rel/… (cuelgan de assets/isla/, solo con sesión)
+export const BASE_54 = '/assets/isla/recomp54/';   // el motor nuevo (una imagen por retrazado, dibujo en un segundo trabajador)
+export const NUEVO_POR_OMISION = true;   // sin ?motor= en la dirección: true = el de BASE_54, false = el de BASE. ?motor=54 y ?motor=53 mandan siempre
 export const DISCO = '/assets/isla/disco/';   // archivos de la partición del juego + manifiesto.json
 
 // Rutas de la NAND del juego (relativas a su raíz) donde deja el guardado y la base de Mii (docs/isla/MAPA.md anexo B § 3, wiiparty-recomp
@@ -16,8 +16,10 @@ export const NAND_GUARDADO = 'title/00010000/53555045/data/wiiparty.bin';
 export const NAND_MII = 'shared2/menu/FaceLib/RFL_DB.dat';
 
 const quiereSimulador = () => (new URLSearchParams(globalThis.location?.search).get('isla') ?? '').split(',').includes('simulador');   // ?isla=simulador o ?isla=simulador,enlinea
-// en línea no: las pantallas de una sala tienen que correr el mismo motor o se desincronizan
 const quiereNuevo = () => { const m = new URLSearchParams(globalThis.location?.search).get('motor'); return m === '54' || (NUEVO_POR_OMISION && m !== '53'); };
+// En línea, el que pide la dirección y sin respaldo si falta: las pantallas de una sala tienen que correr el mismo o se desincronizan (la marca de
+// net/version.js no deja entrar con otro)
+export const baseEnLinea = () => (quiereNuevo() ? BASE_54 : BASE);
 const hayWasm = (base) => fetch(`${base}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 // Un motor compilado con SIMD de wasm no se puede ni leer en un navegador viejo (Safari < 16.4). El paquete lo dice en `necesita.json` (lo escribe
 // pipeline/isla/recomp/web/empaquetar.sh); sin ese archivo no se exige nada. Solo lo pide el navegador que no tiene SIMD: a los demás no les cuesta otra descarga.
@@ -79,8 +81,8 @@ export const soloConDatos = (alGuardar) => (alGuardar ? (bytes) => { if (bytes?.
  * → { isla, simulado }   isla.cuadro() puede devolver una promesa (el juego corre en un trabajador)
  */
 export async function crearMotor({ canvas, guardado, mii, alGuardar, alEvento, asientos, simulador = false, semilla = 1, arranque = null, graficos = null, senal = null, enLinea = false }) {
-  const v54 = !enLinea && quiereNuevo() && await hayWasm(BASE_54), base = v54 ? BASE_54 : BASE;
-  if (!simulador && !quiereSimulador() && (v54 || await hayWasm(base))) {
+  const base = enLinea ? baseEnLinea() : quiereNuevo() && await hayWasm(BASE_54) ? BASE_54 : BASE, v54 = base === BASE_54;
+  if (!simulador && !quiereSimulador() && ((v54 && !enLinea) || await hayWasm(base))) {
     if (await faltaSimd(base)) throw Object.assign(new Error('Isla Aventura necesita iOS 16.4 o un navegador más nuevo'), { navegadorViejo: true });
     const corte = new AbortController(), sonido = contextoAudio();
     corte.signal.addEventListener('abort', () => sonido?.close?.().catch(() => {}));   // cada partida abre su contexto y Safari permite pocos a la vez

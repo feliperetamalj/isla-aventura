@@ -7,16 +7,19 @@ test('marca del motor: la misma con y sin compresión, otra al instalar otro mot
   const con = (etag, base, ok = true) => { globalThis.fetch = async () => ({ ok, status: ok ? 200 : 404, headers: { get: () => etag } }); return motorEnLinea(base); };
   try {
     const uno = await con('W/"1451d12-19b5a0c3f10"');
-    assert.equal(uno, 'recomp:1451d12-19b5a0c3f10');
+    assert.equal(uno, 'recomp54:1451d12-19b5a0c3f10');
     assert.equal(await con('W/"1451d12-19b5a0c3f10-br"'), uno);
     assert.notEqual(await con('W/"1451d12-19b5a0c3f11"'), uno);
-    assert.notEqual(await con('W/"1451d12-19b5a0c3f10"', '/assets/isla/recomp54/'), uno);
-    assert.equal(await con(null), 'recomp');
-    assert.equal(await con('W/"9-9"', undefined, false), 'recomp');
+    assert.notEqual(await con('W/"1451d12-19b5a0c3f10"', '/assets/isla/recomp/'), uno);
+    assert.equal(await con(null), 'recomp54');
+    assert.equal(await con('W/"9-9"', undefined, false), 'recomp54');
     let veces = 0;
     globalThis.fetch = async () => { if (++veces < 3) throw new Error('sin red'); return { ok: true, status: 200, headers: { get: () => 'W/"a-b"' } }; };
+    assert.equal(await motorEnLinea(undefined, 0), 'recomp54:a-b');
+    globalThis.location = { search: '?isla=enlinea&motor=53' };   // la vuelta atrás: la marca sigue al motor que se va a cargar
     assert.equal(await motorEnLinea(undefined, 0), 'recomp:a-b');
+    delete globalThis.location;
     globalThis.fetch = async () => { throw new Error('sin red'); };
-    assert.equal(await motorEnLinea(undefined, 0), 'recomp');
+    assert.equal(await motorEnLinea(undefined, 0), 'recomp54');
   } finally { globalThis.fetch = real; }
 });

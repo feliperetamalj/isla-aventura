@@ -89,8 +89,9 @@ holgura, cada, humanos, nivel, motor, asientos: [{username, name, mii} | {cpu: t
 Dos motores distintos se desvían y uno no lee el estado del otro. Cada pantalla manda al crear o entrar la marca del suyo (`net/version.js`: carpeta del
 motor + ETag de `wiiparty.wasm`, que cambia sola al instalar otro) y la sala guarda la de quien la creó. Con otra marca, `il.join` responde `otro_motor` y la
 pantalla muestra el aviso y vuelve a la lista. Una página anterior a esto no manda marca: solo entra con otras iguales. `il.start` lleva la marca: quien
-recarga después de instalarse otro motor no vuelve a la partida, ve el aviso y la CPU toma su asiento. **Al cambiar el motor de en línea**, `version.js` tiene que
-preguntar por la misma carpeta que carga `shell/motor.js` en línea.
+recarga después de instalarse otro motor no vuelve a la partida, ve el aviso y la CPU toma su asiento. Las salas usan el mismo motor que en
+local (`baseEnLinea()` en `shell/motor.js`, hoy `recomp54`) y `version.js` pregunta por esa misma carpeta. `?motor=53` vuelve al anterior también en línea:
+tienen que abrir esa dirección todas las pantallas de la sala, porque con la normal reciben el aviso y no entran. A diferencia de local, si el motor falta no hay respaldo.
 
 ## Para la presentación
 ```js

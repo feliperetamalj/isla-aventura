@@ -59,7 +59,7 @@ test('cancelar en la carga cierra el audio aunque su resume siga pendiente, sin 
   } finally { process.off('unhandledRejection', anotar); globalThis.AudioContext = antes; }
 });
 
-test('en local, ?motor=54 (o la omisión, si está encendida) da el motor nuevo con los dos trabajadores; en línea, con ?motor=53 o si no está instalado, el de siempre', async () => {
+test('en local, ?motor=54 (o la omisión, si está encendida) da el motor nuevo con los dos trabajadores; con ?motor=53 o si no está instalado, el de respaldo; en línea, el que pide la dirección, sin respaldo', async () => {
   const antes = { fetch: globalThis.fetch, location: globalThis.location, Worker: globalThis.Worker };
   let pedidos, iniciar;
   globalThis.Worker = class {
@@ -78,8 +78,8 @@ test('en local, ?motor=54 (o la omisión, si está encendida) da el motor nuevo 
     assert.deepEqual(await pide(''), NUEVO_POR_OMISION ? nuevo : publicado);
     assert.deepEqual(await pide('?motor=54&fps=1'), nuevo);
     assert.deepEqual(await pide('?motor=53'), publicado);
-    assert.deepEqual(await pide('?motor=54', { enLinea: true }), publicado);
-    assert.deepEqual(await pide('', { enLinea: true }), publicado);
+    for (const q of ['', '?motor=53', '?motor=54']) assert.deepEqual(await pide(q, { enLinea: true }), await pide(q));
+    await assert.rejects(pide('', { enLinea: true }, false), { sinJuego: true });   // sin respaldo: las pantallas se desviarían
     assert.deepEqual(await pide('?motor=54', {}, false), publicado);
   } finally { Object.assign(globalThis, antes); if (!antes.location) delete globalThis.location; if (!antes.Worker) delete globalThis.Worker; }
 });
