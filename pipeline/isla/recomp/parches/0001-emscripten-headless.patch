@@ -1,0 +1,265 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (ver ../LICENSE). Se aplica con `git apply`, en orden, sobre 2bf022c.
+
+diff --git a/engine/src/audio/audio.cpp b/engine/src/audio/audio.cpp
+index 291262f..dca4da2 100644
+--- a/engine/src/audio/audio.cpp
++++ b/engine/src/audio/audio.cpp
+@@ -365,6 +365,9 @@ void update() {
+ }
+ 
+ void start_output() {
++#ifdef __EMSCRIPTEN__
++    return;  // sin hilo de salida: push() descarta lo viejo (abajo)
++#endif
+     std::thread(output_thread).detach();
+ }
+ 
+@@ -409,6 +412,12 @@ void push(const int16_t* frames, size_t count, uint32_t rate) {
+     for (size_t i = 0; i < count; i++) {
+         g_queue.push_back({frames[2 * i] / 32768.0f, frames[2 * i + 1] / 32768.0f});
+     }
++#ifdef __EMSCRIPTEN__
++    size_t limit = static_cast<size_t>(kMaxLatency * g_source_rate);
++    if (g_queue.size() > limit) {
++        g_queue.erase(g_queue.begin(), g_queue.begin() + static_cast<std::ptrdiff_t>(g_queue.size() - limit));
++    }
++#endif
+ }
+ 
+ }
+diff --git a/engine/src/audio/dsp_roms.cpp b/engine/src/audio/dsp_roms.cpp
+index 328df54..6ede207 100644
+--- a/engine/src/audio/dsp_roms.cpp
++++ b/engine/src/audio/dsp_roms.cpp
+@@ -1,5 +1,25 @@
+ #include "wp/dsp_roms.h"
+ 
++#ifdef __EMSCRIPTEN__
++// wasm no tiene .incbin: los ROM entran con #embed.
++namespace wp::dsp {
++namespace {
++alignas(16) const unsigned char kIrom[] = {
++#embed WP_DSP_IROM_PATH
++};
++alignas(16) const unsigned char kCoef[] = {
++#embed WP_DSP_COEF_PATH
++};
++}
++RomBlob instruction_rom() {
++    return {kIrom, sizeof kIrom};
++}
++RomBlob coefficient_rom() {
++    return {kCoef, sizeof kCoef};
++}
++}
++#else
++
+ #if defined(_WIN32)
+ #define WP_ROM_SECTION ".section .rdata,\"dr\"\n"
+ #elif defined(__APPLE__)
+@@ -37,3 +57,5 @@ RomBlob coefficient_rom() {
+ }
+ 
+ }
++
++#endif
+diff --git a/engine/src/core/big_stack.cpp b/engine/src/core/big_stack.cpp
+index 37d5e8a..330237e 100644
+--- a/engine/src/core/big_stack.cpp
++++ b/engine/src/core/big_stack.cpp
+@@ -2,7 +2,7 @@
+ 
+ #ifdef _WIN32
+ #include <windows.h>
+-#else
++#elif !defined(__EMSCRIPTEN__)
+ #include <pthread.h>
+ #endif
+ 
+@@ -10,7 +10,8 @@ namespace wp {
+ 
+ namespace {
+ 
+-#ifdef _WIN32
++#if defined(__EMSCRIPTEN__)
++#elif defined(_WIN32)
+ DWORD WINAPI run(LPVOID parameter) {
+     (*static_cast<const std::function<void()>*>(parameter))();
+     return 0;
+@@ -25,7 +26,10 @@ void* run(void* parameter) {
+ }
+ 
+ void run_with_stack(size_t stack_size, const std::function<void()>& work) {
+-#ifdef _WIN32
++#if defined(__EMSCRIPTEN__)
++    (void)stack_size;
++    work();
++#elif defined(_WIN32)
+     HANDLE thread = CreateThread(nullptr, stack_size, run, const_cast<std::function<void()>*>(&work), STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+     WaitForSingleObject(thread, INFINITE);
+     CloseHandle(thread);
+diff --git a/engine/src/core/fiber.cpp b/engine/src/core/fiber.cpp
+index ebdaeab..d4a74e5 100644
+--- a/engine/src/core/fiber.cpp
++++ b/engine/src/core/fiber.cpp
+@@ -2,6 +2,10 @@
+ 
+ #ifdef _WIN32
+ #include <windows.h>
++#elif defined(__EMSCRIPTEN__)
++#include <emscripten/fiber.h>
++
++#include <cstdlib>
+ #else
+ #include <ucontext.h>
+ 
+@@ -51,6 +55,66 @@ void destroy(Handle fiber) {
+     DeleteFiber(fiber);
+ }
+ 
++#elif defined(__EMSCRIPTEN__)
++
++// Asyncify fibers: each guest thread keeps its own C stack and its own Asyncify save area.
++namespace {
++
++constexpr size_t kAsyncifyStackSize = 1u << 20;
++
++struct Fiber {
++    emscripten_fiber_t context;
++    void* stack = nullptr;
++    void* asyncify_stack = nullptr;
++    Entry entry = nullptr;
++    void* parameter = nullptr;
++};
++
++Fiber* g_current = nullptr;
++
++void run(void* data) {
++    Fiber* self = static_cast<Fiber*>(data);
++    self->entry(self->parameter);
++    std::abort();
++}
++
++}
++
++Handle adopt_current_thread() {
++    g_current = new Fiber;
++    g_current->asyncify_stack = std::malloc(kAsyncifyStackSize);
++    emscripten_fiber_init_from_current_context(&g_current->context, g_current->asyncify_stack, kAsyncifyStackSize);
++    return g_current;
++}
++
++Handle current() {
++    return g_current;
++}
++
++Handle create(size_t stack_size, Entry entry, void* parameter) {
++    Fiber* fiber = new Fiber;
++    fiber->stack = std::malloc(stack_size);
++    fiber->asyncify_stack = std::malloc(kAsyncifyStackSize);
++    fiber->entry = entry;
++    fiber->parameter = parameter;
++    emscripten_fiber_init(&fiber->context, run, fiber, fiber->stack, stack_size, fiber->asyncify_stack, kAsyncifyStackSize);
++    return fiber;
++}
++
++void switch_to(Handle target) {
++    Fiber* from = g_current;
++    Fiber* to = static_cast<Fiber*>(target);
++    g_current = to;
++    emscripten_fiber_swap(&from->context, &to->context);
++}
++
++void destroy(Handle fiber) {
++    Fiber* target = static_cast<Fiber*>(fiber);
++    std::free(target->stack);
++    std::free(target->asyncify_stack);
++    delete target;
++}
++
+ #else
+ 
+ namespace {
+diff --git a/engine/src/core/fpu.cpp b/engine/src/core/fpu.cpp
+index d50b443..5679020 100644
+--- a/engine/src/core/fpu.cpp
++++ b/engine/src/core/fpu.cpp
+@@ -2,10 +2,19 @@
+ 
+ namespace wp {
+ 
++#ifdef __EMSCRIPTEN__
++// wasm no tiene FMA de hardware: siempre software_fma (redondeo exacto, mismos bits).
++bool g_hardware_fma = false;
++
++double hardware_fma(double a, double b, double c) {
++    return software_fma(a, b, c);
++}
++#else
+ bool g_hardware_fma = __builtin_cpu_supports("fma");
+ 
+ __attribute__((target("fma"))) double hardware_fma(double a, double b, double c) {
+     return __builtin_fma(a, b, c);
+ }
++#endif
+ 
+ }
+diff --git a/engine/src/core/runtime.cpp b/engine/src/core/runtime.cpp
+index 9181723..2db8790 100644
+--- a/engine/src/core/runtime.cpp
++++ b/engine/src/core/runtime.cpp
+@@ -7,7 +7,7 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
+-#else
++#elif !defined(__EMSCRIPTEN__)
+ #include <execinfo.h>
+ #endif
+ #endif
+@@ -178,6 +178,9 @@ std::vector<HostFunction> host_functions() {
+ size_t capture_host_frames(void** frames) {
+ #ifdef _WIN32
+     return RtlCaptureStackBackTrace(0, kHostFrames, frames, nullptr);
++#elif defined(__EMSCRIPTEN__)
++    (void)frames;
++    return 0;
+ #else
+     return static_cast<size_t>(backtrace(frames, static_cast<int>(kHostFrames)));
+ #endif
+diff --git a/games/wiiparty/CMakeLists.txt b/games/wiiparty/CMakeLists.txt
+index 814081f..2ee015a 100644
+--- a/games/wiiparty/CMakeLists.txt
++++ b/games/wiiparty/CMakeLists.txt
+@@ -27,6 +27,13 @@ endif()
+ target_link_libraries(wiiparty_code PUBLIC wp_engine)
+ target_compile_options(wiiparty_code PRIVATE -Wall -Wextra -Wno-unused-label -Wno-unused-parameter -Wno-clobbered ${WP_FP_FLAGS})
+ 
++# wasm-ld (lld) ya resuelve entre archivos sin --start-group.
++if(EMSCRIPTEN)
++    set(WP_CODE_LIBS wiiparty_code wp_engine)
++else()
++    set(WP_CODE_LIBS "$<LINK_GROUP:RESCAN,wiiparty_code,wp_engine>")
++endif()
++
+ add_executable(wiiparty)
+ if(WIN32)
+     set(WP_RC_OBJECT "${CMAKE_CURRENT_BINARY_DIR}/wiiparty_rc.o")
+@@ -37,7 +44,7 @@ if(WIN32)
+         VERBATIM)
+     target_sources(wiiparty PRIVATE "${WP_RC_OBJECT}")
+ endif()
+-target_link_libraries(wiiparty PRIVATE wp_app "$<LINK_GROUP:RESCAN,wiiparty_code,wp_engine>")
++target_link_libraries(wiiparty PRIVATE wp_app ${WP_CODE_LIBS})
+ target_compile_options(wiiparty PRIVATE -Wall -Wextra)
+ if(WIN32 AND NOT WP_CONSOLE)
+     set_target_properties(wiiparty PROPERTIES WIN32_EXECUTABLE ON)
+@@ -49,6 +56,6 @@ endif()
+ file(SHA256 "${CMAKE_SOURCE_DIR}/games/wiiparty/extracted/sys/main.dol" WP_DOL_HASH)
+ if(WP_DOL_HASH STREQUAL "f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c")
+     add_executable(lifted_tests "${CMAKE_SOURCE_DIR}/tests/wiiparty/lifted_tests.cpp")
+-    target_link_libraries(lifted_tests PRIVATE "$<LINK_GROUP:RESCAN,wiiparty_code,wp_engine>")
++    target_link_libraries(lifted_tests PRIVATE ${WP_CODE_LIBS})
+     add_test(NAME lifted_tests COMMAND lifted_tests)
+ endif()

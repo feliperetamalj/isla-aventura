@@ -1,0 +1,44 @@
+Parche de Isla Aventura (isla-recomp) para wiiparty-recomp (https://github.com/arelkair/wiiparty-recomp).
+Licencia: GPL-3.0, la misma del código que modifica (ver ../LICENSE). Se aplica con `git apply`, en orden, sobre 2bf022c.
+
+diff --git a/engine/src/core/determinism.cpp b/engine/src/core/determinism.cpp
+index d42b5fc..81aa818 100644
+--- a/engine/src/core/determinism.cpp
++++ b/engine/src/core/determinism.cpp
+@@ -1,5 +1,6 @@
+ #include "wp/determinism.h"
+ 
++#include <chrono>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -68,6 +69,18 @@ uint64_t state_hash() {
+ }
+ 
+ void retrace(uint64_t index) {
++    // isla: WP_TIEMPOS=archivo escribe "retrace ns" (tiempo real entre retraces, sin el hash de abajo).
++    static FILE* tiempos = [] {
++        const char* path = std::getenv("WP_TIEMPOS");
++        return path ? std::fopen(path, "w") : nullptr;
++    }();
++    static auto previo = std::chrono::steady_clock::now();
++    if (tiempos) {
++        auto ahora = std::chrono::steady_clock::now();
++        std::fprintf(tiempos, "%llu %lld\n", static_cast<unsigned long long>(index),
++                     static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(ahora - previo).count()));
++        previo = ahora;
++    }
+     static const uint64_t every = [] {
+         const char* value = std::getenv("WP_DETERMINISM_EVERY");
+         return value ? static_cast<uint64_t>(std::strtoull(value, nullptr, 10)) : 0ull;
+@@ -149,6 +162,10 @@ void retrace(uint64_t index) {
+     size_t half = 44 * 9;
+     log::write("determinism", "chunks %llu %s", static_cast<unsigned long long>(index), chunks.substr(0, half).c_str());
+     log::write("determinism", "chunkz %llu %s", static_cast<unsigned long long>(index), chunks.substr(half).c_str());
++    if (tiempos) {
++        std::fflush(tiempos);
++        previo = std::chrono::steady_clock::now();
++    }
+ }
+ 
+ }

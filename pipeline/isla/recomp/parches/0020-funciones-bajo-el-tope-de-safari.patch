@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · funciones bajo el tope de Safari (isla-iphone). JavaScriptCore nunca optimiza una función wasm de más de 100 000 bytes:
+# el traductor de los REL parte las que se estiman sobre 85 000 en trozos llamados por una tabla. Solo toca recompiler/recomp_rel.py;
+# hay que volver a traducir mr001, mg102, mg109 e inst (los demás REL salen iguales).
+--- a/recompiler/recomp_rel.py
++++ b/recompiler/recomp_rel.py
+@@ -186,6 +186,76 @@
+     return True
+ 
+ 
++# JavaScriptCore never optimizes a wasm function over 100,000 bytes (maximumOMGCandidateCost). A function estimated near that is
++# rendered as parts, each returning the address where the next one continues (0: the function returned).
++SPLIT_LIMIT = 85000
++PART_SIZE = 55000
++WASM_BYTES = ((r"wp::wrf?\d", 97), (r"wp::rdf?\d", 57), (r"_quantized\(", 190), (r"round_single|force25|madd|ps_", 32), (r"\bf_\w+\(c\)|wp::call", 33))
++GOTO = re.compile(r"goto L_([0-9a-f]{8});")
++
++
++def wasm_bytes(lines):
++    text = "\n".join(lines)
++    return 6 * len(lines) + sum(cost * len(re.findall(pattern, text)) for pattern, cost in WASM_BYTES)
++
++
++def split_points(blocks):
++    """Addresses where parts start: near equal sizes, where the fewest jumps cross (a jump back counts as eight)."""
++    before, total = [], 0
++    for _, lines in blocks:
++        before.append(total)
++        total += wasm_bytes(lines)
++    if total <= SPLIT_LIMIT:
++        return []
++    jumps = [(address, int(target, 16)) for address, lines in blocks for target in GOTO.findall("\n".join(lines))]
++    count = -(-total // PART_SIZE)
++    points = []
++    for k in range(1, count):
++        near = [a for (a, _), size in zip(blocks, before) if abs(size - total * k / count) < total / count / 5]
++        points.append(min(near, key=lambda p: sum(8 if t <= a else 1 for a, t in jumps if (a < p) != (t < p))))
++    return points
++
++
++def render_parts(function, start, blocks, points, resume_points):
++    limits = [start, *points, 1 << 32]
++    jumps = [(address, int(target, 16)) for address, lines in blocks for target in GOTO.findall("\n".join(lines))]
++    result = []
++    for k, (low, high) in enumerate(zip(limits, limits[1:])):
++        own = [(address, lines) for address, lines in blocks if low <= address < high]
++        cases = {a: resume_label(a) for a in resume_points if low <= a < high}
++        for origin, target in jumps:
++            if low <= target < high and not low <= origin < high:
++                cases.setdefault(target, f"L_{target:08x}")
++        result += [
++            f"[[gnu::noinline]] static uint32_t {function}_p{k}(WP_NOESCAPE wp::Cpu& __restrict c, uint32_t pc) {{",
++            "    [[maybe_unused]] uint32_t ea = 0;",
++            "    [[maybe_unused]] uint32_t q = 0;",
++            "    switch (pc) {",
++        ]
++        result += [f"    case {u32(a)}: goto {name};" for a, name in sorted(cases.items())]
++        if low not in cases:
++            result.append(f"    case {u32(low)}: break;")
++        result += ["    default: wp::bad_resume(c);", "    }"]
++        for _, lines in own:
++            for line in lines:
++                line = re.sub(r"\breturn;", "return 0;", line)
++                result.append(GOTO.sub(lambda m: m[0] if low <= int(m[1], 16) < high else f"return {u32(int(m[1], 16))};", line))
++        result += [f"    return {u32(high) if k < len(points) else 0};", "}", ""]
++    names = ", ".join(f"{function}_p{k}" for k in range(len(points) + 1))
++    result += [
++        f"static uint32_t (*const {function}_parts[])(wp::Cpu&, uint32_t) = {{{names}}};   // a table: wasm-opt inlines a function with a single caller",
++        f"void {function}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
++        f"    WP_ENTER({u32(start)});",
++        f"    uint32_t pc = {u32(start)};",
++        "    if (wp::g_resume_address != 0) [[unlikely]] pc = wp::take_resume_address();",
++        "    do {",
++        f"        pc = {function}_parts[{' + '.join(f'(pc >= {u32(p)})' for p in points)}](c, pc);",
++        "    } while (pc != 0);",
++        "}",
++    ]
++    return result
++
++
+ def render_function(name, module, start, instrs, entries, relocations_by_site, dol_entries, stats, dol_targets, bodies):
+     end = start + 4 * len(instrs)
+     tables = {}
+@@ -211,8 +281,10 @@
+         section, offset = split(instr.addr)
+         if instr.mn in ("b", "bc") and not instr.lk and (section, offset) not in relocations_by_site and start <= instr.target <= instr.addr:
+             emitter.resume_after(instr.target)
+-    body = []
++    blocks = []
+     for instr in instrs:
++        body = []
++        blocks.append((instr.addr, body))
+         if instr.addr in labels:
+             body.append(f"L_{instr.addr:08x}:")
+         if instr.addr in emitter.resume_points:
+@@ -222,23 +294,31 @@
+         if instr.mn is None:
+             stats["illegal"] += 1
+         body.extend("    " + line for line in emitter.emit(instr))
+-    lines = [
+-        f"void f_{name}_{start:08x}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
+-        f"    WP_ENTER({u32(start)});",
+-        "    [[maybe_unused]] uint32_t ea = 0;",
+-        "    [[maybe_unused]] uint32_t q = 0;",
+-    ]
+-    if emitter.save_sites:
+-        lines.append(f"    std::jmp_buf wp_jump[{emitter.save_sites}];")
+-    lines += emitter.resume_prologue()
+-    lines += body
++    tail = []
+     if end in emitter.resume_points:
+-        lines.append(f"{resume_label(end)}:")
++        tail.append(f"{resume_label(end)}:")
+     if falls_through(instrs[-1]) and end in bodies:
+-        lines.append(f"    f_{name}_{end:08x}(c);")
++        tail.append(f"    f_{name}_{end:08x}(c);")
+     elif end in emitter.resume_points:
+-        lines.append(f"    wp::unresolved_jump(c, {u32(end)});")
+-    lines.append("}")
++        tail.append(f"    wp::unresolved_jump(c, {u32(end)});")
++    blocks.append((end, tail))
++    points = [] if emitter.save_sites else split_points(blocks)
++    if points:
++        stats["split"].append(f"{start:08x}/{len(points) + 1}")
++        lines = render_parts(f"f_{name}_{start:08x}", start, blocks, points, emitter.resume_points)
++    else:
++        lines = [
++            f"void f_{name}_{start:08x}(WP_NOESCAPE wp::Cpu& __restrict c) {{",
++            f"    WP_ENTER({u32(start)});",
++            "    [[maybe_unused]] uint32_t ea = 0;",
++            "    [[maybe_unused]] uint32_t q = 0;",
++        ]
++        if emitter.save_sites:
++            lines.append(f"    std::jmp_buf wp_jump[{emitter.save_sites}];")
++        lines += emitter.resume_prologue()
++        for _, body in blocks:
++            lines += body
++        lines.append("}")
+     stats["resumes"].extend((address, start) for address in emitter.resume_points)
+     stats["functions"] += 1
+     stats["instructions"] += len(instrs)
+@@ -320,7 +400,7 @@
+     relocations = module.relocations()
+     by_site = relocation_map(relocations)
+     entries, bodies = discover(module, relocations, by_site)
+-    stats = {"functions": 0, "instructions": 0, "illegal": 0, "unresolved_jumps": 0, "unsupported": collections.Counter(), "resumes": []}
++    stats = {"functions": 0, "instructions": 0, "illegal": 0, "unresolved_jumps": 0, "unsupported": collections.Counter(), "resumes": [], "split": []}
+     dol_targets = set()
+     chunks = []
+     current = []
+@@ -336,7 +416,7 @@
+     merge_dol_targets({t for t in dol_targets if t not in dol_entries})
+     print(
+         f"{name}: functions {stats['functions']}, instructions {stats['instructions']}, illegal {stats['illegal']}, "
+-        f"unresolved jumps {stats['unresolved_jumps']}, unsupported {dict(stats['unsupported'])}"
++        f"unresolved jumps {stats['unresolved_jumps']}, unsupported {dict(stats['unsupported'])}, split {stats['split']}"
+     )
+ 
+ 

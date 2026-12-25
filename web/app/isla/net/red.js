@@ -1,0 +1,223 @@
+// Isla Aventura en línea, lado pantalla (docs/isla/EN-LINEA.md): une el rollback (net/rollback.js) con el WebSocket (il.* de server/isla/salas.js)
+// y las instantáneas por HTTP (/api/isla/instantanea). Como tanques/net/br/red.js, pero el servidor no corre el juego: las huellas las comparan
+// las pantallas entre sí (consenso en el servidor) y el estado para reparar o volver lo sube la pantalla de referencia.
+//   const red = crearRedIsla({ ws, start /* il.start */, yo, sim, entrada: (f) => Uint8Array(15) /* entrada.paquete(asiento, f) */ })
+//   red.paso()   // una vez por cuadro de 60 Hz: registra la entrada propia (si cambió), la manda y simula hasta la hora del servidor
+//   red.on('aviso' | 'fin' | 'estado', fn); red.pausa(true|false); red.atraso(); red.salir(); red.cerrar(); red.dbg
+import { crearRollbackIsla, NEUTRO, quieto as quietoDe, cuantizar } from './rollback.js';
+
+export const RETRASO = 2;     // cuadros entre capturar la entrada propia y aplicarla (mínimo; sube con la latencia, ver `ajustarRetraso`)
+export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
+// rollback que se acepta en cada pantalla (cuadros que llegan tarde los registros ajenos, p75): en los minijuegos 2 (cada cuadro rehecho
+// cuesta un cuadro del juego: el iPhone da para 3–4 por cuadro, isla-rend); en el tablero 0 (por turnos: lockstep con retraso por ping)
+export const OBJETIVO = { minijuego: 1, tablero: 0 };   // 1 y no 2: medido en el A18 (EN-LINEA § Costo)
+const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
+const DT = 1000 / 60;
+const PASOS_MAX = 30, PASO_MS = 100, ATRASO_MAX = 300, QUIETO_MS = 200, SNAP_CADA_MS = 1500, VENTANA = 4;
+const REVISA_MS = 20_000, VA_MS = 500;   // cada cuánto mira si se está poniendo al día, y cada cuánto le dice su atraso al servidor
+const POR_COMPARAR = 4096;    // huellas por avalar: con 64, la pantalla que iba más de 32 s atrás no avalaba ninguna ni podía subir su estado
+const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] < 16 ? '0' : '') + b[i].toString(16); return s; };
+
+// Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
+export const transporteHttp = (base = '') => ({
+  async subir({ partida, f }, bytes) {   // bytes: Uint8Array, o una lista de ellos
+    const cuerpo = await new Response(new Blob([].concat(bytes)).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    await fetch(`${base}/api/isla/instantanea?partida=${partida}&f=${f}`, { method: 'POST', body: cuerpo, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
+  },
+  async bajar({ partida }) {
+    const r = await fetch(`${base}/api/isla/instantanea?partida=${partida}`, { credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) return null;
+    const f = Number(r.headers.get('X-Isla-Cuadro'));
+    if (f < 0) return { f, bytes: null };
+    return { f, bytes: new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
+  },
+});
+
+const horaServidor = (ws) => ws.clock?.now?.() ?? ws.now?.() ?? Date.now();
+// reanudar = la pantalla perdió la partida (recargó): no juega hasta recibir il.snap. now: hora del servidor (reloj monótono anclado una vez)
+// opciones (las pruebas miden con y sin): adaptar = retardo por la latencia y adelanto mínimo; cuantizar = puntero y acelerómetro a lo
+// que el juego distingue; cadaSnap = cada cuántos cuadros un punto de rollback
+export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false, transporte = transporteHttp(),
+  now = ((b) => () => performance.now() + b)(horaServidor(ws) - performance.now()), adaptar = true, cuantiza = true, cadaSnap = 2, maxAtras = 120 }) {
+  const partidaId = start.partida, n = start.humanos;
+  const rb = crearRollbackIsla({ sim, humanos: n, cadaHash: start.cada ?? 30, cadaSnap, maxAtras });
+  const inicial = sim.exportar();   // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo)
+  let R = RETRASO;
+  const tardanzas = [];   // cuadros que llegó tarde (o antes, negativo) cada registro ajeno, desde el último ajuste
+  const dbg = { yo, n, retraso: R, costo: {}, saltos: 0, desvios: 0, snaps: 0, movidos: 0, enviados: 0, subidas: 0, huellas: 0, ajuste: 0, pausas: 0, cargas: 0, stats: rb.stats, fin: null };
+  const handlers = new Map();
+  const emit = (t, m) => (handlers.get(t) ?? []).forEach((fn) => { try { fn(m); } catch (e) { console.error(e); } });
+  let esperando = reanudar, cargando = null, cerrada = false, soyCpu = false, ultimo = null, ultimoF = -1, perdidos = -1, ultimoPaso = 0, snapAt = -Infinity, vaAt = -Infinity;
+  let revisa = null, soloAtraso = false;   // {t, atraso} mientras no está al día; soloAtraso = pidió el estado nada más que por ir atrás
+  let tope = PASOS_MAX;   // cuadros por paso: los que caben en PASO_MS en esta pantalla (se dibuja uno por paso)
+  let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
+  const cola = [], porComparar = [], pendientes = [], enEspera = [];
+  const send = (m) => { if (ws.state === 'open') ws.send(m); };
+  const pedirSnap = (atrasada = false) => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; soloAtraso = atrasada; send({ t: 'il.snap', partida: partidaId }); };
+  // reloj: igual que tanques/net/br/red.js (cotas seguras con il.cf: f + holgura y l)
+  const H = start.holgura ?? 8, altos = [], bajos = [], minimos = [];
+  let ajuste = 0, ignorar = 0;
+  const presente = () => Math.floor((now() + ajuste - startsAt) / DT);
+  function calibrar(m) {
+    if (ignorar > 0 || pausa) { ignorar = Math.max(0, ignorar - 1); return; }
+    // adaptar: lo único que importa es que lo propio llegue antes del frente; cada cuadro de adelanto de más es un cuadro rehecho por cada
+    // registro ajeno, así que la pantalla va lo más atrás que puede (el registro más tardío llega MARGEN cuadros antes del frente)
+    altos.push(presente() - (m.f + (adaptar ? 1 - R : H))); if (altos.length > VENTANA) altos.shift();
+    const l = m.l?.[yo], mi = m.m?.[yo];
+    if (l != null) { bajos.push(l - R - H + 1); if (bajos.length > VENTANA) bajos.shift(); }
+    if (mi != null) minimos.push(mi); else minimos.length = 0;
+    if (minimos.length > VENTANA) minimos.shift();
+    const alto = Math.min(...altos), bajo = bajos.length ? Math.max(...bajos) : -Infinity, minimo = Math.min(...minimos);
+    // además (no está en Tanques): si hasta la entrada más temprana llegó tarde, va atrasada al menos eso. Sin esto, con la ida larga sus
+    // registros se mueven siempre y nunca puede avalar una huella (las huellas las comparan las pantallas, no el servidor)
+    const tarde = Math.max(l != null && l < 0 ? -l : 0, adaptar && mi != null && mi < 0 ? -mi : 0);
+    const sobra = adaptar && minimos.length === VENTANA && minimo > MARGEN + 1 ? MARGEN - minimo : 0;
+    const d = alto < 0 ? Math.max(-alto, tarde) : tarde || sobra || (bajo > 1 ? 1 - bajo : 0);
+    if (!d) return;
+    ajuste += d * DT; dbg.ajuste = Math.round(ajuste / DT); (dbg.calib ??= []).push([m.f, alto, bajo, tarde, d]); if (dbg.calib.length > 10) dbg.calib.shift(); altos.length = 0; bajos.length = 0; minimos.length = 0; ignorar = 2;
+  }
+  // retardo de entrada: sube si los registros ajenos llegan más tarde que el objetivo (p75) y baja si llegan antes; al subir R, el registro
+  // más tardío llega antes y la calibración atrasa la pantalla (menos rollback); en el tablero el objetivo es 0 (lockstep por ping)
+  let modo = null;
+  function ajustarRetraso() {
+    const ahora = sim.tablero?.() ? 'tablero' : 'minijuego', obj = OBJETIVO[ahora];
+    if (modo && modo !== ahora) R += OBJETIVO[modo] - obj;   // al cambiar de modo, el salto de una vez
+    modo = ahora;
+    if (tardanzas.length >= 20) {
+      const o = tardanzas.sort((a, b) => a - b), p75 = o[Math.floor(o.length * 0.75)];
+      if (p75 > obj) R += p75 - obj; else if (p75 < obj - 1) R -= 1;
+      tardanzas.length = 0;
+    }
+    R = Math.max(RETRASO, Math.min(RETRASO_MAX[ahora], R));
+    // la pantalla se corre con el retardo: el registro propio sigue cayendo en el mismo cuadro del servidor (no se mueve) y los ajenos
+    // llegan antes en la misma medida
+    if (R !== dbg.retraso) { ajuste -= (R - dbg.retraso) * DT; dbg.retraso = R; }
+  }
+
+  function avanzar(quieto = false) {
+    if (esperando || cargando || cerrada) return;
+    let P = presente();
+    if (pausa) P = Math.min(P, pausa.f - 1);
+    if (P < 0) return;
+    // entrada propia: a lo más un registro por cuadro, en P + R, solo si cambió
+    const fObj = P + R;
+    if (yo < n && !soyCpu && ws.state === 'open' && fObj > ultimoF) {
+      const h = quieto ? quietoDe(ultimo ?? NEUTRO) : hex(cuantiza ? cuantizar(entrada(fObj).slice()) : entrada(fObj));
+      if (h !== ultimo) {
+        const rec = [fObj, h]; rec.o = fObj;
+        ultimo = h; ultimoF = fObj;
+        rb.registro(yo, rec); cola.push(rec); pendientes.push(fObj);
+      }
+    }
+    if (cola.length) { send({ t: 'il.in', partida: partidaId, d: cola.splice(0, 8) }); dbg.enviados++; }
+    // muy atrás: se pide el estado, salvo si se está poniendo al día con el que acaba de llegar o de subir (no hay uno más nuevo)
+    const atraso = P - rb.cuadro;
+    if (alDia && atraso > ATRASO_MAX) { pedirSnap(true); return; }
+    // no alcanza los 60 por segundo: si en REVISA_MS no bajó el atraso a la mitad, pide uno nuevo (antes quedaba atrás sin límite)
+    if (alDia) revisa = null; else if (!revisa) revisa = { t: now(), atraso };
+    else if (now() - revisa.t > REVISA_MS) { const mejora = atraso <= Math.max(ATRASO_MAX, revisa.atraso / 2); revisa = { t: now(), atraso }; if (!mejora) pedirSnap(true); }
+    if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso) }); }
+    const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
+    // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
+    // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
+    const debe = P + 1 - rb.cuadro;
+    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > 3 ? debe - 2 : 1), rb.cuadro + tope);
+    if (hasta - rb.cuadro > 1) dbg.saltos++;
+    const t0 = now();
+    const r = rb.avanzar(hasta);
+    if ((pausa ? P : presente()) - rb.cuadro <= PASOS_MAX) alDia = true;   // con la hora de después: rehacer lo exportado puede tardar segundos
+    const hechos = rb.cuadro - antes[0] + rb.stats.cuadrosRehechos - antes[1], ms = now() - t0;
+    if (hechos > 0) tope = ms > 0 ? Math.max(2, Math.min(PASOS_MAX, Math.floor((PASO_MS * hechos) / ms))) : PASOS_MAX;
+    // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
+    const c = (dbg.costo[modo ?? 'tablero'] ??= [0, 0]); c[0] += rb.cuadro - antes[0]; c[1] += rb.stats.cuadrosRehechos - antes[1];
+    if (r === 'viejo') { pedirSnap(); return; }
+    // carga de disco: el juego espera un archivo; todos esperan (il.falta) hasta que esté (il.listo)
+    if (r === 'falta' && !faltaDicha) { faltaDicha = true; dbg.cargas++; send({ t: 'il.falta', partida: partidaId, f: rb.cuadro }); emit('aviso', { tipo: 'carga', archivo: sim.falta() }); }
+    if (r !== 'falta' && faltaDicha) { faltaDicha = false; send({ t: 'il.listo', partida: partidaId }); }
+    // huellas de los cuadros ya cerrados por el servidor (si todo lo propio hasta ahí ya tenía su cuadro final)
+    for (let i = 0; i < porComparar.length;) {
+      const f = porComparar[i];
+      if (f >= rb.cuadro) { i++; continue; }
+      porComparar.splice(i, 1);
+      const h = rb.huella(f);
+      if (pendientes.some((x) => x <= f) || h === undefined) continue;
+      send({ t: 'il.h', partida: partidaId, f, h }); dbg.huellas++; ultimoFinal = f;
+      // final: el resultado guardado con esta huella avalada (el de un cuadro predicho podía cambiar con un rollback; isla-re-astra 23-12)
+      const res = rb.fin(f);
+      if (res && !finDicho) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f, r: res }); }
+    }
+  }
+  const timer = setInterval(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) avanzar(true); }, 100);
+
+  // mientras baja una instantánea, lo que llega se guarda y se aplica después
+  const enOrden = (fn) => (m) => { if (m.partida !== partidaId) return; if (cargando) enEspera.push(() => fn(m)); else fn(m); };
+  async function cargar(m) {
+    // pidió por ir atrás y lo que hay es más viejo que lo suyo (las demás también van atrás): sigue con lo que tiene
+    if (soloAtraso && !esperando && m.f < rb.cuadro) { soloAtraso = false; alDia = false; return; }
+    cargando = m;
+    let foto = null;
+    try { foto = await transporte.bajar({ partida: partidaId }); } catch { foto = null; }
+    if (cerrada || cargando !== m) return;
+    cargando = null;
+    if (!foto || foto.f !== m.f) { enEspera.length = 0; snapAt = -Infinity; pedirSnap(); return; }
+    rb.reiniciar(m.f, foto.bytes ?? inicial, m.regs, yo, m.a ? Math.max(m.a[yo] ?? -1, perdidos) : null);
+    // la hora de comienzo y la pausa vigentes (un il.sigue pudo perderse en un corte)
+    if (m.startsAt != null) { startsAt = m.startsAt; pausa = m.pausa != null ? { f: m.pausa } : null; }
+    dbg.snaps++; esperando = false; soloAtraso = false; alDia = false; revisa = null; faltaDicha = false; porComparar.length = 0; altos.length = 0; bajos.length = 0; ignorar = 2; finDicho = false;
+    ultimoFinal = m.f;
+    for (const [s, r] of m.regs) if (s === yo) ultimoF = Math.max(ultimoF, r[0]);   // lo propio que el servidor ya tiene (p. ej. de antes de recargar)
+    for (const fn of enEspera.splice(0)) fn();
+    emit('estado', m);
+  }
+
+  const offs = [
+    ws.on('il.in', enOrden((m) => { if (m.s !== yo) for (const rec of m.d) { tardanzas.push(rb.cuadro - rec[0]); if (tardanzas.length > 600) tardanzas.shift(); rb.registro(m.s, rec); } })),
+    // el siguiente registro propio va después del cuadro final de este (si no, cada uno corrido choca con el que sigue, en cascada)
+    ws.on('il.mov', enOrden((m) => { if (rb.mover(yo, m.de, m.a)) dbg.movidos++; ultimoF = Math.max(ultimoF, m.a); })),
+    ws.on('il.cf', enOrden((m) => {
+      calibrar(m);
+      if (adaptar) ajustarRetraso();
+      const a = m.a?.[yo] ?? Infinity;
+      while (pendientes.length && pendientes[0] <= a) pendientes.shift();
+      porComparar.push(m.f);
+      if (porComparar.length > POR_COMPARAR) porComparar.shift();
+    })),
+    ws.on('il.desvio', (m) => { if (m.partida === partidaId) { dbg.desvios++; soloAtraso = false; dbg.desvio = { f: m.f, cuadro: rb.cuadro }; emit('aviso', { tipo: 'desvio', f: m.f }); } }),
+    ws.on('il.sube', (m) => {
+      if (m.partida !== partidaId || ultimoFinal < 0 || cargando) return;
+      const f = ultimoFinal, b = rb.exportar(f);
+      // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
+      // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
+      if (!b) return;
+      alDia = false; dbg.subidas++;
+      const subir = (x) => { if (x !== b) dbg.copiasKB = x[1].length >> 10; return transporte.subir({ partida: partidaId, f }, x); };
+      (sim.conCopias ? sim.conCopias(b).then(subir) : subir(b)).catch(() => {});
+    }),
+    ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
+    ws.on('il.pausa', enOrden((m) => {
+      if (m.f == null) { emit('aviso', { tipo: 'voto', votos: m.votos, quiere: m.quiere }); return; }
+      pausa = { f: m.f, motivo: m.motivo }; dbg.pausas++;
+      emit('aviso', { tipo: m.motivo === 'pausa' ? 'pausa' : 'espera-carga', f: m.f });
+    })),
+    ws.on('il.sigue', enOrden((m) => { pausa = null; startsAt = m.startsAt; altos.length = 0; bajos.length = 0; ignorar = 2; if (!m.ritmo) emit('aviso', { tipo: 'sigue' }); })),
+    ws.on('_close', () => { perdidos = ultimoF; pendientes.length = 0; ultimo = null; faltaDicha = false; if (!cerrada) emit('aviso', { tipo: 'corte' }); }),
+    ws.on('_open', () => { if (!cerrada) { snapAt = -Infinity; pedirSnap(); } }),
+    ws.on('il.espera', (m) => { if (m.partida === partidaId) emit('aviso', { tipo: 'espera', s: m.s }); }),
+    ws.on('il.vuelve', (m) => { if (m.partida === partidaId) emit('aviso', { tipo: 'vuelve', s: m.s }); }),
+    ws.on('il.sale', (m) => { if (m.partida === partidaId) { if (m.s === yo) soyCpu = true; emit('aviso', { tipo: 'sale', s: m.s }); } }),
+    ws.on('il.fin', (m) => { if (m.partida === partidaId && !dbg.fin) { dbg.fin = m; emit('fin', m); } }),
+  ];
+  if (reanudar) pedirSnap();
+
+  return {
+    yo, n, dbg, rb, sim,
+    on(t, fn) { if (!handlers.has(t)) handlers.set(t, []); handlers.get(t).push(fn); },
+    paso() { avanzar(); ultimoPaso = now(); },   // al terminar: un paso lento no es una pantalla dormida (el temporizador mandaba la entrada quieta)
+    get enPausa() { return pausa; },
+    // pausa entre turnos (el anfitrión decide solo; los demás votan). La pantalla decide si el juego está entre turnos
+    pausa(quiere = true) { send({ t: 'il.pausa', partida: partidaId, pausa: quiere }); },
+    atraso: () => Math.max(0, presente() + 1 - rb.cuadro),
+    salir() { if (!cerrada) send({ t: 'il.leave' }); this.cerrar(); },
+    cerrar() { cerrada = true; clearInterval(timer); offs.forEach((f) => f?.()); },
+  };
+}

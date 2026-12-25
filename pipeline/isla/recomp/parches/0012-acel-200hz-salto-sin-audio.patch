@@ -1,0 +1,63 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+
+El mismo cambio de 0012-acel-200hz-salto (isla-verif56) para el árbol sin audio/0002 ni 0011-dma (v5.3).
+
+diff --git a/engine/include/wp/wiimote.h b/engine/include/wp/wiimote.h
+index d251746..32ce8c2 100644
+--- a/engine/include/wp/wiimote.h
++++ b/engine/include/wp/wiimote.h
+@@ -17,6 +17,8 @@ using Sender = std::function<void(const std::vector<uint8_t>&)>;
+ void reset(uint32_t index);
+ void output_report(uint32_t index, const uint8_t* data, uint32_t size, const Sender& send);
+ void update(uint32_t index, const Sender& send);
++// Con cola de 200 Hz en el cuadro: ns virtuales del próximo reporte posterior a now (INT64_MAX si no hay).
++int64_t next_queued_report_ns(int64_t now);
+ void camera_objects(uint8_t mode, const input::Sample& sample, uint8_t* data);
+ 
+ struct SpeakerDecoder {
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index 9ddc2e8..4afe338 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -24,6 +24,7 @@
+ #include "wp/threads.h"
+ #include "wp/vclock.h"
+ #include "wp/video.h"
++#include "wp/wiimote.h"
+ 
+ namespace wp {
+ 
+@@ -304,6 +305,8 @@ void poll_interrupts(Cpu& c) {
+             if (event != UINT64_MAX) {
+                 target = std::min(target, std::max(time_base_to_ns(event), vclock::now_ns()));
+             }
++            // acelerómetro a 200 Hz (0012): sin esto el salto pasa de largo y sale un solo reporte por retrazado
++            target = std::min(target, wiimote::next_queued_report_ns(vclock::now_ns()));
+             vclock::jump_to_ns(target);
+         } else {
+             vclock::advance(kBusyStep);
+diff --git a/engine/src/input/wiimote.cpp b/engine/src/input/wiimote.cpp
+index 58715a4..9137a4f 100644
+--- a/engine/src/input/wiimote.cpp
++++ b/engine/src/input/wiimote.cpp
+@@ -651,6 +651,20 @@ void output_report(uint32_t index, const uint8_t* data, uint32_t size, const Sen
+     }
+ }
+ 
++int64_t next_queued_report_ns(int64_t now) {
++    int64_t next = INT64_MAX;
++    for (uint32_t i = 0; i < kMaxWiimotes; i++) {
++        if (frame_input::current_accel(i).count == 0) {
++            continue;
++        }
++        int64_t at = vclock::ns_of(g_state[i].next_report);
++        if (at > now) {   // un canal sin reportes (desconectado) se queda atrás y no frena el reloj
++            next = std::min(next, at);
++        }
++    }
++    return next;
++}
++
+ void update(uint32_t index, const Sender& send) {
+     if (index >= kMaxWiimotes) {
+         return;

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · incremental sobre audio/0006: el contador de esperas del DMA vuelve a 0 en cada retrazado, justo antes del punto donde se
+# guarda, restaura o importa el estado. No va en el estado: con otro valor, una pantalla que restaura podía agotar la espera en otro sondeo.
+diff --git a/engine/src/core/interrupts.cpp b/engine/src/core/interrupts.cpp
+index 3c30e78..1f09e42 100644
+--- a/engine/src/core/interrupts.cpp
++++ b/engine/src/core/interrupts.cpp
+@@ -412,6 +412,7 @@ void poll_interrupts(Cpu& c) {
+     // the retrace work goes before the VI handler: if the handler switches threads the host stack unwinds and nothing after it runs
+     video::present();
+     g_dma_skip = INT64_MIN;   // cada cuadro vuelve a esperar al DMA (los puntos del rollback caen aquí)
++    g_dma_waits = 0;   // no va en el estado: al guardar, restaurar o importar vale siempre lo mismo
+     retrace_done(period);
+     deliver_video_interrupt(c);
+ #else
