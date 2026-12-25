@@ -20,7 +20,7 @@ function conAcel(muestra, acel) {
   return b;
 }
 // lo que la red escucha del WebSocket (red.js)
-const TIPOS = ['il.in', 'il.mov', 'il.cf', 'il.desvio', 'il.sube', 'il.snap', 'il.pausa', 'il.sigue', 'il.espera', 'il.vuelve', 'il.sale', 'il.fin', '_open', '_close'];
+const TIPOS = ['il.in', 'il.mov', 'il.cf', 'il.desvio', 'il.sube', 'il.snap', 'il.solo', 'il.pausa', 'il.sigue', 'il.espera', 'il.vuelve', 'il.sale', 'il.fin', '_open', '_close'];
 
 // cerrar() no avisa a la sala: el il.leave lo manda la pantalla (shell/play.js, irse), que también sale sin haber llegado aquí. Salir de la
 // pantalla es irse de la partida: la CPU del juego toma el asiento (una recarga no pasa por ahí: hay 60 s para volver)

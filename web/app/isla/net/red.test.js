@@ -1,7 +1,8 @@
 // La pantalla lenta (un paso de la red que tarda): ni la entrada quieta del temporizador ni pasos tan largos que no se dibuje
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crearRedIsla } from './red.js';
+import { crearRedIsla, transporteHttp } from './red.js';
+import { comprimir } from './gzip.js';
 import { crearSimFalso } from './simfalso.js';
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -68,4 +69,45 @@ test('la pantalla que va más de 32 s atrás sigue avalando huellas y puede subi
   p.red.cerrar();
   assert.ok(p.enviados.some((m) => m.t === 'il.h' && m.f > 100), 'no avaló ninguna');
   assert.equal(p.red.dbg.subidas, 2);
+});
+
+test('la instantánea se comprime sin Blob (WebKit lo guarda en el proceso de red) y baja igual', async () => {
+  const partes = [Uint8Array.from({ length: 1_300_000 }, (_, i) => i * 7), new Uint8Array(0), Uint8Array.of(1, 2, 3)];
+  const { Blob, fetch } = globalThis;
+  globalThis.Blob = class { constructor() { throw new Error('Blob'); } };
+  try {
+    const gz = await comprimir(partes);
+    globalThis.fetch = async () => new Response(gz, { headers: { 'X-Isla-Cuadro': '29' } });
+    const { f, bytes } = await transporteHttp().bajar({ partida: 1 });
+    assert.equal(f, 29);
+    assert.deepEqual(Buffer.from(bytes), Buffer.concat(partes));
+  } finally { Object.assign(globalThis, { Blob, fetch }); }
+});
+
+test('sin estado que bajar (f = −1) vuelve al comienzo, que se guarda comprimido', async () => {
+  const oyentes = new Map(), enviados = [], sim = crearSimFalso({ seed: 1, humanos: 2 }), comienzo = sim.exportar(), importados = [];
+  const ws = { state: 'open', send: (m) => enviados.push(m), on(t, fn) { oyentes.set(t, fn); return () => {}; } };
+  const red = crearRedIsla({ ws, start: { partida: 1, seed: 1, startsAt: 100_000, humanos: 2 }, yo: 0, reanudar: true, sim: { ...sim, importar(b) { importados.push(b); sim.importar(b); } },
+    entrada: () => new Uint8Array(15), now: () => 100_000, transporte: { subir: async () => {}, bajar: async () => ({ f: -1, bytes: null }) } });
+  oyentes.get('il.snap')({ t: 'il.snap', partida: 1, f: -1, regs: [] });
+  await dormir(100);
+  red.cerrar();
+  assert.equal(red.dbg.snaps, 1);
+  assert.deepEqual(Buffer.from(importados[0]), Buffer.from(comienzo));
+});
+
+test('muy atrás pide el estado con su atraso; si nadie va más adelante (il.solo) sigue sola en vez de esperar', () => {
+  const p = pantallaLenta(2);
+  p.pasar(1000 / 60); p.red.paso();
+  p.pasar(10_000); p.red.paso();   // más de 300 cuadros
+  const pide = p.enviados.filter((m) => m.t === 'il.snap');
+  assert.equal(pide.length, 1);
+  assert.ok(pide[0].atraso > 300, `atraso ${pide[0].atraso}`);
+  const antes = p.cuadros();
+  p.red.paso();
+  assert.equal(p.cuadros(), antes, 'espera la respuesta');
+  p.llega({ t: 'il.solo' });
+  p.red.paso();
+  p.red.cerrar();
+  assert.ok(p.cuadros() > antes, 'siguió con lo que tenía');
 });

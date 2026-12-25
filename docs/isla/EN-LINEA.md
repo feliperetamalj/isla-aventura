@@ -35,13 +35,15 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   estado. Huellas viejas que vengan en camino después de servirle el estado se ignoran.
 - **Instantáneas**: el servidor le pide a la **referencia** (conectada, sin esperar estado, mayor racha de huellas coincidentes)
   `il.sube`; ella exporta su estado tras su última huella avalada y lo sube por HTTP (`POST /api/isla/instantanea?partida&f`,
-  comprimido con gzip en la pantalla; el servidor lo guarda opaco, máx. 64 MB). Quienes esperan reciben `il.snap {f, regs, a}` y lo
+  comprimido con gzip en la pantalla, en un trabajador de un solo uso y sin `Blob` (`net/gzip.js`): en WebKit los ~100 MB sueltos de un `Blob`
+  viven en el proceso de red hasta que se recolecta; el servidor lo guarda opaco, máx. 64 MB). Quienes esperan reciben `il.snap {f, regs, a}` y lo
   bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no sube en 8 s, se le pide a otra (la que llegue tarde también vale si es más nueva que la guardada); si no hay
   ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). La referencia sube además
   una por minuto de juego (vuelta de la única persona tras recargar). Exportar la devuelve a esa huella y rehace hasta el presente:
   si con eso queda más de 300 cuadros atrás, se pone al día sola y no pide el estado de otra (que se atrasaría igual al subirlo).
 - **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso cada 0,5 s (`il.va {atraso}`). Si alguna va al día, la lenta pide el
-  estado de otra cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si van todas 12 cuadros o más
+  estado de otra (`il.snap {atraso}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si ninguna
+  va 60 cuadros más adelante que ella, el servidor contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Si van todas 12 cuadros o más
   atrás, el servidor corre la hora de comienzo (`il.sigue {startsAt, ritmo}`, a lo más cada 2 s) y la partida va al ritmo de la que menos se
   atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
@@ -81,7 +83,7 @@ Servidor → cliente: `il.state {sala}`, `il.pings`, `il.salas {salas, mia}`, `i
 holgura, cada, humanos, nivel, motor, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
 `il.in {partida, s, d}`, `il.mov {partida, de, a}`, `il.cf {partida, f, a, l}`, `il.desvio {partida, f}`, `il.sube {partida}`,
 `il.snap {partida, f, regs, a, startsAt, pausa}`, `il.espera | il.vuelve | il.sale {partida, s}`, `il.pausa {partida, f, motivo} | {votos, quiere}`,
-`il.sigue {partida, startsAt}`, `il.fin {partida, motivo: 'fin'|'abandono'|'fuera', resultado}`. `WSR_ISLA_RED=0` lo apaga.
+`il.sigue {partida, startsAt}`, `il.solo {partida}`, `il.fin {partida, motivo: 'fin'|'abandono'|'fuera', resultado}`. `WSR_ISLA_RED=0` lo apaga.
 
 ## El mismo motor
 Dos motores distintos se desvían y uno no lee el estado del otro. Cada pantalla manda al crear o entrar la marca del suyo (`net/version.js`: carpeta del
@@ -198,7 +200,7 @@ rehacer da la misma huella (isla-vm, `pipeline/isla/recomp/estado/rehacer.mjs`).
 
 ## Pendiente
 - Medir en el iPhone la red con dibujo y la memoria de los puntos, y cuánto para la referencia al subir la instantánea de cada minuto: en el
-  banco (Chrome con GPU, juego real, 23-12) la peor llamada `il.sube` tardó 74 ms, con 93,4 MB de estado que viajan como 1,7 MB en gzip.
+  banco (Chrome con GPU, juego real, 23-12) la peor llamada `il.sube` tardó 74 ms, con 93,4 MB de estado que viajaban como 1,7 MB en gzip al comienzo; en un minijuego son 20–25 MB (25-12).
 
 ## Mediciones
 (`server/isla/red.test.js`, simulador falso, tiempo virtual; ver la bitácora para el barrido `ISLA_RED_SEMILLAS=1-40`)

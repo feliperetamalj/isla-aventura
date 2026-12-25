@@ -248,6 +248,27 @@ test('la referencia que tarda más de 8 s en subir su estado: se acepta igual si
   assert.equal(subir(s + 1, 2000), false);
 });
 
+test('quien pide solo por ir atrás: si nadie va más adelante no se sube nada (il.solo); si alguien va al día, sí', () => {
+  const { conns: [a, b, c], m, sala, ir, enviados } = salaDe(3), piden = () => enviados.filter((x) => x.t === 'il.sube').length;
+  ir(600);
+  const antes = piden();
+  for (const x of [a, b, c]) m('il.va', x, { partida: sala.partida, atraso: 400 });
+  m('il.snap', c, { partida: sala.partida, atraso: 420 });
+  assert.equal(piden(), antes);
+  assert.equal(enviados.at(-1).t, 'il.solo');
+  assert.equal(sala.esperan.size, 0);
+  ir(800);
+  m('il.va', a, { partida: sala.partida, atraso: 5 });
+  m('il.snap', c, { partida: sala.partida, atraso: 420 });
+  assert.equal(piden(), antes + 1);
+  assert.equal(sala.sube.s, 0, 'a la que va al día');
+  // sin atraso (desvío, vuelta de un corte o página anterior) siempre se sube
+  ir(1000);
+  m('il.va', a, { partida: sala.partida, atraso: 400 });
+  m('il.snap', b, { partida: sala.partida });
+  assert.ok(sala.esperan.has(1));
+});
+
 test('nivel de la CPU: lo elige el anfitrión en la sala y llega a todas en il.start', () => {
   const s = salaDeDos();
   assert.equal(s.sala.start.nivel, 1, 'por omisión');

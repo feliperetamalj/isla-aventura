@@ -396,7 +396,10 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (now - (me.snapAt ?? -Infinity) < SNAP_CADA_MS) return;
     me.snapAt = now;
     avanzar(sala);
-    if (sala.status === 'playing') necesita(sala, me.seat);
+    if (sala.status !== 'playing') return;
+    // pide solo por ir atrás y nadie va bastante más adelante: lo que subieran (~25 MB) sería más viejo que lo suyo
+    if (msg.atraso > 0 && !sala.esperan.has(me.seat) && !conectados(sala).some((p) => p !== me && !sala.esperan.has(p.seat) && (sala.va[p.seat]?.ahora ?? 0) + ATRASO_LEJOS < msg.atraso)) return sendTo(me, { t: 'il.solo', partida: sala.partida });
+    necesita(sala, me.seat);
   });
   // pausa entre turnos: la del anfitrión vale sola; la de los demás, por mayoría de los conectados. Sigue cuando ya nadie la sostiene, o si lo
   // pide el anfitrión o la mayoría.

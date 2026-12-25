@@ -5,6 +5,7 @@
 //   red.paso()   // una vez por cuadro de 60 Hz: registra la entrada propia (si cambió), la manda y simula hasta la hora del servidor
 //   red.on('aviso' | 'fin' | 'estado', fn); red.pausa(true|false); red.atraso(); red.salir(); red.cerrar(); red.dbg
 import { crearRollbackIsla, NEUTRO, quieto as quietoDe, cuantizar } from './rollback.js';
+import { comprimir, descomprimir } from './gzip.js';
 
 export const RETRASO = 2;     // cuadros entre capturar la entrada propia y aplicarla (mínimo; sube con la latencia, ver `ajustarRetraso`)
 export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
@@ -21,15 +22,16 @@ const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] <
 // Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
 export const transporteHttp = (base = '') => ({
   async subir({ partida, f }, bytes) {   // bytes: Uint8Array, o una lista de ellos
-    const cuerpo = await new Response(new Blob([].concat(bytes)).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    const cuerpo = await comprimir([].concat(bytes));
     await fetch(`${base}/api/isla/instantanea?partida=${partida}&f=${f}`, { method: 'POST', body: cuerpo, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
+    return cuerpo.byteLength;
   },
   async bajar({ partida }) {
     const r = await fetch(`${base}/api/isla/instantanea?partida=${partida}`, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) return null;
     const f = Number(r.headers.get('X-Isla-Cuadro'));
     if (f < 0) return { f, bytes: null };
-    return { f, bytes: new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()) };
+    return { f, bytes: await descomprimir(r.body) };
   },
 });
 
@@ -42,7 +44,9 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   now = ((b) => () => performance.now() + b)(horaServidor(ws) - performance.now()), adaptar = true, cuantiza = true, cadaSnap = 2, maxAtras = 120, entrar = (fn) => fn() }) {
   const partidaId = start.partida, n = start.humanos;
   const rb = crearRollbackIsla({ sim, humanos: n, cadaHash: start.cada ?? 30, cadaSnap, maxAtras });
-  const inicial = sim.exportar();   // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo)
+  // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo), comprimido: suelto son 90 MB toda la partida
+  const inicial = comprimir([sim.exportar()]);
+  inicial.catch(() => {});   // lo ve quien lo pide
   let R = RETRASO;
   const tardanzas = [];   // cuadros que llegó tarde (o antes, negativo) cada registro ajeno, desde el último ajuste
   const dbg = { yo, n, retraso: R, costo: {}, saltos: 0, desvios: 0, snaps: 0, movidos: 0, enviados: 0, subidas: 0, huellas: 0, ajuste: 0, pausas: 0, cargas: 0, stats: rb.stats, fin: null };
@@ -54,7 +58,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
   const cola = [], porComparar = [], pendientes = [], enEspera = [];
   const send = (m) => { if (ws.state === 'open') ws.send(m); };
-  const pedirSnap = (atrasada = false) => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; soloAtraso = atrasada; send({ t: 'il.snap', partida: partidaId }); };
+  const pedirSnap = (atraso = 0) => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; soloAtraso = !!atraso; send({ t: 'il.snap', partida: partidaId, ...(atraso ? { atraso } : {}) }); };
   // reloj: igual que tanques/net/br/red.js (cotas seguras con il.cf: f + holgura y l)
   const H = start.holgura ?? 8, altos = [], bajos = [], minimos = [];
   let ajuste = 0, ignorar = 0;
@@ -113,10 +117,10 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (cola.length) { send({ t: 'il.in', partida: partidaId, d: cola.splice(0, 8) }); dbg.enviados++; }
     // muy atrás: se pide el estado, salvo si se está poniendo al día con el que acaba de llegar o de subir (no hay uno más nuevo)
     const atraso = P - rb.cuadro;
-    if (alDia && atraso > ATRASO_MAX) { pedirSnap(true); return; }
+    if (alDia && atraso > ATRASO_MAX) { pedirSnap(atraso); return; }
     // no alcanza los 60 por segundo: si en REVISA_MS no bajó el atraso a la mitad, pide uno nuevo (antes quedaba atrás sin límite)
     if (alDia) revisa = null; else if (!revisa) revisa = { t: now(), atraso };
-    else if (now() - revisa.t > REVISA_MS) { const mejora = atraso <= Math.max(ATRASO_MAX, revisa.atraso / 2); revisa = { t: now(), atraso }; if (!mejora) pedirSnap(true); }
+    else if (now() - revisa.t > REVISA_MS) { const mejora = atraso <= Math.max(ATRASO_MAX, revisa.atraso / 2); revisa = { t: now(), atraso }; if (!mejora) pedirSnap(atraso); }
     if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso) }); }
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
@@ -157,14 +161,17 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (soloAtraso && !esperando && m.f < rb.cuadro) { soloAtraso = false; alDia = false; return; }
     cargando = m;
     let foto = null;
-    try { foto = await transporte.bajar({ partida: partidaId }); } catch { foto = null; }
+    try {
+      foto = await transporte.bajar({ partida: partidaId });
+      if (foto && !foto.bytes) foto.bytes = await descomprimir(new Response(await inicial).body);
+    } catch { foto = null; }
     entrar(() => aplicar(m, foto));
   }
   function aplicar(m, foto) {
     if (cerrada || cargando !== m) return;
     cargando = null;
     if (!foto || foto.f !== m.f) { enEspera.length = 0; snapAt = -Infinity; pedirSnap(); return; }
-    rb.reiniciar(m.f, foto.bytes ?? inicial, m.regs, yo, m.a ? Math.max(m.a[yo] ?? -1, perdidos) : null);
+    rb.reiniciar(m.f, foto.bytes, m.regs, yo, m.a ? Math.max(m.a[yo] ?? -1, perdidos) : null);
     // la hora de comienzo y la pausa vigentes (un il.sigue pudo perderse en un corte)
     if (m.startsAt != null) { startsAt = m.startsAt; pausa = m.pausa != null ? { f: m.pausa } : null; }
     dbg.snaps++; esperando = false; soloAtraso = false; alDia = false; revisa = null; faltaDicha = false; porComparar.length = 0; altos.length = 0; bajos.length = 0; ignorar = 2; finDicho = false;
@@ -195,9 +202,11 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       if (!b) return;
       alDia = false; dbg.subidas++;
       const subir = (x) => { if (x !== b) dbg.copiasKB = x[1].length >> 10; return transporte.subir({ partida: partidaId, f }, x); };
-      (sim.conCopias ? sim.conCopias(b).then(subir) : subir(b)).catch(() => {});
+      const t0 = now();
+      (sim.conCopias ? sim.conCopias(b).then(subir) : subir(b)).then((n) => { dbg.subida = { KB: n >> 10, ms: Math.round(now() - t0) }; }).catch(() => {});
     }),
     ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
+    ws.on('il.solo', (m) => { if (m.partida === partidaId && soloAtraso && !cargando) { soloAtraso = false; alDia = false; } }),   // nadie va más adelante: sigue con lo que tiene
     ws.on('il.pausa', enOrden((m) => {
       if (m.f == null) { emit('aviso', { tipo: 'voto', votos: m.votos, quiere: m.quiere }); return; }
       pausa = { f: m.f, motivo: m.motivo }; dbg.pausas++;
