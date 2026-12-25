@@ -16,7 +16,7 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 | `huella()` | u32 del estado (memoria de la Wii + runtime). Cada 30 cuadros |
 | `guardar()` / `restaurar(t)` | punto para el rollback (una ficha cualquiera: con `WP_PAGE_LOG` de isla-vm puede ser el id de `state::mark`). Uno cada 5 cuadros, hasta ~3 s atrás |
 | `olvidarAntes(t)` (opcional) | el rollback ya no volverá a puntos anteriores a la ficha `t` (la más vieja que queda): el wasm los libera (`wp_olvidar_antes`). Restaurar una ficha invalida las posteriores (como `state::rewind`): el rollback las suelta y las rehace |
-| `exportar()` / `importar(bytes)` | estado COMPLETO en bytes (reparar un desvío, volver tras un corte o una recarga). Raro: al comienzo, al pedirlo el servidor y una vez por minuto en la referencia |
+| `exportar()` / `importar(bytes)` | estado COMPLETO en bytes (reparar un desvío, volver tras un corte o una recarga). Raro: al comienzo y al pedirlo el servidor (§ Instantáneas) |
 | `cpu(asiento)` | desde este cuadro la CPU del juego juega ese asiento (MAPA.md § 7: `IsCpu = 1` en `0x8023198c + 0x30·i`; si es su turno, el adaptador lo aplica en cuanto el turno termine, de forma determinista) |
 | `falta()` | nombre del archivo que el juego pide y que esta pantalla aún no tiene (o `null`) |
 | `fin()` | resultado de la partida (JSON corto) cuando el juego terminó, o `null`. Con el wasm (`net/simwasm.js`, `clasificarIsla`): en el estado 22 de los resultados de `mr001` (MAPA § 5.1 y «Ejemplo de lectura», isla-re-astra) `{ orden, puesto, distancia }`; queda pegado al estado (va en `guardar`/`restaurar`) |
@@ -37,15 +37,15 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   `il.sube`; ella exporta su estado tras su última huella avalada y lo sube por HTTP (`POST /api/isla/instantanea?partida&f`,
   comprimido con gzip en la pantalla, en un trabajador de un solo uso y sin `Blob` (`net/gzip.js`): en WebKit los ~100 MB sueltos de un `Blob`
   viven en el proceso de red hasta que se recolecta; el servidor lo guarda opaco, máx. 64 MB). Quienes esperan reciben `il.snap {f, regs, a}` y lo
-  bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no sube en 8 s, se le pide a otra (la que llegue tarde también vale si es más nueva que la guardada); si no hay
-  ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). La referencia sube además
-  una por minuto de juego (vuelta de la única persona tras recargar). Exportar la devuelve a esa huella y rehace hasta el presente:
+  bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no empieza a subir en 8 s (20 s si sigue mandando su atraso con `il.va`; o no termina en 45 s: `llegaInstantanea`; son 20–25 MB), se le pide a otra (la que llegue tarde también vale si es más nueva que la guardada); si no hay
+  ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). Con una sola persona
+  conectada sube además una por minuto de juego (su vuelta tras recargar); con varias, cada 5 minutos, solo para acotar los registros guardados. Exportar la devuelve a esa huella y rehace hasta el presente:
   si con eso queda más de 300 cuadros atrás, se pone al día sola y no pide el estado de otra (que se atrasaría igual al subirlo).
-- **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso cada 0,5 s (`il.va {atraso}`). Si alguna va al día, la lenta pide el
-  estado de otra (`il.snap {atraso}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si ninguna
-  va 60 cuadros más adelante que ella, el servidor contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Si van todas 12 cuadros o más
+- **Pantallas que no alcanzan 60 cuadros/s**: cada pantalla dice su atraso y su cuadro cada 0,5 s (`il.va {atraso, c}`). Si alguna va al día, la lenta pide el
+  estado de otra (`il.snap {atraso, c}`) cuando pasan 20 s sin bajar su atraso a la mitad (y no lo carga si es más viejo que lo suyo). Si ninguna
+  va 60 cuadros más adelante que ella (más lo que avanzó la última que pidió, mientras el estado subía), el servidor contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Si van todas 12 cuadros o más
   atrás, el servidor corre la hora de comienzo (`il.sigue {startsAt, ritmo}`, a lo más cada 2 s) y la partida va al ritmo de la que menos se
-  atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
+  atrasa. Nadie frena a la que va al día. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día para correr la hora.
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).

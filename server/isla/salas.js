@@ -32,7 +32,10 @@ export const MAX_LOTE = 8;
 export const RECONEXION_MS = 60_000;
 export const SNAP_CADA_MS = 1500;
 export const SUBE_MS = 8000;         // la referencia tiene esto para subir; si no, se le pide a otra
-export const SUBIR_CADA = 60 * 60;   // una instantánea por minuto de juego (vuelta tras recargar sin otra pantalla que la tenga)
+export const VIVA_MS = 20_000;       // y esto si sigue mandando su atraso: exportar y comprimir en un equipo lento pasa de 8 s, y pedirle a otra es subir dos
+export const LLEGA_MS = 45_000;      // y esto si ya está llegando: son 20–25 MB, más de 8 s con la subida de un teléfono
+export const SUBIR_CADA = 60 * 60;   // con una sola persona conectada, una instantánea por minuto de juego (vuelta tras recargar sin otra pantalla que la tenga)
+export const SUBIR_CADA_VARIAS = 5 * SUBIR_CADA;   // con más, el estado se le pide a otra: esta solo acota los registros guardados
 export const PAUSA_ADELANTO = HOLGURA + 12;   // la pausa cae en frente + esto: todas las pantallas la reciben antes de llegar ahí
 export const REANUDA_MS = 3000;
 export const ATRASO_TODAS = 12, CORRE_CADA_MS = 2000;   // si TODAS van al menos esto atrás, la hora de la partida se corre (a lo más cada 2 s)
@@ -79,6 +82,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
 
   // ---- secuenciador
   function vigente(regs, f) { for (let i = regs.length - 1; i >= 0; i--) if (regs[i][0] <= f) return regs[i]; return null; }
+  // por dónde va una pantalla (il.va, il.snap); una página anterior solo manda su atraso
+  const cuadroDe = (sala, msg) => (Number.isInteger(msg.c) ? msg.c : Math.floor((clock() - sala.startsAt) / DT) - msg.atraso);
   const reloj = (sala) => Math.floor((clock() - sala.startsAt) / DT) - HOLGURA;
   function avanzar(sala) {
     if (sala.status !== 'playing') return;
@@ -92,13 +97,13 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
         todos(sala, { t: 'il.cf', partida: sala.partida, f, a: sala.ack, l: sala.lead, m: sala.tarde });
         sala.lead = sala.ack.map(() => null); sala.tarde = sala.ack.map(() => null);
         sala.huellas.set(f, new Map());
-        if (sala.frente - (sala.foto?.f ?? 0) >= SUBIR_CADA && !sala.sube) pedirSubida(sala);
+        if (!sala.sube && sala.frente - (sala.foto?.f ?? 0) >= (conectados(sala).length > 1 ? SUBIR_CADA_VARIAS : SUBIR_CADA)) pedirSubida(sala);
       }
     }
     for (const f of sala.huellas.keys()) if (sala.frente >= f + HUELLA_ESPERA) comparar(sala, f, true);
     // corte sin volver en RECONEXION_MS: abandono (la CPU toma el asiento)
     for (const p of sala.players) if (!p.conn && clock() - p.corteAt > RECONEXION_MS) { leave(p.userId); if (sala.status !== 'playing') return; }
-    if (sala.sube && clock() - sala.sube.at > SUBE_MS) { sala.sube.fallo.add(sala.sube.s); pedirSubida(sala, sala.sube.fallo); }
+    if (sala.sube && clock() - sala.sube.at > (sala.sube.llega ? LLEGA_MS : clock() - sala.sube.va < 3000 ? VIVA_MS : SUBE_MS)) { sala.sube.fallo.add(sala.sube.s); pedirSubida(sala, sala.sube.fallo); }
   }
   // registro del asiento s: si su cuadro ya está cerrado (o ocupado) va al siguiente libre; el dueño se entera (il.mov)
   function aceptar(sala, s, rec, dueño = null) {
@@ -143,14 +148,16 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const f = sala.foto?.f ?? -1, regs = regsDesde(sala, f);
     // limpio: las huellas que ya venían en camino (calculadas antes de cargar el estado) son de cuadros anteriores al frente de ahora
     for (const s of sala.esperan) { const p = sala.players.find((x) => x.seat === s); sala.limpio[s] = sala.frente; if (p?.conn) sendTo(p, { t: 'il.snap', partida: sala.partida, f, regs, a: sala.ack, startsAt: sala.startsAt, pausa: sala.pausa?.f ?? null }); }
-    sala.esperan.clear();
+    // lo que avanzó mientras tanto quien pidió solo por ir atrás: con menos ventaja que eso, el próximo estado también le llegaría viejo
+    for (const [s, f0] of sala.solos) sala.avance = Math.max(0, sala.van[s] - f0);
+    sala.solos.clear(); sala.esperan.clear();
   }
   // pide la instantánea a la pantalla de referencia: conectada, sin esperar estado, al día si hay alguna, la que más huellas lleva coincidiendo
-  const atrasada = (sala, p) => ((sala.va[p.seat]?.ahora ?? 0) > ATRASO_LEJOS ? 1 : 0);
+  const atrasada = (sala, p) => (Math.max(...conectados(sala).map((x) => sala.van[x.seat])) - sala.van[p.seat] > ATRASO_LEJOS ? 1 : 0);
   function pedirSubida(sala, excluir = new Set()) {
     const cand = conectados(sala).filter((p) => !sala.esperan.has(p.seat) && !excluir.has(p.seat)).sort((a, b) => atrasada(sala, a) - atrasada(sala, b) || sala.racha[b.seat] - sala.racha[a.seat] || a.seat - b.seat);
     if (!cand.length) { sala.sube = null; servir(sala); return; }   // nadie la tiene: la última guardada (o el comienzo)
-    sala.sube = { s: cand[0].seat, at: clock(), fallo: excluir };
+    sala.sube = { s: cand[0].seat, at: clock(), va: -Infinity, fallo: excluir };
     sala.pidio.add(cand[0].seat);
     sendTo(cand[0], { t: 'il.sube', partida: sala.partida });
   }
@@ -330,7 +337,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
     sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
-    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.va = Array(h).fill(null); sala.correAt = -Infinity; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
+    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.solos = new Map(); sala.avance = 0; sala.va = Array(h).fill(null); sala.van = Array(h).fill(-1); sala.correAt = -Infinity; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
     sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel, motor: sala.motor,
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
@@ -371,6 +378,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     const [sala, me] = enPartida(conn, msg);
     if (!sala || !Number.isInteger(msg.atraso) || msg.atraso < 0) return;
     sala.va[me.seat] = { ahora: msg.atraso, antes: sala.va[me.seat]?.ahora ?? 0 };
+    sala.van[me.seat] = cuadroDe(sala, msg);
+    if (sala.sube?.s === me.seat) sala.sube.va = clock();
     if (sala.pausa || clock() - sala.correAt < CORRE_CADA_MS) return;
     const d = Math.min(...conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => { const v = sala.va[p.seat]; return v ? Math.min(v.ahora, v.antes) : 0; }));
     if (d < ATRASO_TODAS || d === Infinity) return;
@@ -397,8 +406,12 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     me.snapAt = now;
     avanzar(sala);
     if (sala.status !== 'playing') return;
-    // pide solo por ir atrás y nadie va bastante más adelante: lo que subieran (~25 MB) sería más viejo que lo suyo
-    if (msg.atraso > 0 && !sala.esperan.has(me.seat) && !conectados(sala).some((p) => p !== me && !sala.esperan.has(p.seat) && (sala.va[p.seat]?.ahora ?? 0) + ATRASO_LEJOS < msg.atraso)) return sendTo(me, { t: 'il.solo', partida: sala.partida });
+    // pide solo por ir atrás y nadie va bastante más adelante: lo que subieran (~25 MB) sería más viejo que lo suyo.
+    // «Bastante» incluye lo que se avanza mientras sube, medido en la última; y se compara por el cuadro, no por el
+    // atraso: el de una pantalla trabada quedaba viejo y parecía ir al día (sala del 25-12: de 33 subidas, 20 que nadie bajó)
+    const mio = cuadroDe(sala, msg);
+    if (msg.atraso > 0 && !sala.esperan.has(me.seat) && !conectados(sala).some((p) => p !== me && !sala.esperan.has(p.seat) && sala.van[p.seat] > mio + ATRASO_LEJOS + sala.avance)) return sendTo(me, { t: 'il.solo', partida: sala.partida });
+    if (msg.atraso > 0 && !sala.esperan.has(me.seat)) sala.solos.set(me.seat, mio); else sala.solos.delete(me.seat);
     necesita(sala, me.seat);
   });
   // pausa entre turnos: la del anfitrión vale sola; la de los demás, por mayoría de los conectados. Sigue cuando ya nadie la sostiene, o si lo
@@ -471,6 +484,13 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
       return out.sort((a, b) => Number(b.friend) - Number(a.friend));
     },
     get(code) { const sala = byCode.get(normalizeCode(code)); return sala ? stateOf(sala) : null; },
+    // empezó a llegar el estado que se le pidió (o se cortó a medio camino: se le pide a otra)
+    llegaInstantanea(userId, partida, sigue = true) {
+      const sala = byUser.get(userId), me = sala && playerOf(sala, userId);
+      if (!me || sala.partida !== partida || sala.sube?.s !== me.seat) return;
+      if (sigue) sala.sube.llega = true;
+      else pedirSubida(sala, sala.sube.fallo.add(me.seat));
+    },
     // POST /api/isla/instantanea: la referencia sube su estado tras el cuadro f (ya cerrado). bytes: comprimidos por la pantalla, opacos aquí
     subirInstantanea(userId, { partida, f, bytes }) {
       const sala = byUser.get(userId), me = sala && playerOf(sala, userId);
@@ -505,7 +525,8 @@ export const rutasIsla = (isla) => [
   ...isla.estadisticas.rutas,   // GET /api/isla/ranking y POST /api/isla/partida (estadisticas.js)
   { method: 'POST', path: '/api/isla/instantanea', auth: 'user', async handler(c) {
     const partida = Number(c.query.get('partida')), f = Number(c.query.get('f'));
-    const bytes = await readBody(c.req, MAX_INSTANTANEA);
+    isla.llegaInstantanea(c.user.user_id, partida);
+    const bytes = await readBody(c.req, MAX_INSTANTANEA).catch((e) => { isla.llegaInstantanea(c.user.user_id, partida, false); throw e; });
     if (!isla.subirInstantanea(c.user.user_id, { partida, f, bytes })) fail(409, 'instantanea_rechazada', 'Esa instantánea ya no hace falta.');
     return { ok: true };
   } },

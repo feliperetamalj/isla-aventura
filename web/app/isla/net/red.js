@@ -58,7 +58,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   let alDia = true, pausa = null, faltaDicha = false, ultimoFinal = -1, finDicho = false, startsAt = start.startsAt;
   const cola = [], porComparar = [], pendientes = [], enEspera = [];
   const send = (m) => { if (ws.state === 'open') ws.send(m); };
-  const pedirSnap = (atraso = 0) => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; soloAtraso = !!atraso; send({ t: 'il.snap', partida: partidaId, ...(atraso ? { atraso } : {}) }); };
+  const pedirSnap = (atraso = 0) => { const t = now(); if (dbg.fin || t - snapAt < SNAP_CADA_MS) return; snapAt = t; soloAtraso = !!atraso; send({ t: 'il.snap', partida: partidaId, ...(atraso ? { atraso, c: rb.cuadro } : {}) }); };
   // reloj: igual que tanques/net/br/red.js (cotas seguras con il.cf: f + holgura y l)
   const H = start.holgura ?? 8, altos = [], bajos = [], minimos = [];
   let ajuste = 0, ignorar = 0;
@@ -121,7 +121,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     // no alcanza los 60 por segundo: si en REVISA_MS no bajó el atraso a la mitad, pide uno nuevo (antes quedaba atrás sin límite)
     if (alDia) revisa = null; else if (!revisa) revisa = { t: now(), atraso };
     else if (now() - revisa.t > REVISA_MS) { const mejora = atraso <= Math.max(ATRASO_MAX, revisa.atraso / 2); revisa = { t: now(), atraso }; if (!mejora) pedirSnap(atraso); }
-    if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso) }); }
+    if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso), c: rb.cuadro }); }
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
     // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
