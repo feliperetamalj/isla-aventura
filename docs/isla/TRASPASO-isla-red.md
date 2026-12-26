@@ -8,7 +8,7 @@ isla-red sigue activa (Felipe, 25-12 15:01); esto queda como relevo por si se de
 - **Sala de 3 contra el sitio (v0.9.62):** 4 minijuegos completos en las tres pantallas, 0 desvíos y 0 retrocesos (detalle en § 2).
 - **Sala de 2 contra el sitio, jugando:** verde en la v0.9.63, con dos minijuegos de botones y uno de puntero (mg304), 0 desvíos y 0 retrocesos. Con el motor v5.9 instalado (v0.9.65), uno de puntero (mg423) y uno de movimiento (mg439), 0 desvíos.
 - **Motor v5.9 nuevo, sala de 2 en el Asus:** jugando, 0 desvíos y 0 retrocesos con un minijuego completo (mg440); recarga y relevo por la CPU, 0 desvíos. Con el paquete anterior fueron 5 minijuegos.
-- **Modo Minijuegos** (`?minijuegos=1`), con el motor v5.10: entra directo a un minijuego, en local o en línea, y vuelve a la lista o a la sala. Los que se pueden elegir están en `LISTOS` (`web/app/isla/input/tabla.js`); un número entra ahí cuando `~/isla-red56/mg/r/t4/<número>.log` dice `rc 0`. `~/isla-red56/mg/todos.sh 1` recorre en Node los que falten.
+- **Modo Minijuegos** (`?minijuegos=1`), con el motor v5.10: entra directo a un minijuego, en local o en línea, y vuelve a la lista o a la sala. Se eligen los 57: `LISTOS` (`web/app/isla/input/tabla.js`) los tiene todos; sacar uno lo deja en «Pronto».
 
 ## 2. Qué falta, en orden
 1. **Sala de 3 contra el sitio, falta un minijuego de puntero.** La del 25-12 14:28 sobre la v0.9.62 jugó 25 min: mg405, mg406, mg411 y mg436 terminaron y volvieron al tablero en las tres, con 0 desvíos y 0 retrocesos. El guion la da por roja porque además pide un minijuego de puntero y no salió ninguno (el quinto, mg301, quedó a medias). Para repetirla, otra semilla o más tiempo.

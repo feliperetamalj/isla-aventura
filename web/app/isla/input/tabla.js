@@ -10,9 +10,10 @@ const BOTONES = new Set(['A', 'B', '1', '2', 'cruz']), MOVS = new Set(['agitar',
 // la respuesta en el código de cada uno. Sin esto, la palanca a fondo daba solo del 67 al 76 % de lo que da un Wii Remote.
 const TOPE_GRADOS = { 102: 65, 104: 60, 302: 90, 403: 90, 404: 90, 407: 90 };
 
-// Modo Minijuegos: los que ya entran directo y vuelven de punta a punta; los demás salen «Pronto» y no se eligen (el servidor tampoco los acepta).
-// shortcut: lista a mano, se borra cuando estén los 57
-export const LISTOS = new Set([100, 101, 102, 104, 106, 107, 108, 109, 110, 111, 112, 300, 301, 302, 303, 304, 400, 401, 402, 403, 404, 405, 406, 407, 408, 410, 411, 412, 413, 414, 441]);
+// Modo Minijuegos: los que entran directo y vuelven de punta a punta, hoy los 57 de la tabla. El servidor no tiene la tabla del juego: acepta solo estos.
+// Sacar uno de aquí lo deja en «Pronto».
+export const LISTOS = new Set([100, 101, 102, 104, 106, 107, 108, 109, 110, 111, 112, 300, 301, 302, 303, 304, 400, 401, 402, 403, 404, 405, 406, 407, 408, 410, 411, 412, 413, 414, 415, 416, 418, 419, 420, 421, 422, 423, 424, 426, 427, 428, 430, 431, 432, 433, 434,
+  436, 437, 438, 439, 440, 441, 442, 443, 445, 446]);
 
 export function validarRol(r) {
   if (!r || !POSES.includes(r.pose) || !Array.isArray(r.botones) || !r.botones.every((b) => BOTONES.has(b)) || !Array.isArray(r.mov) || !r.mov.every((m) => MOVS.has(m))) {
