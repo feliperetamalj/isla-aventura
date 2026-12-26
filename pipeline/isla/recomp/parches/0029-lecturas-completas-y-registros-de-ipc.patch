@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · una lectura del disco incompleta detiene el juego con el nombre del archivo en vez de seguir con ceros, y los registros de IPC sin modelar
+# anotan su página antes de escribirse, para que el retroceso los devuelva.
+--- a/engine/src/ios/disc.cpp
++++ b/engine/src/ios/disc.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "wp/log.h"
+ #include "wp/memory.h"
++#include "wp/runtime.h"
+ 
+ namespace wp::disc {
+ 
+@@ -144,11 +145,15 @@
+             std::fprintf(stderr, "disc read %llx+%x -> %08x from %s%s\n", static_cast<unsigned long long>(offset), length,
+                          destination, it->path.c_str(), file ? "" : " (missing)");
+         }
++        size_t got = 0;
+         if (file) {
+             std::fseek(file, static_cast<long>(start - it->offset), SEEK_SET);
+-            std::fread(output + (start - offset), 1, static_cast<size_t>(stop - start), file);
++            got = std::fread(output + (start - offset), 1, static_cast<size_t>(stop - start), file);
+             std::fclose(file);
+         }
++        if (got != stop - start) {   // the game would go on with zeros, and online the screens would drift apart
++            fatal_error(("disc: could not read all of " + it->path).c_str());
++        }
+         double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+         log::write("disc", "read %u bytes from %s%s in %.2f ms", static_cast<uint32_t>(stop - start), it->path.c_str(), file ? "" : " (missing)", spent);
+     }
+--- a/engine/src/ios/ipc.cpp
++++ b/engine/src/ios/ipc.cpp
+@@ -193,6 +193,7 @@
+         update_interrupts();
+         break;
+     default:
++        before_host_write(address, sizeof value);
+         backing(address) = __builtin_bswap32(value);
+         break;
+     }
