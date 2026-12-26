@@ -17,6 +17,7 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
 | `guardar()` / `restaurar(t)` | punto para el rollback (una ficha cualquiera: con `WP_PAGE_LOG` de isla-vm puede ser el id de `state::mark`). Uno cada 5 cuadros, hasta ~3 s atrás |
 | `olvidarAntes(t)` (opcional) | el rollback ya no volverá a puntos anteriores a la ficha `t` (la más vieja que queda): el wasm los libera (`wp_olvidar_antes`). Restaurar una ficha invalida las posteriores (como `state::rewind`): el rollback las suelta y las rehace |
 | `exportar()` / `importar(bytes)` | estado COMPLETO en bytes (reparar un desvío, volver tras un corte o una recarga). Raro: al comienzo y al pedirlo el servidor (§ Instantáneas) |
+| `partes(punto)` (opcional) | lo mismo que `exportar()` desde un punto guardado y de a trozos (generador): la red pide uno por paso y el juego no se detiene. Termina en `false` si el punto ya no está |
 | `cpu(asiento)` | desde este cuadro la CPU del juego juega ese asiento (MAPA.md § 7: `IsCpu = 1` en `0x8023198c + 0x30·i`; si es su turno, el adaptador lo aplica en cuanto el turno termine, de forma determinista) |
 | `falta()` | nombre del archivo que el juego pide y que esta pantalla aún no tiene (o `null`) |
 | `fin()` | resultado de la partida (JSON corto) cuando el juego terminó, o `null`. Con el wasm (`net/simwasm.js`, `clasificarIsla`): en el estado 22 de los resultados de `mr001` (MAPA § 5.1 y «Ejemplo de lectura», isla-re-astra) `{ orden, puesto, distancia }`; queda pegado al estado (va en `guardar`/`restaurar`) |

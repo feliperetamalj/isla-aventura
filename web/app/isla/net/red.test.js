@@ -7,14 +7,14 @@ import { crearSimFalso } from './simfalso.js';
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function pantallaLenta(msPorCuadro) {
+function pantallaLenta(msPorCuadro, distinto = {}) {
   let t = 100_000, cuadros = 0;
-  const enviados = [], base = crearSimFalso({ seed: 1, humanos: 2 });
-  const sim = { ...base, cuadro(...a) { t += msPorCuadro; cuadros++; return base.cuadro(...a); } };
+  const enviados = [], subidos = [], base = crearSimFalso({ seed: 1, humanos: 2 });
+  const sim = { ...base, ...distinto, cuadro(...a) { t += msPorCuadro; cuadros++; return base.cuadro(...a); } };
   const oyentes = new Map(), ws = { state: 'open', send: (m) => enviados.push(m), on(t, fn) { oyentes.set(t, fn); return () => {}; } };
   const entrada = Uint8Array.from({ length: 15 }, (_, i) => (i === 0 ? 1 : i === 14 ? 0x80 : 0));   // un botón apretado
-  const red = crearRedIsla({ ws, start: { partida: 1, seed: 1, startsAt: 100_000, humanos: 2 }, yo: 0, sim, entrada: () => entrada, now: () => t, transporte: { subir: async () => {}, bajar: async () => null } });
-  return { red, enviados, llega: (m) => oyentes.get(m.t)({ partida: 1, ...m }), cuadros: () => cuadros, costo: (ms) => { msPorCuadro = ms; }, pasar: (ms) => { t += ms; } };
+  const red = crearRedIsla({ ws, start: { partida: 1, seed: 1, startsAt: 100_000, humanos: 2 }, yo: 0, sim, entrada: () => entrada, now: () => t, transporte: { subir: async (q, x) => { subidos.push([q.f, x]); }, bajar: async () => null } });
+  return { red, enviados, subidos, llega: (m) => oyentes.get(m.t)({ partida: 1, ...m }), cuadros: () => cuadros, costo: (ms) => { msPorCuadro = ms; }, pasar: (ms) => { t += ms; } };
 }
 
 test('un paso lento no hace creer que la pantalla está dormida', async () => {
@@ -37,8 +37,26 @@ test('en una pantalla lenta cada paso es corto para poder dibujar', () => {
   assert.ok(p.cuadros() - antes <= 8, `${p.cuadros() - antes} cuadros en un paso`);
 });
 
-test('la referencia que se atrasa al subir su estado se pone al día sola: no pide el de otra', () => {
+test('subir el estado por partes no rehace ni un cuadro y sale el mismo', async () => {
   const p = pantallaLenta(2), pasos = (n) => { for (let i = 0; i < n; i++) { p.pasar(1000 / 60); p.red.paso(); } };
+  pasos(120);
+  const { d: [[de]] } = p.enviados.find((m) => m.t === 'il.in');
+  p.llega({ t: 'il.cf', f: 89, a: [de, -1] });
+  pasos(1);
+  const antes = [p.cuadros(), p.red.rb.cuadro];
+  p.llega({ t: 'il.sube' });
+  p.llega({ t: 'il.sube' });   // repetido: ya va uno
+  pasos(20);
+  await dormir(0);
+  assert.equal(p.cuadros() - antes[0], p.red.rb.cuadro - antes[1], 'rehízo cuadros');
+  assert.equal(p.subidos.length, 1);
+  assert.equal(p.subidos[0][0], 89);
+  assert.deepEqual(Buffer.concat(p.subidos[0][1]), Buffer.from(p.red.rb.exportar(89)));
+  p.red.cerrar();
+});
+
+test('la referencia que se atrasa al subir su estado (motor sin partes) se pone al día sola: no pide el de otra', () => {
+  const p = pantallaLenta(2, { partes: undefined }), pasos = (n) => { for (let i = 0; i < n; i++) { p.pasar(1000 / 60); p.red.paso(); } };
   pasos(120);
   const { d: [[de]] } = p.enviados.find((m) => m.t === 'il.in');
   p.llega({ t: 'il.cf', f: 89, a: [de, -1] });

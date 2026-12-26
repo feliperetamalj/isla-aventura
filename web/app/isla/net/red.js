@@ -45,7 +45,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   const partidaId = start.partida, n = start.humanos;
   const rb = crearRollbackIsla({ sim, humanos: n, cadaHash: start.cada ?? 30, cadaSnap, maxAtras });
   // el comienzo (il.snap con f = −1: nadie tiene un estado más nuevo), comprimido: suelto son 90 MB toda la partida
-  const inicial = comprimir([sim.exportar()]);
+  const p0 = sim.partes && sim.guardar(), inicial = comprimir(p0 ? [...sim.partes(() => p0)] : [sim.exportar()]);
   inicial.catch(() => {});   // lo ve quien lo pide
   let R = RETRASO;
   const tardanzas = [];   // cuadros que llegó tarde (o antes, negativo) cada registro ajeno, desde el último ajuste
@@ -157,7 +157,20 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       if (res && !finDicho) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f, r: res }); }
     }
   }
-  const timer = setInterval(() => entrar(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) avanzar(true); }), 100);
+  // el estado que pidió il.sube: una parte por paso, para no detener el juego
+  let armando = null;
+  function armar() {
+    if (!armando) return;
+    const { f, partes, it, copias } = armando, { value, done } = it.next();
+    if (!done) { partes.push(value); return; }
+    armando = null;
+    if (value) subir(f, Promise.resolve(copias).then((c = []) => [...partes, ...c.slice(1)]));
+  }
+  function subir(f, cuerpo) {
+    const t0 = now();
+    cuerpo.then((x) => transporte.subir({ partida: partidaId, f }, x)).then((n) => { dbg.subida = { KB: n >> 10, ms: Math.round(now() - t0) }; }).catch(() => {});
+  }
+  const timer = setInterval(() => entrar(() => { if (!cerrada && now() - ultimoPaso >= QUIETO_MS) { avanzar(true); armar(); } }), 100);
 
   // mientras baja una instantánea, lo que llega se guarda y se aplica después
   const enOrden = (fn) => (m) => { if (m.partida !== partidaId) return; if (cargando) enEspera.push(() => fn(m)); else fn(m); };
@@ -201,15 +214,15 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     })),
     ws.on('il.desvio', (m) => { if (m.partida === partidaId) { dbg.desvios++; soloAtraso = false; dbg.desvio = { f: m.f, cuadro: rb.cuadro }; emit('aviso', { tipo: 'desvio', f: m.f }); } }),
     ws.on('il.sube', (m) => {
-      if (m.partida !== partidaId || ultimoFinal < 0 || cargando) return;
-      const f = ultimoFinal, b = rb.exportar(f);
+      if (m.partida !== partidaId || ultimoFinal < 0 || cargando || armando) return;
+      const f = ultimoFinal, it = rb.partes(f);
+      if (it) { alDia = false; dbg.subidas++; armando = { f, it, partes: [], copias: sim.conCopias?.([]) }; return; }   // las copias de la pantalla, ahora: después cambian
+      const b = rb.exportar(f);   // motor anterior a v5.14
       // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
       // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
       if (!b) return;
       alDia = false; dbg.subidas++;
-      const subir = (x) => { if (x !== b) dbg.copiasKB = x[1].length >> 10; return transporte.subir({ partida: partidaId, f }, x); };
-      const t0 = now();
-      (sim.conCopias ? sim.conCopias(b).then(subir) : subir(b)).then((n) => { dbg.subida = { KB: n >> 10, ms: Math.round(now() - t0) }; }).catch(() => {});
+      subir(f, Promise.resolve(sim.conCopias ? sim.conCopias(b) : b));
     }),
     ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
     ws.on('il.solo', (m) => { if (m.partida === partidaId && soloAtraso && !cargando) { soloAtraso = false; alDia = false; } }),   // nadie va más adelante: sigue con lo que tiene
@@ -237,7 +250,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   return {
     yo, n, dbg, rb, sim,
     on(t, fn) { if (!handlers.has(t)) handlers.set(t, []); handlers.get(t).push(fn); },
-    paso() { avanzar(); ultimoPaso = now(); },   // al terminar: un paso lento no es una pantalla dormida (el temporizador mandaba la entrada quieta)
+    paso() { avanzar(); armar(); ultimoPaso = now(); },   // al terminar: un paso lento no es una pantalla dormida (el temporizador mandaba la entrada quieta)
     get enPausa() { return pausa; },
     // pausa entre turnos (el anfitrión decide solo; los demás votan). La pantalla decide si el juego está entre turnos
     pausa(quiere = true) { send({ t: 'il.pausa', partida: partidaId, pausa: quiere }); },

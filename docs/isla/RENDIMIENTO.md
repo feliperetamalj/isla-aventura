@@ -350,6 +350,10 @@ Tres juegos en el mismo proceso, con las mismas entradas y por turnos: local, co
 - La huella leía los 88 MB de memoria dos veces, una por cada mitad del número. Volviendo 3 cuadros en cada paso son 4 huellas cada 30 cuadros: ~160 ms de cada 500.
   Con el parche 0030 (v5.13) solo vuelve a leer las páginas escritas desde la vez anterior: **~1,2 ms** (p50). Comprobada página por página contra la memoria en dos pantallas
   con 12 748 cuadros rehechos y cargas de estado.
+- **Subir el estado** (cada vez que otra pantalla entra o se pone al día) detenía a la que iba bien: copiarlo entero y volver a hacer los cuadros desde el último confirmado hasta el presente.
+  Con el parche 0031 (v5.14) sale de un punto guardado, sin volver a él, en 28 partes de hasta 4 MB: una por paso, entre cuadro y cuadro. El punto no se suelta mientras dura (`rollback.js` `partes`).
+  Dos pantallas en Node con atrasos de hasta 60 cuadros: de **95 ms (p50) más ~530 de rehacer** a **2,3 ms por parte (p95 6,8)** y nada que rehacer. 24 de 24 estados idénticos byte a byte, y
+  16 cargados en la otra pantalla en plena partida: 197 huellas iguales, 0 distintas.
 - Guardar y volver no pesan. Lo que queda es cuántos cuadros se rehacen por cada uno que se muestra: cada uno cuesta casi un cuadro entero.
 
 ## Red del disco

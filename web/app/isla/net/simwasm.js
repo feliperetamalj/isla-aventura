@@ -55,6 +55,14 @@ export function leerCopias(M) {
   return M.HEAPU8.slice(p, p + n);
 }
 
+// delante del estado: f, pendientes, tomados y el resultado ya visto (JSON): si el estado 22 terminó antes de la foto, quien la carga igual vota
+function cabecera({ f, pendientes, tomados, resultado }) {
+  const res = new TextEncoder().encode(resultado ? JSON.stringify(resultado) : ''), out = new Uint8Array(16 + res.length), v = new DataView(out.buffer);
+  v.setUint32(0, f, true); v.setUint32(4, pendientes, true); v.setUint32(8, tomados, true); v.setUint32(12, res.length, true);
+  out.set(res, 16);
+  return out;
+}
+
 // alDia(): con el dibujo en otro trabajador, si no va atrás (rollback.js avanzar)
 // copias(): las texturas de quien dibuja (Uint8Array, promesa si dibuja otro trabajador, o null si aquí no se pueden leer)
 export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M), alDia = () => true } = {}) {
@@ -122,14 +130,25 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
     guardar: () => ({ id: M._wp_guardar(), f, pendientes, tomados, resultado }),
     restaurar(p) { M._wp_restaurar(p.id); f = p.f; pendientes = p.pendientes; tomados = p.tomados; resultado = p.resultado; },
     olvidarAntes(p) { M._wp_olvidar_antes(p.id); },
-    // cabecera: f, pendientes, tomados y el resultado ya visto (JSON): si el estado 22 terminó antes de la foto, quien la carga igual vota
     exportar() {
-      const tam = M._wp_exportar(), ptr = M._wp_exportado(), res = new TextEncoder().encode(resultado ? JSON.stringify(resultado) : '');
-      const cab = 16 + res.length, out = new Uint8Array(cab + tam), v = new DataView(out.buffer);
-      v.setUint32(0, f, true); v.setUint32(4, pendientes, true); v.setUint32(8, tomados, true); v.setUint32(12, res.length, true);
-      out.set(res, 16);
-      out.set(M.HEAPU8.subarray(ptr, ptr + tam), cab);
+      const cab = cabecera({ f, pendientes, tomados, resultado }), tam = M._wp_exportar(), ptr = M._wp_exportado(), out = new Uint8Array(cab.length + tam);
+      out.set(cab);
+      out.set(M.HEAPU8.subarray(ptr, ptr + tam), cab.length);
       return out;
+    },
+    // lo mismo desde un punto, sin volver a él y por partes (motor v5.14): cada una cuesta ~2 ms y entre medio se sigue jugando. punto() = el de ese
+    // cuadro (rehacerlo le cambia la ficha), o undefined si ya no está: termina en false y lo juntado no sirve
+    partes: M._wp_exportar_punto && function* partes(punto) {
+      const tomar = (n) => M.HEAPU8.slice(M._wp_exportado(), M._wp_exportado() + n);
+      let p = punto();
+      yield cabecera(p);
+      if (!(p = punto())) return false;
+      yield tomar(M._wp_exportar_punto(p.id));
+      for (let desde = 0, n; (p = punto()); desde += n) {
+        if (!(n = M._wp_exportar_memoria(p.id, desde))) return true;
+        yield tomar(n);
+      }
+      return false;
     },
     // para subirlo: lo exportado y las texturas de esta pantalla (se leen en esta misma llamada, antes de seguir jugando). Por partes: juntarlas
     // sería otra copia de 90 MB en el teléfono

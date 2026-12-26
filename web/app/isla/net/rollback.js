@@ -37,7 +37,7 @@ const bytes = (h) => { const b = new Uint8Array(h.length / 2); for (let i = 0; i
 export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, cadaHash = 30 }) {
   const regs = Array.from({ length: N }, (_, s) => (s < humanos ? [[-1, NEUTRO]] : [[-1, 'cpu']]));
   const snaps = new Map(), hashes = new Map(), fines = new Map(), cache = new Map();
-  let f = 0, sucio = null, piso = 0, frente = 0;
+  let f = 0, sucio = null, piso = 0, frente = 0, sujeto = Infinity;   // sujeto: el punto del que se está exportando no se poda
   // último cuadro dibujado. El dibujo de un cuadro del juego puede empezar en un cuadro de vídeo y terminar en el siguiente: el c sale entero
   // solo si el c−1 también se dibujó (si no, el cartel sobre fondo negro)
   let dibujado = -1;
@@ -77,7 +77,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
   // carga a medias en c: el estado actual es el de comienzo de c (el punto sirve para exportar el cuadro anterior)
   const quedarEn = (c) => { f = c; for (const k of hashes.keys()) if (k >= c) hashes.delete(k); snaps.set(c, sim.guardar()); return 'falta'; };
   function podar() {
-    const limite = f - maxAtras - cadaSnap;
+    const limite = Math.min(sujeto, f - maxAtras - cadaSnap);
     for (const m of [snaps, hashes, fines]) for (const k of m.keys()) if (k < limite) m.delete(k);
     for (const r of regs) { let i = 0; while (i + 1 < r.length && r[i + 1][0] <= limite) i++; if (i) r.splice(0, i); }
     // el simulador libera lo anterior al punto más viejo que queda (wp_olvidar_antes del wasm: por ficha, nunca por resta de ids)
@@ -148,6 +148,12 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
       const b = sim.exportar();
       sucio = sucio === null ? c + 1 : Math.min(sucio, c + 1);
       return b;
+    },
+    // lo mismo por partes, sin volver a c ni rehacer nada: se pide una entre cuadro y cuadro (sim.partes); null si el motor no sabe
+    partes(c) {
+      if (!sim.partes || !snaps.has(c + 1)) return null;
+      sujeto = c + 1;
+      return (function* () { try { return yield* sim.partes(() => snaps.get(c + 1)); } finally { sujeto = Infinity; } })();
     },
     // estado del servidor tras el cuadro c (il.snap; c = −1: el comienzo): regsServidor = [[asiento, rec], …] (vigentes en c y posteriores);
     // los propios posteriores al acuse (ack) siguen en camino y se conservan

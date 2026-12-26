@@ -67,7 +67,7 @@ export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1,
     };
     // instantáneas: el mismo contrato que transporteHttp, con la latencia de la pantalla (y la subida pesa: +1 ms por KB)
     p.transporte = {
-      subir: ({ partida, f }, bytes) => new Promise((ok) => { enVuelo++; entregar(t + retraso(p) + pesa + (bytes.byteLength >> 10), () => { enVuelo--; isla.subirInstantanea(id, { partida, f, bytes: bytes.slice() }); ok(); }); }),
+      subir: ({ partida, f }, partes) => new Promise((ok) => { const bytes = Uint8Array.from(Buffer.concat([].concat(partes))); enVuelo++; entregar(t + retraso(p) + pesa + (bytes.byteLength >> 10), () => { enVuelo--; isla.subirInstantanea(id, { partida, f, bytes }); ok(bytes.byteLength); }); }),
       bajar: ({ partida }) => new Promise((ok) => { enVuelo++; entregar(t + retraso(p), () => { const r = isla.instantanea(id, partida); entregar(t + retraso(p), () => { enVuelo--; ok(r && { f: r.f, bytes: r.bytes?.slice() ?? null }); }); }); }),
     };
     pantallas.push(p);

@@ -57,6 +57,7 @@ export function crearSimFalso({ semilla = 1, humanos = N, rondas = TURNOS, tengo
     guardar: () => e.slice(),
     restaurar(s) { e = s.slice(); },
     exportar: () => new Uint8Array(e.slice().buffer),
+    *partes(punto) { for (let i = 0; i < LARGO; i += 8) { const p = punto(); if (!p) return false; yield new Uint8Array(p.slice(i, i + 8).buffer); } return true; },
     importar(b) { e = new Int32Array(b.slice().buffer, 0, LARGO); },
     cpu(s) { e[CPU + s] = 1; },
     falta() { const a = archivo(); return a && !tengo(a) ? a : null; },

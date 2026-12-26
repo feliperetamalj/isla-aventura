@@ -18,6 +18,7 @@ function simComoWasm(opciones) {
       base.restaurar(puntos.get(t));
       for (const k of puntos.keys()) if (k > t) puntos.delete(k);
     },
+    partes: (punto) => base.partes(() => puntos.get(punto())),
     olvidarAntes(t) { for (const k of puntos.keys()) if (k < t) puntos.delete(k); },
     get vivos() { return puntos.size; },
     get cuadroActual() { return base.cuadroActual; },
@@ -136,4 +137,26 @@ test('con el dibujo atrasado en otro trabajador el paso no se dibuja; el siguien
   assert.deepEqual(a.vistos, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.deepEqual(b.vistos, [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
   assert.equal(b.huella, a.huella);
+});
+
+test('exportar por partes entre cuadro y cuadro, con retrocesos: el mismo estado; el punto no se poda mientras dura y un reinicio lo corta', () => {
+  const sim = simComoWasm({ semilla: 5, humanos: 2 }), rb = crearRollbackIsla({ sim, humanos: 2, maxAtras: 40 }), partes = [];
+  rb.avanzar(60);
+  const it = rb.partes(29);
+  let r;
+  for (let c = 60; !(r = it.next()).done; c += 20) {
+    partes.push(r.value);
+    rb.registro(1, [c - 5, A(c)]);   // tarde: rehace desde c - 5
+    rb.avanzar(c + 20);
+  }
+  assert.equal(r.value, true);
+  const recto = crearRollbackIsla({ sim: simComoWasm({ semilla: 5, humanos: 2 }), humanos: 2 });
+  recto.avanzar(60);
+  assert.deepEqual(Buffer.concat(partes), Buffer.from(recto.exportar(29)));
+  rb.avanzar(rb.cuadro + 60);
+  assert.equal(rb.partes(29), null, 'al terminar se poda');
+  const f = Math.floor(rb.cuadro / 30) * 30 - 1, corta = rb.partes(f);
+  corta.next();
+  rb.reiniciar(-1, sim.exportar(), []);
+  assert.deepEqual(corta.next(), { value: false, done: true });
 });
