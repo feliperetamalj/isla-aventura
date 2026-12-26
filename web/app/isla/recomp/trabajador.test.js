@@ -62,7 +62,7 @@ test('cada entrada a una escena precarga su lista, también lo que la caché sue
   const A = 'files/rel/mg400.rel.lz', B = 'files/rel/mr001.rel.lz', C = 'files/dado';
   await globalThis.onmessage({ data: { id: 5, tipo: 'iniciar', disco: '', rels: [], lista: { [A]: 4, [B]: 4, [C]: 4 }, precargas: { mg400: [B, C] },
     base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
-      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //`)}` } });
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //`)}` } });
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
   leer(B);   // el tablero ya se leyó: está en memoria cuando empieza el minijuego
   for (let ronda = 0; ronda < 2; ronda++) {
@@ -82,7 +82,7 @@ test('la música pide el trozo que sigue mientras suena el actual, y al final vu
   const discos = globalThis.discos = {}, M = 'files/sound/stream/x.brstm', O = 'files/otro';
   await globalThis.onmessage({ data: { id: 6, tipo: 'iniciar', disco: '', rels: [], lista: { [M]: MB + 10, [O]: 4 },
     base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
-      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //m`)}` } });
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //m`)}` } });
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
   const m = discos[M], espera = () => new Promise((ok) => setTimeout(ok, 5));
   m.getter(0); await espera();
@@ -103,11 +103,35 @@ test('los archivos de un minijuego se piden cuando el tablero lo elige, antes de
   await globalThis.onmessage({ data: { id: 7, tipo: 'iniciar', disco: '', rels: [], lista: { [V]: 4 }, precargas: { mg441: [V] },
     base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_cuadro() {},
       _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
-      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //e`)}` } });
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //e`)}` } });
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
   const cuadro = () => globalThis.onmessage({ data: { id: 8, tipo: 'cuadro' } });
   await cuadro(); assert.deepEqual(pedidas, []);
   globalThis.elegido = 441; await cuadro(); await cuadro(); await new Promise((ok) => setTimeout(ok, 5));
   assert.equal(pedidas.length, 1);
   assert.equal(discos[V].getter(0).length, 4);
+});
+
+test('el código de la escena que viene se pide junto con su lista, y leerlo no detiene el juego; la copia sale igual byte a byte', async (t) => {
+  const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, pedidas = [], sincronas = [], MB = 1 << 20;
+  t.after(() => Object.assign(globalThis, antes));
+  const bytes = Uint8Array.from({ length: MB + 10 }, (_, i) => i * 7);
+  globalThis.XMLHttpRequest = class { open(_, url) { sincronas.push(url); } setRequestHeader(_, v) { [this.a, this.b] = v.slice(6).split('-').map(Number); }
+    send() { this.status = 206; this.response = bytes.slice(this.a, this.b + 1).buffer; } };
+  globalThis.fetch = async (url) => { pedidas.push(url.split('/').at(-1)); return { ok: true, arrayBuffer: async () => new Uint8Array([9, 8, 7]).buffer }; };
+  const nodos = globalThis.nodos = {}, D = 'disc/files/dato', R = 'rel/mg445.wasm';
+  globalThis.elegido = 445;
+  await globalThis.onmessage({ data: { id: 9, tipo: 'iniciar', disco: '', rels: ['mg445'], lista: { 'files/dato': MB + 10 },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_cuadro() {},
+      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => (nodos[(d + '/' + n).slice(1)] = {
+      contents: { chunks: [], setDataGetter(g) { this.getter = g; }, get length() { if (!this.lengthKnown) this.cacheLength(); return this._length; }, get chunkSize() { return this._chunkSize; } }, stream_ops: {} }) } }); //c`)}/` } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  await globalThis.onmessage({ data: { id: 10, tipo: 'cuadro' } }); await new Promise((ok) => setTimeout(ok, 5));
+  assert.deepEqual(pedidas, ['mg445.wasm']);
+  const leer = (ruta, largo, pos) => { const d = new Uint8Array(largo + 2); return [nodos[ruta].stream_ops.read(null, d, 1, largo, pos), d]; };
+  assert.deepEqual(leer(R, 5, 0), [3, Uint8Array.of(0, 9, 8, 7, 0, 0, 0)]);
+  assert.deepEqual(sincronas, []);
+  const [n, d] = leer(D, 40, MB - 20);   // cruza de un trozo al otro y pasa el final
+  assert.equal(n, 30); assert.deepEqual(d.slice(1, 31), bytes.slice(MB - 20)); assert.equal(d[31], 0);
+  assert.equal(leer(D, 4, MB + 10)[0], 0);
 });

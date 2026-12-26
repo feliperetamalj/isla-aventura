@@ -139,11 +139,14 @@ function precargar(rel) {
 }
 // el tablero elige el minijuego ~20 cuadros antes de leer sus instrucciones (escena.js, 0x80235d8c): su lista se pide ahí, no al cargarse su REL
 let mgElegido = 0;
+const codigo = new Map();   // minijuego → { c, url } de su código (rel/mg*.wasm): se pide entonces, ~250 cuadros antes de cargarlo
 function adelantar() {
   const mg = M._wp_leer ? M._wp_leer(0x80235d8c, 4) >>> 0 : 0;
   if (mg === mgElegido) return;
   mgElegido = mg;
   precargar(`mg${mg}`);
+  const { c, url } = codigo.get(`mg${mg}`) ?? {};
+  if (c && !c.chunks[0]) fetch(url, { credentials: 'same-origin' }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b && !c.chunks[0]) c.antes = new Uint8Array(b); }).catch(() => {});
 }
 function tomar(clave) {
   const b = listos.get(clave);
@@ -154,13 +157,25 @@ function tomar(clave) {
   return b;
 }
 function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
-  const c = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false).contents;
+  const nodo = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false), c = nodo.contents;
   acotar(c);
+  // Emscripten copia estos archivos byte por byte con get(): en WebKit, ~50 ms por MB con el juego detenido. De a trozos llega lo mismo.
+  nodo.stream_ops.read = (_, destino, a, largo, pos) => {
+    const fin = Math.min(c.length, pos + largo), T = c.chunkSize;
+    for (let p = pos; p < fin;) {
+      const n = Math.floor(p / T), parte = c.getter(n).subarray(p - n * T, fin - n * T);
+      if (!parte.length) return p - pos;   // archivo más corto que lo que dice el manifiesto
+      destino.set(parte, a + p - pos);
+      p += parte.length;
+    }
+    return Math.max(0, fin - pos);
+  };
   if (entero) {   // el largo sale del mismo GET que trae los bytes
+    codigo.set(/(\w+)\.wasm$/.exec(ruta)[1], { c, url });
     c.cacheLength = function () {
-      let primero = traer(url);
-      Object.assign(this, { _length: primero.length, _chunkSize: Math.max(1, primero.length), lengthKnown: true });
-      this.setDataGetter(() => (this.chunks[0] ??= primero ?? traer(url), primero = null, this.chunks[0]));
+      const { length } = c.antes ??= traer(url);
+      Object.assign(this, { _length: length, _chunkSize: Math.max(1, length), lengthKnown: true });
+      this.setDataGetter(() => { c.chunks[0] ??= c.antes ?? traer(url); c.antes = null; return c.chunks[0]; });
     };
   } else if (tamano !== null) {
     Object.assign(c, { _length: tamano, _chunkSize: TROZO, lengthKnown: true });
