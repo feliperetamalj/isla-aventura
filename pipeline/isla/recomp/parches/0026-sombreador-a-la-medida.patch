@@ -1,0 +1,294 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · dibujo: cada configuración del TEV se dibuja con su propio sombreador, sacado del general con los valores escritos como constantes; mientras compila sigue el general. Mismos bits. Solo cambia el motor (isla-iphone).
+--- a/engine/src/gpu/gx_render_gl.cpp
++++ b/engine/src/gpu/gx_render_gl.cpp
+@@ -32,6 +32,7 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
++#include <deque>
+ #include <map>
+ #include <string>
+ #include <unordered_map>
+@@ -1093,11 +1094,7 @@
+ // consultar nada (el juego sigue cargando) y link() los recoge aquí; si aún no terminaron, espera solo lo que falte.
+ std::map<std::string, GLuint> g_started_programs;
+ 
+-void start_program(const std::string& vertex, const std::string& fragment) {
+-    std::string key = vertex + '\x01' + fragment;
+-    if (g_started_programs.count(key)) {
+-        return;
+-    }
++GLuint launch_program(const std::string& vertex, const std::string& fragment) {
+     GLuint id = gl.CreateProgram();
+     for (auto [type, source] : {std::pair<GLenum, const std::string*>{GL_VERTEX_SHADER, &vertex}, {GL_FRAGMENT_SHADER, &fragment}}) {
+         GLuint shader = gl.CreateShader(type);
+@@ -1109,7 +1106,14 @@
+         gl.DeleteShader(shader);
+     }
+     gl.LinkProgram(id);
+-    g_started_programs[key] = id;
++    return id;
++}
++
++void start_program(const std::string& vertex, const std::string& fragment) {
++    std::string key = vertex + '\x01' + fragment;
++    if (!g_started_programs.count(key)) {
++        g_started_programs[key] = launch_program(vertex, fragment);
++    }
+ }
+ #endif
+ 
+@@ -1165,6 +1169,18 @@
+     }
+ }
+ 
++// Texturas y bloques de un programa del TEV
++void prepare_tev(GLuint program, bool raw) {
++    if (raw) {
++        bind_samplers(program, {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "paleta"});
++        gl.UniformBlockBinding(program, gl.GetUniformBlockIndex(program, "XF"), 2);
++    } else {
++        bind_samplers(program, {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"});
++        gl.Uniform1i(gl.GetUniformLocation(program, "depth_zero_to_one"), g_device.clip_control ? 1 : 0);
++    }
++    gl.UniformBlockBinding(program, gl.GetUniformBlockIndex(program, "Constants"), 0);
++}
++
+ bool has_extension(const char* name) {
+     GLint count = 0;
+     gl.GetIntegerv(GL_NUM_EXTENSIONS, &count);
+@@ -1325,9 +1341,7 @@
+         g_device.early_tev = g_device.tev;
+     }
+     for (Program* program : {&g_device.tev, &g_device.early_tev}) {
+-        bind_samplers(program->id, {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"});
+-        gl.Uniform1i(gl.GetUniformLocation(program->id, "depth_zero_to_one"), g_device.clip_control ? 1 : 0);
+-        gl.UniformBlockBinding(program->id, gl.GetUniformBlockIndex(program->id, "Constants"), 0);
++        prepare_tev(program->id, false);
+     }
+     if (!link(g_device.present, kFullscreenVertex, kPresentFragment) || !link(g_device.overlay, kFullscreenVertex, kOverlayFragment) ||
+         !link(g_device.copy, kFullscreenVertex, kCopyFragment) || !link(g_device.clear, kFullscreenVertex, kClearFragment)) {
+@@ -1372,9 +1386,7 @@
+         if (!link(g_device.tev_raw, kTevRawVertex, std::string("#version 410 core\n") + kTevFragment)) {
+             return false;
+         }
+-        bind_samplers(g_device.tev_raw.id, {"t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "paleta"});
+-        gl.UniformBlockBinding(g_device.tev_raw.id, gl.GetUniformBlockIndex(g_device.tev_raw.id, "Constants"), 0);
+-        gl.UniformBlockBinding(g_device.tev_raw.id, gl.GetUniformBlockIndex(g_device.tev_raw.id, "XF"), 2);
++        prepare_tev(g_device.tev_raw.id, true);
+         gl.GenTextures(1, &g_device.palette);
+         gl.BindTexture(GL_TEXTURE_2D, g_device.palette);
+         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+@@ -1908,6 +1920,151 @@
+     g_closed.push_back(b);
+ }
+ 
++// Sombreador a la medida: el mismo kTevFragment con la configuración del TEV escrita como constantes, para que el compilador quite lo que
++// ese dibujo no usa. Da los mismos bits que el general, que sigue dibujando hasta que el navegador termina de compilar. Se compilan
++// de a pocos: una escena nueva pide decenas a la vez y juntos paran el dibujo.
++constexpr size_t kFixedPrograms = 256;
++constexpr size_t kFixedCompiling = 4;
++
++struct FixedKey {
++    uint32_t stage[kMaxStages][4], tevind[kMaxStages], header[3], swaps[4], indirect[4], fog, raw;
++    bool operator<(const FixedKey& other) const { return std::memcmp(this, &other, sizeof *this) < 0; }
++};
++
++struct FixedProgram {
++    GLuint id = 0;
++    bool raw = false;
++    bool ready = false;
++};
++std::map<FixedKey, FixedProgram> g_fixed;
++std::deque<FixedProgram*> g_compiling;
++
++void put(std::string& text, const std::string& from, const std::string& to) {
++    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
++        text.replace(at, from.size(), to);
++    }
++}
++
++// Los nombres de color_input, alpha_input y apply_swap van resueltos en el texto y los códigos como const: al navegador le toma casi la
++// mitad compilarlo así. Lo que no calce con el texto del general queda como en el general, que da lo mismo.
++std::string fixed_fragment(const FixedKey& key) {
++    static const char* const kColor[16] = {"r[0].rgb", "r[0].aaa", "r[1].rgb", "r[1].aaa", "r[2].rgb", "r[2].aaa", "r[3].rgb", "r[3].aaa",
++                                           "tex.rgb", "tex.aaa", "ras.rgb", "ras.aaa", "ivec3(255)", "ivec3(128)", "kc", "ivec3(0)"};
++    static const char* const kAlpha[8] = {"r[0].a", "r[1].a", "r[2].a", "r[3].a", "tex.a", "ras.a", "ka", "0"};
++    std::string source = std::string("#version 410 core\n") + kTevFragment;
++    auto literal = [](uint32_t x) { return std::to_string(x) + "u"; };
++    auto four = [&](uint32_t x, uint32_t y, const std::string& z, uint32_t w) {
++        return "uvec4(" + literal(x) + ", " + literal(y) + ", " + z + ", " + literal(w) + ")";
++    };
++    auto fixed = [&](const uint32_t* v) { return four(v[0], v[1], literal(v[2]), v[3]); };
++    auto swizzle = [&](uint32_t table) {
++        std::string out = ".";
++        for (uint32_t bit = 0; bit < 8; bit += 2) {
++            out += "rgba"[(key.swaps[table] >> bit) & 3];
++        }
++        return out;
++    };
++    const uint32_t count = key.header[0];
++    const std::string loop = "    for (uint i = 0u; i < count; i++) {\n", close = "\n    }\n";
++    const size_t at = source.find(loop), end = source.find(close, at);
++    const std::string body = source.substr(at + loop.size(), end - at - loop.size());
++    std::string unrolled;
++    for (uint32_t i = 0; i < count; i++) {
++        const uint32_t ce = key.stage[i][0], ae = key.stage[i][1];
++        std::string stage = body;
++        for (uint32_t w = 0; w < 4; w++) {
++            put(stage, std::string("stage[i].") + "xyzw"[w], literal(key.stage[i][w]));
++        }
++        put(stage, "tevind[i].x", literal(key.tevind[i]));
++        for (const char* name : {"ce", "ae", "order", "ksel", "ind", "bt", "format", "bias", "chan", "bias_code", "scale_code", "abias_code",
++                                 "ascale_code", "color_dest", "alpha_dest"}) {
++            put(stage, std::string("        uint ") + name + " =", std::string("        const uint ") + name + " =");
++        }
++        for (uint32_t shift = 0; shift < 16; shift += 4) {
++            put(stage, "color_input(" + (shift ? "(ce >> " + literal(shift) + ")" : std::string("ce")) + " & 15u, r, tex, ras, kc)", kColor[(ce >> shift) & 15]);
++        }
++        for (uint32_t shift = 4; shift < 16; shift += 3) {
++            put(stage, "alpha_input((ae >> " + literal(shift) + ") & 7u, r, tex, ras, ka)", kAlpha[(ae >> shift) & 7]);
++        }
++        put(stage, "apply_swap(ras, ae & 3u)", "ras" + swizzle(ae & 3));
++        const std::string sample = "sample_fixed(order & 7u, tevcoord, gradient_x[coord], gradient_y[coord], coord)";
++        put(stage, "apply_swap(" + sample + ", (ae >> 2u) & 3u)", sample + swizzle((ae >> 2) & 3));
++        unrolled += "    {\n" + stage + close;
++    }
++    source.replace(at, end + close.size() - at, unrolled);
++    put(source, "    uint count = header.x", "    const uint count = " + literal(count));
++    put(source, "    uint texgens =", "    const uint texgens =");
++    put(source, "    uint indirect_stages =", "    const uint indirect_stages =");
++    put(source, "stage[count - 1u].x", literal(key.stage[count - 1][0]));
++    put(source, "stage[count - 1u].y", literal(key.stage[count - 1][1]));
++    source.insert(source.find("uniform sampler2D t0;"), "#define header " + four(key.header[0], key.header[1], "header.z", key.header[2]) + "\n#define swaps " +
++                                                            fixed(key.swaps) + "\n#define indirect " + fixed(key.indirect) + "\n#define fog_integer ivec4(" +
++                                                            std::to_string(key.fog) + ", fog_integer.yzw)\n");
++    return source;
++}
++
++// El programa a la medida de este lote, o 0 si le toca el general
++GLuint fixed_program(const ClosedBatch& b) {
++    const Constants& c = *reinterpret_cast<const Constants*>(g_uniforms.data() + b.constants);
++    if (c.header[0] == 0 || c.header[0] > kMaxStages || b.alpha_pass) {
++        return 0;
++    }
++    FixedKey key{};
++    for (uint32_t i = 0; i < c.header[0]; i++) {
++        std::memcpy(key.stage[i], c.stage[i], sizeof key.stage[i]);
++        key.tevind[i] = c.tevind[i][0];
++        // una constante elegida que la etapa no lee queda con lo que dejó el dibujo anterior: fuera de la clave, para no compilar de más
++        const uint32_t ce = key.stage[i][0], ae = key.stage[i][1];
++        bool color = false, alpha = false;
++        for (uint32_t shift = 0; shift < 16; shift += 4) {
++            color |= ((ce >> shift) & 15) == 14;
++        }
++        for (uint32_t shift = 4; shift < 16; shift += 3) {
++            alpha |= ((ae >> shift) & 7) == 6;
++        }
++        key.stage[i][3] &= (color ? 31u : 0u) | (alpha ? 31u << 5 : 0u);
++    }
++    key.header[0] = c.header[0];
++    key.header[1] = c.header[1];
++    key.header[2] = c.header[3];
++    std::memcpy(key.swaps, c.swaps, sizeof key.swaps);
++    std::memcpy(key.indirect, c.indirect, (c.indirect[0] & 7) ? sizeof key.indirect : sizeof key.indirect[0]);   // sin etapas indirectas, el resto no se lee
++    key.fog = static_cast<uint32_t>(c.fog_integer[0]);
++    key.raw = b.raw;
++    auto found = g_fixed.find(key);
++    if (found != g_fixed.end()) {
++        return found->second.ready ? found->second.id : 0;
++    }
++    if (g_compiling.size() < kFixedCompiling && g_fixed.size() < kFixedPrograms) {
++        FixedProgram& program = g_fixed[key];
++        program.id = launch_program(b.raw ? kTevRawVertex : kTevVertex, fixed_fragment(key));
++        program.raw = b.raw;
++        g_compiling.push_back(&program);
++    }
++    return 0;
++}
++
++// Recoge el programa que lleva más tiempo compilando, si ya terminó (si el navegador no lo dice, queda el general)
++void collect_fixed_program() {
++    if (g_compiling.empty()) {
++        return;
++    }
++    FixedProgram& program = *g_compiling.front();
++    GLint value = 0;
++    glGetProgramiv(program.id, 0x91B1 /* COMPLETION_STATUS_KHR */, &value);
++    if (!value) {
++        return;
++    }
++    g_compiling.pop_front();
++    gl.GetProgramiv(program.id, GL_LINK_STATUS, &value);
++    if (!value) {
++        std::fprintf(stderr, "sombreador a la medida: no enlaza, sigue el general\n");
++        return;
++    }
++    prepare_tev(program.id, program.raw);
++    program.ready = true;
++}
++
+ void upload_buffer(GLenum target, GLuint buffer, const void* data, size_t bytes) {
+     gl.BindBuffer(target, buffer);
+     gl.BufferData(target, static_cast<GLsizeiptr>(bytes), data, GL_STREAM_DRAW);
+@@ -1938,6 +2095,7 @@
+ // Sube los búferes del pase y dibuja los lotes cerrados en orden; solo cambia el estado que difiere del lote anterior
+ void draw_closed() {
+     PendingBatch& pending = g_pending;
++    collect_fixed_program();
+     if (!pending.raw_vertices.empty()) {
+         upload_palette();
+         upload_buffer(GL_ARRAY_BUFFER, g_device.raw_buffer, pending.raw_vertices.data(), pending.raw_vertices.size() * sizeof(RawVertex));
+@@ -1955,6 +2113,7 @@
+     };
+     const ClosedBatch* last = nullptr;
+     uint32_t bound_constants = UINT32_MAX;
++    GLuint bound_program = 0, fixed = 0;
+     for (const ClosedBatch& b : g_closed) {
+         for (uint32_t map = 0; map < kTextureMaps; map++) {
+             if (!last || last->views[map] != b.views[map]) {
+@@ -1995,21 +2154,33 @@
+                 glCullFace(b.cull == 1 ? GL_BACK : b.cull == 2 ? GL_FRONT : GL_FRONT_AND_BACK);
+             }
+         }
+-        const Program& program = b.raw ? g_device.tev_raw : (b.early_depth ? g_device.early_tev : g_device.tev);
+-        if (!last || last->raw != b.raw || last->early_depth != b.early_depth) {
+-            gl.UseProgram(program.id);
++        if (!last || last->constants != b.constants || last->raw != b.raw || last->alpha_pass != b.alpha_pass) {
++            fixed = fixed_program(b);
++        }
++        const GLuint program = fixed ? fixed : (b.raw ? g_device.tev_raw : (b.early_depth ? g_device.early_tev : g_device.tev)).id;
++        const bool changed = program != bound_program;
++        if (changed) {
++            gl.UseProgram(program);
++            bound_program = program;
++        }
++        if (!last || last->raw != b.raw) {
+             gl.BindVertexArray(b.raw ? g_device.raw_layout : g_device.tev_layout);
+             // Emscripten olvida el búfer de índices al cambiar de VAO si el contexto es el grabador del plan B (gl-remoto.js)
+             gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_device.index_buffer);
+         }
+-        if (!last || last->raw != b.raw || last->early_depth != b.early_depth || std::memcmp(last->lod_bias, b.lod_bias, sizeof b.lod_bias) != 0) {
+-            static std::map<GLuint, GLint> locations;
+-            auto found = locations.find(program.id);
+-            if (found == locations.end()) {
+-                found = locations.emplace(program.id, glGetUniformLocation(program.id, "lod_bias")).first;
++        if (changed || std::memcmp(last->lod_bias, b.lod_bias, sizeof b.lod_bias) != 0) {
++            struct Bias {
++                GLint location;
++                float value[kTextureMaps];   // cada programa recuerda el suyo; parte en cero
++            };
++            static std::map<GLuint, Bias> biases;
++            auto found = biases.find(program);
++            if (found == biases.end()) {
++                found = biases.emplace(program, Bias{glGetUniformLocation(program, "lod_bias"), {}}).first;
+             }
+-            if (found->second >= 0) {
+-                glUniform1fv(found->second, 8, b.lod_bias);
++            if (found->second.location >= 0 && std::memcmp(found->second.value, b.lod_bias, sizeof b.lod_bias) != 0) {
++                std::memcpy(found->second.value, b.lod_bias, sizeof b.lod_bias);
++                glUniform1fv(found->second.location, 8, b.lod_bias);
+             }
+         }
+         if (bound_constants != b.constants) {
