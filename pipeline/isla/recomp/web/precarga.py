@@ -16,6 +16,9 @@
 # El sonido (wp_sound.brsar, 59 MB) se lee por grupos: el registro no dice de dónde, pero el par (cabecera, datos) es único en la tabla de grupos
 # del archivo. Con --disco cada grupo entra a la lista como los trozos de 1 MB que toca: «ruta#n».
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
+# --arranque: la primera partida, de iniciar al tablero. El registro (scripts/e2e-isla-recomp.mjs con ISLA_LISTA) trae las lecturas y «cuadro n» al
+# terminar cada uno; sale la clave «arranque»: las rutas en orden y, tras cada tanda, el cuadro que la lee (0 = al iniciar). El último número es el
+# cuadro que lee el REL del tablero: de ahí en adelante sirve la lista de mr001.
 # Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] ~/isla-recomp-build/corridas/*/game.log > precarga.json
 import argparse, json, os, re, struct
 
@@ -50,6 +53,20 @@ def comunes(cargas, minimo):
             orden[ruta] = min(orden.get(ruta, i), i)
     return sorted((r for r in cuenta if cuenta[r] >= minimo * len(cargas)), key=lambda r: orden[r])
 
+def arranque(lineas):
+    salida, vistas, tanda, cuadro = [], set(), [], 0
+    for linea in filter(None, lineas):
+        if linea.startswith('cuadro '):
+            if tanda:
+                salida += tanda + [cuadro]
+            tanda, cuadro = [], int(linea[7:]) + 1
+        elif linea == TABLERO:
+            return salida + tanda + [cuadro]
+        elif linea not in vistas and linea != 'rel/mr001.wasm':
+            vistas.add(linea)
+            tanda.append(linea.removesuffix('.wasm'))
+    raise SystemExit('el registro no llega al tablero')
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('registros', nargs='+')
@@ -58,6 +75,7 @@ def main():
     a.add_argument('--minimo', type=float, default=0.5)
     a.add_argument('--tope', type=int, default=4 << 20, help='bytes: lo más grande (wp_sound.brsar) se lee a trozos y no se precarga; trabajador.js pone el mismo tope')
     a.add_argument('--disco', help='carpeta del disco: los grupos del sonido, y el tope si el manifiesto no trae tamaños')
+    a.add_argument('--arranque', help='registro de ISLA_LISTA: agrega la clave «arranque»')
     o = a.parse_args()
     validas = None
     if o.manifiesto:
@@ -131,6 +149,8 @@ def main():
             elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
         if elegidas:
             salida[rel] = elegidas
+    if o.arranque:
+        salida['arranque'] = arranque(open(o.arranque).read().split('\n'))
     print(json.dumps(salida, ensure_ascii=False, separators=(',', ':')))
 
 if __name__ == '__main__':

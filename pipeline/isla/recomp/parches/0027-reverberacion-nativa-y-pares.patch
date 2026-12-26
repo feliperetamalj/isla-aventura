@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# isla-aventura · menos costo del hilo del juego: la reverberación del SDK en f32 y de a 4 muestras (el recompilador pone el gancho que dice game.toml), los pares de flotantes se guardan de una vez y el FIFO se atiende primero. Mismos bits. Cambia el traductor y cpu.h: hay que volver a traducir y compilar todo (isla-iphone).
+# isla-aventura · menos costo del hilo del juego: la reverberación del SDK en f32 (el recompilador pone el gancho que dice game.toml), los pares de flotantes se guardan de una vez y el FIFO se atiende primero. Mismos bits. Cambia el traductor y cpu.h: hay que volver a traducir y compilar todo (isla-iphone).
 --- a/recompiler/recomp.py
 +++ b/recompiler/recomp.py
 @@ -182,7 +182,7 @@
@@ -74,16 +74,6 @@
      src/audio/dsp_roms.cpp
      src/ios/ios.cpp
      src/ios/ipc.cpp
-@@ -71,6 +72,9 @@
-     WP_DSP_IROM_PATH="${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_rom.bin"
-     WP_DSP_COEF_PATH="${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_coef.bin")
- set_source_files_properties(src/audio/dsp_roms.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_rom.bin;${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_coef.bin")
-+if(EMSCRIPTEN)
-+    set_source_files_properties(src/audio/axfx.cpp PROPERTIES COMPILE_OPTIONS -msimd128)
-+endif()
- target_link_libraries(wp_engine PUBLIC wp_dolphin_dsp)
- if(WIN32)
-     target_link_libraries(wp_engine PUBLIC gdi32 user32 d3d11 d3dcompiler dxgi ole32 windowscodecs dwmapi ws2_32 bcrypt)
 --- a/engine/include/wp/hle.h
 +++ b/engine/include/wp/hle.h
 @@ -8,4 +8,6 @@
@@ -254,67 +244,37 @@
          std::memcpy(host(address), &value, sizeof value);
 --- /dev/null
 +++ b/engine/src/audio/axfx.cpp
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,162 @@
 +// AXFX (SDK): la reverberación HI del juego, la función más pesada del código traducido. Son 96 muestras por canal cada 3 ms con una
 +// línea de retardo por paso; traducida instrucción por instrucción relee punteros, índices y coeficientes en cada muestra. Aquí van los
-+// mismos pasos en f32 (el mismo redondeo que fmuls/fadds), un canal a la vez y de a 4 muestras.
++// mismos pasos en f32 (el mismo redondeo que fmuls/fadds), un canal a la vez. Con SIMD ganaba solo 1 % más y exigía Safari 16.4.
 +#include "wp/hle.h"
 +
 +#include <algorithm>
 +#include <bit>
-+#include <type_traits>
 +
 +namespace wp {
 +namespace {
 +
-+using F4 = float __attribute__((vector_size(16)));
-+using U4 = uint32_t __attribute__((vector_size(16)));
-+using I4 = int32_t __attribute__((vector_size(16)));
-+template <class F> using Bits = std::conditional_t<sizeof(F) == 16, U4, uint32_t>;
-+
-+template <class U> inline U swap(U v) {
-+    return (v << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
-+}
-+template <class U> inline U load(const uint8_t* p) {
-+    U v;
++inline uint32_t load(const uint8_t* p) {
++    uint32_t v;
 +    std::memcpy(&v, p, sizeof v);
-+    return swap(v);
++    return __builtin_bswap32(v);
 +}
-+template <class F> inline F load_float(const uint8_t* p) {
-+    return std::bit_cast<F>(load<Bits<F>>(p));
++inline float load_float(const uint8_t* p) {
++    return std::bit_cast<float>(load(p));
 +}
-+// Como wrf32: los dos signos del NaN por omisión se guardan igual (guest_float_bits).
-+template <class F> inline void store(uint8_t* p, F v) {
-+    Bits<F> bits = std::bit_cast<Bits<F>>(v);
-+    if constexpr (sizeof(F) == 16) {
-+        bits &= ~(static_cast<U4>((bits & 0x7FFFFFFFu) == 0x7FC00000u) & 0x80000000u);
-+    } else {
-+        bits = guest_float_bits(bits);
-+    }
-+    bits = swap(bits);
-+    std::memcpy(p, &bits, sizeof bits);
++inline void store(uint8_t* p, uint32_t v) {
++    v = __builtin_bswap32(v);
++    std::memcpy(p, &v, sizeof v);
 +}
-+template <class F> inline F to_float(Bits<F> v) {
-+    if constexpr (sizeof(F) == 16) {
-+        return __builtin_convertvector(static_cast<I4>(v), F4);
-+    } else {
-+        return static_cast<float>(static_cast<int32_t>(v));
-+    }
++// Como wrf32: los dos signos del NaN por omisión se guardan igual.
++inline void store_float(uint8_t* p, float v) {
++    store(p, guest_float_bits(std::bit_cast<uint32_t>(v)));
 +}
 +// fctiwz: satura, y un NaN da el mínimo.
-+template <class F> inline void store_int(uint8_t* p, F v) {
-+    Bits<F> bits;
-+    if constexpr (sizeof(F) == 16) {
-+#ifdef __wasm_simd128__
-+        bits = static_cast<U4>(__builtin_wasm_trunc_saturate_s_i32x4_f32x4(v)) | (static_cast<U4>(v != v) & 0x80000000u);
-+#else
-+        for (int i = 0; i < 4; i++) bits[i] = static_cast<uint32_t>(fpr_bits(convert_to_int(v[i], true)));
-+#endif
-+    } else {
-+        bits = static_cast<uint32_t>(fpr_bits(convert_to_int(v, true)));
-+    }
-+    bits = swap(bits);
-+    std::memcpy(p, &bits, sizeof bits);
++inline void store_int(uint8_t* p, float v) {
++    store(p, static_cast<uint32_t>(fpr_bits(convert_to_int(v, true))));
 +}
 +
 +// Deja lista para escribir directo cada página del tramo (el registro del retroceso); false si no es RAM.
@@ -382,47 +342,35 @@
 +            for (uint32_t i = 0; i < 2; i++) all[i] = host(line(0x98 + 8 * k + 4 * i, 0xB0 + 4 * i));
 +            float low = rdf32(state + 0xFC + 4 * k);
 +
-+            const auto step = [&]<class F>(uint32_t n, F) __attribute__((always_inline)) {
++            for (uint32_t n = 0; n < count; n++) {
 +                const uint32_t at = 4 * n;
-+                Bits<F> sample = load<Bits<F>>(in + at);
-+                if (in2 != nullptr) sample += load<Bits<F>>(in2 + at);
-+                F x = to_float<F>(sample);
-+                const F first = load_float<F>(tap0 + at) * t[0] + load_float<F>(tap1 + at) * t[1];
-+                const F dry = load_float<F>(early + at) * t[2] + first;
-+                store(early + at, x);
++                uint32_t sample = load(in + at);
++                if (in2 != nullptr) sample += load(in2 + at);
++                float x = static_cast<float>(static_cast<int32_t>(sample));
++                const float first = load_float(tap0 + at) * t[0] + load_float(tap1 + at) * t[1];
++                const float dry = load_float(early + at) * t[2] + first;
++                store_float(early + at, x);
 +                if (pre != nullptr) {
-+                    const F delayed = load_float<F>(pre + at);
-+                    store(pre + at, x);
++                    const float delayed = load_float(pre + at);
++                    store_float(pre + at, x);
 +                    x = delayed;
 +                }
-+                F sum = zero - F{};
++                float sum = zero;
 +                for (uint32_t i = 0; i < 3; i++) {
-+                    const F old = load_float<F>(comb[i] + at);
++                    const float old = load_float(comb[i] + at);
 +                    sum = sum + old;
-+                    store(comb[i] + at, x + old * g[i]);
++                    store_float(comb[i] + at, x + old * g[i]);
 +                }
-+                const auto diffuse = [&](uint8_t* p, F v) __attribute__((always_inline)) {
-+                    const F old = load_float<F>(p + at);
++                const auto diffuse = [&](uint8_t* p, float v) __attribute__((always_inline)) {
++                    const float old = load_float(p + at);
 +                    v = v + old * allpass;
-+                    store(p + at, v);
++                    store_float(p + at, v);
 +                    return old - v * allpass;
 +                };
-+                F v = diffuse(all[1], diffuse(all[0], sum)) * keep;
-+                if constexpr (sizeof(F) == 16) {
-+                    for (int i = 0; i < 4; i++) v[i] = low = v[i] + damp * low;
-+                } else {
-+                    v = low = v + damp * low;
-+                }
-+                v = diffuse(last, v) * wet + dry;
-+                std::memcpy(out[k] + n, &v, sizeof v);
-+            };
-+            uint32_t n = 0;
-+            // De a 4, salvo que lo recién escrito se vuelva a leer antes de 4 muestras.
-+            if (static_cast<uintptr_t>(early - tap0) - 1 >= 12 && static_cast<uintptr_t>(early - tap1) - 1 >= 12) {
-+                for (; n + 4 <= count; n += 4) step(n, F4{});
++                low = diffuse(all[1], diffuse(all[0], sum)) * keep + damp * low;
++                out[k][n] = diffuse(last, low) * wet + dry;
 +            }
-+            for (; n < count; n++) step(n, 0.0f);
-+            store(host(state + 0xFC + 4 * k), low);
++            store_float(host(state + 0xFC + 4 * k), low);
 +        }
 +
 +        uint8_t *to[3], *to2[3];
@@ -430,19 +378,14 @@
 +            to[k] = host(rd32(frame + 0x2C + 4 * k));
 +            to2[k] = extra_out != 0 ? host(c.r[k == 0 ? 3 : 4 + k]) : nullptr;
 +        }
-+        const auto mix = [&]<class F>(uint32_t n, F a, F b, F d) __attribute__((always_inline)) {
-+            std::memcpy(&a, out[0] + n, sizeof a);
-+            std::memcpy(&b, out[1] + n, sizeof b);
-+            std::memcpy(&d, out[2] + n, sizeof d);
-+            const F mixed[3] = {a + (b + d) * cross, b + (a + d) * cross, d + (a + b) * cross};
++        for (uint32_t n = 0; n < count; n++) {
++            const float a = out[0][n], b = out[1][n], d = out[2][n];
++            const float mixed[3] = {a + (b + d) * cross, b + (a + d) * cross, d + (a + b) * cross};
 +            for (uint32_t k = 0; k < 3; k++) {
 +                store_int(to[k] + 4 * n, mixed[k] * gain);
 +                if (extra_out != 0) store_int(to2[k] + 4 * n, mixed[k] * extra_gain);
 +            }
-+        };
-+        uint32_t n = 0;
-+        for (; n + 4 <= count; n += 4) mix(n, F4{}, F4{}, F4{});
-+        for (; n < count; n++) mix(n, 0.0f, 0.0f, 0.0f);
++        }
 +
 +        const auto advance = [&](uint32_t index, uint32_t top) {
 +            const uint32_t i = rd32(state + index) + count;

@@ -247,7 +247,7 @@ Contra la v5.2b sin parche (los dos con TL=0), equipo compartido:
   se comparan: las dos corridas tuvieron carga distinta y en el plan B `wp_cuadro` no incluye el dibujo.
 - TL=1 (T&L en la GPU) da huellas iguales pero cambia píxeles en 31/34 capturas (peor 0,15 % de los píxeles, 0,002 % > 8/255) y en la RTX
   casi no gana sobre TL=0. Solo valdría la pena si el iPhone muestra lo contrario.
-- El plan B también usa el segundo trabajador (`WP_GX_REMOTO=1`): `dibujante.js` analiza y graba, y la página ejecuta lo grabado. WebKit de Linux, tablero: ~50 → ~20 ms por cuadro del juego, misma imagen y memoria.
+- El plan B también usa el segundo trabajador (`WP_GX_REMOTO=1`): `dibujante.js` analiza y graba, y la página ejecuta lo grabado. WebKit de Linux, tablero: de 37–54 a 20 ms por cuadro del juego (carga 6–10), misma imagen y memoria.
 - Trampa del plan B (`gl-remoto.js`): al cambiar de VAO, Emscripten pregunta el búfer de índices, el grabador contesta 0 y los índices se
   toman como memoria del cliente. Por eso el parche los vuelve a enlazar tras cada cambio de VAO. Las pruebas de WebKit con
   `ISLA_DIBUJAR=0` no ven este tipo de fallo.
@@ -334,6 +334,28 @@ parche 9.
 - **Con D=2 las huellas se separan de D=0 desde el cuadro 600** en este build: restaurar en cada cuadro no deja el mismo estado
   (sospecha: la generación de la NAND, parche 9). Tras el tablero el juego sigue otro camino y esos tramos no valen. Repetir con la
   v5 (parche 9) y comprobar huellas iguales.
+
+## Red del disco
+El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
+- **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.
+- **Arranque guiado** (clave `arranque`): todo lo que se lee de iniciar al tablero, en orden y con el cuadro que lo lee. Se pide antes de bajar el motor, con 4 MB en vuelo como máximo; cada cuadro espera lo suyo en vez de detener el juego. En local los cuadros tapados corren seguidos en vez de a 60 por segundo; en línea, no.
+- Sin la clave, o con un código que no la conoce, todo sigue como antes: lista y código se pueden instalar en cualquier orden.
+- **Al cambiar la v5.x o lo que se lee al arrancar**, rehacer el registro con `ISLA_LISTA=<salida>` en `scripts/e2e-isla-recomp.mjs` y pasarlo a `precarga.py --arranque` (o `ARRANQUE=` en `empaquetar.sh`).
+
+De «Jugar» al tablero sin nada guardado, WebKit de escritorio sin imagen, HTTP/2, una corrida por caso (26-12). El estado al llegar es idéntico en cada par.
+
+| caso | antes | guiado |
+|---|---|---|
+| 80 ms, sin tope | 11,2 s | 4,1 s |
+| 80 ms, 50 Mbps | 14,9 s | 9,4 s |
+| 80 ms, 20 Mbps | 31,5 s | 19,3 s |
+| 80 ms, 8 Mbps | 69,3 s | 45,2 s |
+| 80 ms, partida guardada | 9,7 s | 4,1 s |
+| 80 ms, 4 personas | 10,3 s | 4,5 s |
+| 80 ms, un minijuego suelto (441 / 100) | 9,8 / 9,2 s | 3,7 / 3,6 s |
+| 80 ms, Chrome | 11,1 s | 5,7 s |
+
+Lecturas con el juego detenido: de 10–16 a 0. Bajados hasta el tablero: de 84,9 a 65,7 MB. Con 8 Mbps el motor avisaba a los ~60 s, justo en el plazo de `play.js`; ahora, a los ~10 s.
 
 ## Pendiente
 - Felipe: Isla en el iPhone 17 Pro Max con `?fps=1` tras publicar el arreglo del dibujo (`webgl-rapido.js` + `WP_GPU_TL=0`).
