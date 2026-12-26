@@ -16,10 +16,12 @@
 # El sonido (wp_sound.brsar, 59 MB) se lee por grupos: el registro no dice de dónde, pero el par (cabecera, datos) es único en la tabla de grupos
 # del archivo. Con --disco cada grupo entra a la lista como los trozos de 1 MB que toca: «ruta#n».
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
+# El tablero lleva toda su carpeta y cada minijuego su video, miniatura y controles, salgan o no en los registros (con --manifiesto): lo que faltaba se
+# leía síncrono a mitad de la partida. --tarde: lecturas síncronas vistas en salas de verdad (206 en el registro del servidor), una por línea: «<rel> <ruta>».
 # --arranque: la primera partida, de iniciar al tablero. El registro (scripts/e2e-isla-recomp.mjs con ISLA_LISTA) trae las lecturas y «cuadro n» al
 # terminar cada uno; sale la clave «arranque»: las rutas en orden y, tras cada tanda, el cuadro que la lee (0 = al iniciar). El último número es el
 # cuadro que lee el REL del tablero: de ahí en adelante sirve la lista de mr001.
-# Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] ~/isla-recomp-build/corridas/*/game.log > precarga.json
+# Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] [--tarde <lista>] [--arranque <registro>] ~/isla-recomp-build/corridas/*/game.log > precarga.json
 import argparse, json, os, re, struct
 
 MOD = re.compile(r'\bmodule\s+loaded modules: (\S+)')
@@ -28,6 +30,7 @@ REL = re.compile(r'files/rel/(inst|m[gr]\d+)\.rel\.lz$')
 INST, TABLERO = 'files/rel/inst.rel.lz', 'files/rel/mr001.rel.lz'
 LEE = re.compile(r'\bdisc\s+read (\d+) bytes from \S*?/(files/\S+?|sys/\S+?)(?: \(missing\))? in ')
 
+IDIOMA = 'locale/sp_US'
 BRSAR, TROZO, LECTURA = 'files/sound/wp_sound.brsar', 1 << 20, 1 << 19
 
 def grupos(archivo):
@@ -53,6 +56,11 @@ def comunes(cargas, minimo):
             orden[ruta] = min(orden.get(ruta, i), i)
     return sorted((r for r in cuenta if cuenta[r] >= minimo * len(cargas)), key=lambda r: orden[r])
 
+def de_instrucciones(rel, validas):
+    """video, controles y miniatura de un minijuego: los del idioma si existen, si no los comunes"""
+    for r in (f'inst/thumbnail/{rel}.mv', f'layout/inst/{rel}.arc.lz', f'layout/inst/thumbnail/{rel}.brtex.lz'):
+        yield from [x for x in (f'files/{IDIOMA}/{r}', f'files/{r}') if x in validas][:1]
+
 def arranque(lineas):
     salida, vistas, tanda, cuadro = [], set(), [], 0
     for linea in filter(None, lineas):
@@ -76,7 +84,9 @@ def main():
     a.add_argument('--tope', type=int, default=4 << 20, help='bytes: lo más grande (wp_sound.brsar) se lee a trozos y no se precarga; trabajador.js pone el mismo tope')
     a.add_argument('--disco', help='carpeta del disco: los grupos del sonido, y el tope si el manifiesto no trae tamaños')
     a.add_argument('--arranque', help='registro de ISLA_LISTA: agrega la clave «arranque»')
+    a.add_argument('--tarde', help='registro de lecturas síncronas vistas en salas: «<rel> <ruta>» por línea')
     o = a.parse_args()
+    tarde = [l.split() for l in open(o.tarde)] if o.tarde else []
     validas = None
     if o.manifiesto:
         m = json.load(open(o.manifiesto))
@@ -144,9 +154,13 @@ def main():
             elegidas += [r for r in posiciones if r not in elegidas]
             de_inst = comunes(cargas.get('inst', []), o.minimo)
             propias = [r for r in comunes(instrucciones.get(rel, []), o.minimo) if r not in de_inst]
+            propias += [r for r in de_instrucciones(rel, validas or ()) if r not in propias]
             elegidas = propias + [r for r in elegidas if r not in propias]   # se leen primero
         if rel == 'mr001' and vueltas:
             elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
+        if rel == 'mr001':
+            elegidas += sorted(r for r in validas or () if r.startswith(f'files/{rel}/') and r not in elegidas)
+        elegidas += [r for k, r in tarde if k == rel and r not in elegidas]
         if elegidas:
             salida[rel] = elegidas
     if o.arranque:

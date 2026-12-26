@@ -140,3 +140,37 @@ test('el código de la escena que viene se pide junto con su lista, y leerlo no 
   assert.equal(n, 30); assert.deepEqual(d.slice(1, 31), bytes.slice(MB - 20)); assert.equal(d[31], 0);
   assert.equal(leer(D, 4, MB + 10)[0], 0);
 });
+
+test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro espera lo suyo y no se detiene en ninguna lectura', async (t) => {
+  const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, enCurso = [], pedidas = [];
+  t.after(() => Object.assign(globalThis, antes));
+  globalThis.XMLHttpRequest = class { open(_, url) { assert.fail(`detuvo el juego por ${url}`); } };
+  globalThis.fetch = (url) => { pedidas.push(url.split('/').at(-1)); return new Promise((ok) => enCurso.push(() => ok({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))); };
+  const llega = async (n) => { enCurso.splice(0, n).forEach((f) => f()); await new Promise((ok) => setTimeout(ok, 5)); };
+  const discos = globalThis.discos = {}, T = 'files/rel/mr001.rel.lz', corridos = globalThis.corridos = [];
+  globalThis.elegido = 0;
+  const base = `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => (corridos.push('iniciar'), 0), _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_audio_leer: () => 0,
+      _wp_arranque() {}, _wp_arranque_estado: () => 1, _wp_cuadro: () => corridos.push('cuadro'),
+      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //g`)}/`;
+  const listo = globalThis.onmessage({ data: { id: 11, tipo: 'iniciar', disco: '', rels: ['boot', 'mr001'], arranque: pedido, base, lista: { 'sys/a': 4, 'files/b': 4, 'files/nadie': 4, [T]: 4, 'files/c': 4 },
+    precargas: { arranque: ['sys/a', 0, 'files/b', 'rel/boot', 2, 3], mr001: [T, 'files/c'], mg100: ['files/nadie'] } } });
+  await llega(0);
+  assert.deepEqual(pedidas, ['a', 'b', 'boot.wasm', 'mr001.wasm', 'mr001.rel.lz', 'c']);
+  assert.deepEqual(corridos, []);   // falta sys/
+  await llega(1); await listo;
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error); assert.equal(r.arranque, true);
+  const cuadro = () => globalThis.onmessage({ data: { id: 12, tipo: 'cuadro' } });
+  globalThis.elegido = 100; await cuadro();   // el menú que pasa tapado: no se pide la lista de nadie
+  const segundo = cuadro(); await llega(1);
+  assert.deepEqual(corridos, ['iniciar', 'cuadro']);   // el código de boot también se lee en el cuadro 2
+  await llega(1); await segundo;
+  const tercero = cuadro(); await llega(2);
+  assert.equal(corridos.length, 3);
+  await llega(9); await tercero;
+  assert.equal(corridos.length, 4);
+  for (const f of ['sys/a', 'files/b', T, 'files/c']) assert.equal(discos[f].getter(0).length, 4);
+  assert.equal(pedidas.length, 6);
+  globalThis.elegido = 101; await cuadro(); globalThis.elegido = 100; await cuadro();   // en el tablero, las listas de siempre
+  assert.equal(pedidas.at(-1), 'nadie');
+});

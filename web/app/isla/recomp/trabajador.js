@@ -112,7 +112,7 @@ const delDisco = new Map();   // ruta del disco → { c, url, tamano }
 const listos = new Map();     // dirección del trozo → bytes traídos antes de que el juego los pidiera
 let listosBytes = 0;
 let topeListos = 48 << 20;    // el arranque pide ~46 MB de una vez; desde el primer minijuego, 32
-const pidiendo = new Set();
+const pidiendo = new Map();   // dirección → número de pedido, en orden
 // Chrome atiende de a uno los pedidos a una misma dirección: cada trozo lleva la suya, o los de un archivo grande llegan en fila
 const direccion = (a, n) => (a.tamano > TROZO ? `${a.url}?${n}` : a.url);
 function guardar(clave, b) {
@@ -124,31 +124,60 @@ function guardar(clave, b) {
     listosBytes -= v.length;
   }
 }
-function traerAntes(url, rango, dejar) {
+function traerAntes(url, rango, dejar, bytes) {
   if (listos.has(url) || pidiendo.has(url)) return;
-  pidiendo.add(url);
-  fetch(url, { credentials: 'same-origin', ...(rango && { headers: { Range: rango } }) })
-    .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b) dejar(new Uint8Array(b)); })
-    .catch(() => {}).finally(() => pidiendo.delete(url));
+  pidiendo.set(url, ++serie);
+  porPedir.push({ url, rango, dejar, bytes });
+  despachar();
+}
+// En el arranque se pide en orden y con pocos MB en vuelo: todo a la vez se reparte la red y lo que el juego lee primero llega al final
+const EN_VUELO = 4 << 20, porPedir = [];
+let serie = 0, enVuelo = 0, alLlegar = () => {};
+function despachar() {
+  while (porPedir.length && (!guiado || enVuelo < EN_VUELO)) {
+    const { url, rango, dejar, bytes } = porPedir.shift();
+    enVuelo += bytes;
+    fetch(url, { credentials: 'same-origin', ...(rango && { headers: { Range: rango } }) })
+      .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b) dejar(new Uint8Array(b)); })
+      .catch(() => {}).finally(() => { pidiendo.delete(url); enVuelo -= bytes; despachar(); alLlegar(); });
+  }
+}
+// Arranque directo con la clave «arranque» de precarga.json: lo que se lee hasta la escena pedida, en orden; un número n dice que lo anterior se
+// lee en el cuadro n (0 = al iniciar), y el último es el cuadro en que se lee esa escena. Son cuadros tapados y sin sonido: cada uno espera lo suyo
+// en vez de leerlo de a uno con el juego detenido. Hasta que se lee el REL de la escena pedida, `guiado` reemplaza las listas por REL.
+let guiado = null, cuadroArranque = 0;   // el REL de la escena pedida
+const etapas = [];   // { en: cuadro, hasta: último número de pedido que ese cuadro lee }
+function pedirArranque(rels) {
+  for (const e of precarga.arranque) {
+    if (typeof e === 'number') etapas.push({ en: e, hasta: serie });
+    else if (e.startsWith('rel/')) pedirModulo(e.slice(4));
+    else precargarUno(e);
+  }
+  for (const rel of rels) { pedirModulo(rel); precargar(rel); }
+  if (etapas.length) etapas.at(-1).hasta = serie;
+}
+async function esperarLoSuyo(cuadro) {
+  for (; etapas[0]?.en <= cuadro; etapas.shift()) {
+    while (pidiendo.values().next().value <= etapas[0].hasta) await new Promise((r) => { alLlegar = r; });
+  }
 }
 function pedir(a, n) {
   const url = direccion(a, n), desde = n * TROZO, hasta = Math.min(desde + TROZO, a.tamano);
-  if (!a.c.chunks[n]) traerAntes(url, a.tamano > TROZO && `bytes=${desde}-${hasta - 1}`, (b) => { if (b.length === hasta - desde && !a.c.chunks[n]) guardar(url, b); });
+  if (!a.c.chunks[n]) traerAntes(url, a.tamano > TROZO && `bytes=${desde}-${hasta - 1}`, (b) => { if (b.length === hasta - desde && !a.c.chunks[n]) guardar(url, b); }, hasta - desde);
 }
 function pedirModulo(rel) {
   const m = modulos.get(rel);
-  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; });
+  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; }, TROZO);
 }
-function precargar(rel) {
-  for (const entrada of precarga?.[rel] ?? []) {
-    const [ruta, solo] = entrada.split('#'), a = delDisco.get(ruta);
-    if (!a || (!solo && a.tamano > 4 * TROZO)) continue;
-    for (let n = +(solo ?? 0); n * TROZO < a.tamano; n++) {
-      const clave = direccion(a, n), b = listos.get(clave) ?? a.c.chunks[n];   // la caché acotada puede soltarlo antes de que la escena lo lea
-      if (b) { sacar(clave); guardar(clave, b); }   // queda como lo más nuevo: lo de otra escena sale antes
-      else pedir(a, n);
-      if (solo) break;
-    }
+const precargar = (rel) => precarga?.[rel]?.forEach(precargarUno);
+function precargarUno(entrada) {
+  const [ruta, solo] = entrada.split('#'), a = delDisco.get(ruta);
+  if (!a || (!solo && a.tamano > 4 * TROZO)) return;
+  for (let n = +(solo ?? 0); n * TROZO < a.tamano; n++) {
+    const clave = direccion(a, n), b = listos.get(clave) ?? a.c.chunks[n];   // la caché acotada puede soltarlo antes de que la escena lo lea
+    if (b) { sacar(clave); guardar(clave, b); }   // queda como lo más nuevo: lo de otra escena sale antes
+    else pedir(a, n);
+    if (solo) break;
   }
 }
 // el tablero elige el minijuego ~20 cuadros antes de leer sus instrucciones (escena.js, 0x80235d8c): su lista se pide ahí, no al cargarse su REL
@@ -157,6 +186,7 @@ function adelantar() {
   const mg = M._wp_leer ? M._wp_leer(0x80235d8c, 4) >>> 0 : 0;
   if (mg === mgElegido) return;
   mgElegido = mg;
+  if (guiado) return;   // el menú que pasa tapado deja uno cualquiera
   topeListos = 32 << 20;
   precargar(`mg${mg}`);
   pedirModulo('inst');   // sus instrucciones vienen antes
@@ -190,7 +220,7 @@ function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
   };
   if (entero) {   // el largo sale del mismo GET que trae los bytes
     const rel = ruta.split('/').pop().replace('.wasm', '');
-    modulos.set(rel, { url });
+    if (!modulos.has(rel)) modulos.set(rel, { url });   // el arranque guiado ya pudo traerlo
     c.cacheLength = function () {
       let primero = modulos.get(rel)?.bytes ?? traer(url);
       modulos.delete(rel);
@@ -202,7 +232,8 @@ function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
     const a = { c, url, tamano }, musica = tamano > TROZO && ruta.startsWith('disc/files/sound/stream/');
     const rel = /^disc\/files\/rel\/(\w+)\.rel\.lz$/.exec(ruta)?.[1];
     c.setDataGetter((n) => {
-      if (rel && n === 0) precargar(rel);   // empieza su escena
+      if (rel && rel === guiado) { guiado = null; etapas.length = 0; despachar(); }
+      if (rel && n === 0 && !guiado) precargar(rel);   // empieza su escena
       // la música suena mientras se juega y vuelve a empezar: el trozo que sigue se pide con este, o su lectura detiene el juego y corta el sonido
       if (musica) pedir(a, (n + 1) % Math.ceil(tamano / TROZO));
       return (c.chunks[n] ??= tomar(direccion(a, n)) || traer(direccion(a, n), n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1));
@@ -297,6 +328,13 @@ const acciones = {
     }
     env = { ...env, WP_GX_REMOTO: remoto ? '1' : '0' };
     if (remoto) { crearDibujante(); canvas = null; }
+    const destino = arranque && (arranque.mg ? ['inst', `mg${arranque.mg}`] : ['mr001']);
+    if (destino && precarga?.arranque && !Array.isArray(lista)) {   // antes que el motor: baja mientras él se baja y se compila
+      guiado = destino.at(-1);
+      for (const [ruta, tamano] of Object.entries(lista)) delDisco.set(ruta, { c: { chunks: [] }, url: disco + ruta, tamano });
+      for (const nombre of rels) modulos.set(nombre, { url: `${base}rel/${nombre}.wasm` });
+      pedirArranque(destino);
+    }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
@@ -306,6 +344,7 @@ const acciones = {
     for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true });
     if (sesion) perezoso('sesion.wpin', sesion);
     M.FS.mkdir('/nand');
+    await esperarLoSuyo(0);
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);
     if (r) throw new Error(`wp_iniciar: ${r}`);
     // antes del primer cuadro: el juego abre estos archivos recién al leerlos
@@ -319,10 +358,9 @@ const acciones = {
     // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
     arranqueEstado = arranque ? -1 : null;
     const directo = !!arranque;
-    if (directo) {   // la pantalla de carga y el menú pasan antes de la escena pedida
-      const destino = arranque.mg ? `mg${arranque.mg}` : 'mr001';
-      for (const rel of ['loading', destino]) precargar(rel);
-      for (const rel of ['menu', destino]) pedirModulo(rel);
+    if (directo && !guiado) {   // la pantalla de carga y el menú pasan antes de la escena pedida
+      for (const rel of ['loading', destino.at(-1)]) precargar(rel);
+      for (const rel of ['menu', destino.at(-1)]) pedirModulo(rel);
     }
     silenciarHastaTablero = directo;
     if (directo) {
@@ -339,6 +377,7 @@ const acciones = {
     return { arranque: directo };
   },
   async cuadro({ entradas, aceles, dibujar, captura, saltar = false }) {
+    if (etapas.length) await esperarLoSuyo(++cuadroArranque);
     const fijarEntradas = () => { for (let a = 0; a < 4; a++) {
       if (entradas?.[a]) {
         M.HEAPU8.set(entradas[a], entradaPtr + MUESTRA * a);

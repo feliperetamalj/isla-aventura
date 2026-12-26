@@ -338,6 +338,8 @@ parche 9.
 ## Red del disco
 El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
 - **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.
+- **Lo que los registros no traen**: el tablero lleva toda su carpeta y cada minijuego su video, sus controles y su miniatura, tomados del manifiesto. Lo demás que se lea tarde en una sala
+  (un 206 en el registro del servidor) se agrega con `--tarde <lista>`.
 - **Arranque guiado** (clave `arranque`): todo lo que se lee de iniciar al tablero, en orden y con el cuadro que lo lee. Se pide antes de bajar el motor, con 4 MB en vuelo como máximo; cada cuadro espera lo suyo en vez de detener el juego. En local los cuadros tapados corren seguidos en vez de a 60 por segundo; en línea, no.
 - Sin la clave, o con un código que no la conoce, todo sigue como antes: lista y código se pueden instalar en cualquier orden.
 - **Al cambiar la v5.x o lo que se lee al arrancar**, rehacer el registro con `ISLA_LISTA=<salida>` en `scripts/e2e-isla-recomp.mjs` y pasarlo a `precarga.py --arranque` (o `ARRANQUE=` en `empaquetar.sh`).

@@ -262,6 +262,8 @@ export function renderIslaPlay(app, params = {}) {
   // el motor del juego corre en un trabajador: cuadro() devuelve una promesa. Un solo cuadro en vuelo; el tiempo que pasa se acumula y se recupera de a pasos fijos
   // en pausa o con «Gira el celular» encima no se avanza; en línea el tiempo es el del servidor: el menú no detiene la partida
   const detenido = () => (!!pausa || !girar.hidden) && !enLinea;
+  // hasta el tablero nadie ve ni oye el juego: en local esos cuadros corren seguidos, sin esperar la hora (en línea los marca la red)
+  const deLargo = () => tapada && !enLinea && !entroAlJuego;
   let tAntes = null;
   const tick = async (t) => {
     raf = requestAnimationFrame(tick);
@@ -275,7 +277,7 @@ export function renderIslaPlay(app, params = {}) {
     reloj.empezar();
     let corridos = 0;
     try {
-      while (isla && !detenido() && !destroyed && reloj.tomar()) {
+      while (isla && !detenido() && !destroyed && (deLargo() || reloj.tomar())) {
         if (fps && ++corridos === 2) R.recup++;
         const ahora = performance.now();   // la hora de ESTE cuadro (la `t` del rAF puede ser vieja tras esperar cuadros anteriores)
         for (let c = 0; c < 4; c++) {   // canal c del juego ← asiento orden[c]

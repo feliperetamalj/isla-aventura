@@ -32,7 +32,7 @@ Object.assign(globalThis, { document: doc, Node: Nodo, Element: Nodo, HTMLElemen
 globalThis.OffscreenCanvas = class {};
 let trabajadores = [];
 globalThis.Worker = class { vivo = true; eventos = []; pedidos = []; constructor() { trabajadores.push(this); }
-  postMessage(d) { this.pedidos.push(d); setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: /^(red\.|cuadro)/.test(d.tipo) ? this.eventos.splice(0) : [] } }); }); }
+  postMessage(d) { this.pedidos.push(d); setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, arranque: !!d.arranque, salida: [], eventos: /^(red\.|cuadro)/.test(d.tipo) ? this.eventos.splice(0) : [] } }); }); }
   terminate() { this.vivo = false; } };
 const conJuego = (llega) => { globalThis.fetch = async () => { if (!llega) await new Promise(() => {}); return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }; }; };
 conJuego(true);
@@ -126,6 +126,20 @@ for (const [mg, llegada, destino] of [[441, 'inst', 'islaMinijuegos'], [undefine
   assert.deepEqual(p.idas, [], 'antes de llegar es el paso por el menú');
   await escena(llegada); await escena('menu');
   assert.deepEqual(p.idas.map((x) => x[0]), [destino]);
+  p.vista.destroy();
+});
+
+test('en local, los cuadros tapados corren seguidos y desde el tablero van a su hora', async () => {
+  conJuego(true);
+  const p = abrir({ enLinea: false });
+  await jugando(p);
+  const t = trabajadores.find((x) => x.pedidos.some((d) => d.arranque)), van = () => t.pedidos.filter((d) => d.tipo === 'cuadro').length;
+  cuadro(performance.now());   // un solo refresco de la pantalla
+  await hasta(() => van() > 50);
+  t.eventos.push({ tipo: 'escena', escena: 'mr001', mg: null, roles: null });
+  await hasta(() => !t.eventos.length); await new Promise((r) => setTimeout(r, 20));
+  const n = van(); await new Promise((r) => setTimeout(r, 50));
+  assert.equal(van(), n);
   p.vista.destroy();
 });
 
