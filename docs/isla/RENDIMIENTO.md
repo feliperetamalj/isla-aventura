@@ -335,6 +335,23 @@ parche 9.
   (sospecha: la generación de la NAND, parche 9). Tras el tablero el juego sigue otro camino y esos tramos no valen. Repetir con la
   v5 (parche 9) y comprobar huellas iguales.
 
+## Lo que cuesta jugar en línea, por partes (26-12, v5.12, Node del Asus, sin dibujar)
+Tres juegos en el mismo proceso, con las mismas entradas y por turnos: local, con puntos cada 2 cuadros, y con puntos volviendo 3 cuadros en cada paso.
+
+| Operación | Tablero (ms) | mg431 (ms) |
+|---|---|---|
+| Cuadro del juego, local | 10,0 | 8,7 |
+| El mismo, con el registro de páginas activo | 10,2 | 8,8 |
+| Cuadro rehecho | 9,6 | 8,5 |
+| Guardar un punto / volver a él / soltar los viejos | 0,24 / 0,79 / 0,02 | 0,26 / 0,82 / 0,02 |
+| **Huella** (cada 30 cuadros, y otra vez por cada retroceso que cruza ese cuadro) | **39,7** | **41,6** |
+| Exportar / importar el estado (p50) | 83 / 33 | 95 / 35 |
+
+- La huella leía los 88 MB de memoria dos veces, una por cada mitad del número. Volviendo 3 cuadros en cada paso son 4 huellas cada 30 cuadros: ~160 ms de cada 500.
+  Con el parche 0030 (v5.13) solo vuelve a leer las páginas escritas desde la vez anterior: **~1,2 ms** (p50). Comprobada página por página contra la memoria en dos pantallas
+  con 12 748 cuadros rehechos y cargas de estado.
+- Guardar y volver no pesan. Lo que queda es cuántos cuadros se rehacen por cada uno que se muestra: cada uno cuesta casi un cuadro entero.
+
 ## Red del disco
 El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
 - **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.

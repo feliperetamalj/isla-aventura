@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · la huella que comparan las pantallas en línea se calcula por páginas: solo se vuelven a leer las escritas desde la vez anterior.
+# Antes leía los 88 MB dos veces (wp_huella(0) y wp_huella(1)): ~40 ms cada 30 cuadros, y otra vez por cada retroceso que cruzaba ese cuadro.
+--- a/engine/include/wp/determinism.h
++++ b/engine/include/wp/determinism.h
+@@ -7,5 +7,6 @@
+ void retrace(uint64_t index);
+ void note_dsp_write(uint32_t physical_offset, uint32_t size);
+ uint64_t state_hash();
++uint64_t page_hash();
+ 
+ }
+--- a/engine/src/app/wasm_api.cpp
++++ b/engine/src/app/wasm_api.cpp
+@@ -179,9 +179,9 @@
+     wp::gx::draw_remote(datos, tam);
+ }
+ 
+-// hash of MEM1 + MEM2 (the same as WP_DETERMINISM_EVERY), split in two 32-bit halves: wp_huella(0) low, wp_huella(1) high
++// hash of MEM1 + MEM2 (by pages: not the number WP_DETERMINISM_EVERY writes), split in two 32-bit halves: wp_huella(0) low, wp_huella(1) high
+ EMSCRIPTEN_KEEPALIVE uint32_t wp_huella(int alta) {
+-    uint64_t hash = wp::determinism::state_hash();
++    uint64_t hash = wp::determinism::page_hash();
+     return static_cast<uint32_t>(alta ? hash >> 32 : hash);
+ }
+ 
+--- a/engine/src/core/determinism.cpp
++++ b/engine/src/core/determinism.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "wp/log.h"
+ #include "wp/memory.h"
++#include "wp/runtime.h"
+ #include "wp/state.h"
+ #include "wp/vclock.h"
+ 
+@@ -102,6 +103,38 @@
+     return total;
+ }
+ 
++// isla: the hash two screens compare online. Same bytes as state_hash, by pages: only those written since its last call are read again
++// (the page log already knows them), so it does not stop the game ~40 ms every 30 frames, once more for every redone frame.
++uint64_t page_hash() {
++#ifdef WP_PAGE_LOG
++    static uint64_t hashes[kPageCount];
++    static uint32_t epochs[kPageCount];   // g_page_epoch when it was read; a page written later (or in that same epoch) has a stamp >= it
++    uint64_t total = 0xCBF29CE484222325ull;
++    for (uint32_t base : {0u, kMem2Base}) {
++        for (uint32_t offset = base, end = base + (base ? kMem2Size : kMem1Size); offset < end; offset += kPage) {
++            const uint32_t page = offset / kPage;
++            if (g_dsp_pages[page]) {
++                total = mix(total, 0);
++                continue;
++            }
++            if (g_page_stamp[page] >= epochs[page]) {
++                hashes[page] = hash_range(g_memory + offset, kPage);
++                epochs[page] = g_page_epoch;
++            }
++#ifdef WP_CHECK_PAGE_HASH
++            else if (hashes[page] != hash_range(g_memory + offset, kPage)) {
++                fatal_error(("page hash: page " + std::to_string(page) + " was written without the page log").c_str());
++            }
++#endif
++            total = mix(total, hashes[page]);
++        }
++    }
++    return total;
++#else
++    return state_hash();
++#endif
++}
++
+ void retrace(uint64_t index) {
+     // isla: WP_TIEMPOS=archivo escribe "retrace ns" (tiempo real entre retraces, sin el hash de abajo).
+     static FILE* tiempos = [] {
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -182,6 +182,9 @@
+         --it;
+         for (auto page = it->undo.rbegin(); page != it->undo.rend(); ++page) {
+             std::memcpy(g_memory + (static_cast<size_t>(page->first) << kPageShift), page->second, kPageSize);
++#ifdef WP_PAGE_LOG
++            g_page_stamp[page->first] = g_epoch;   // changed: page_hash reads it again
++#endif
+             if (g_tracking) {
+                 g_written.push_back(page->first);
+             }
+@@ -247,6 +250,9 @@
+         release(point);
+     }
+     g_points.clear();
++#ifdef WP_PAGE_LOG
++    std::fill(g_page_stamp, g_page_stamp + kPageCount, g_epoch);   // every page changed: page_hash reads them again
++#endif
+     load_runtime(c, runtime);
+     next_epoch();
+     if (g_tracking) {
