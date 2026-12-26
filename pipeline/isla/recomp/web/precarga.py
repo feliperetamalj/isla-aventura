@@ -11,14 +11,17 @@
 # no llegan al MINIMO de inst, y cuando empieza ya es tarde (el juego se detenía ~0,7 s con 80 ms de red, todas las rondas la primera vez). Se
 # cuentan aparte, solo en las rondas que de verdad vuelven al tablero (se lee mr001.rel), y se suman a la lista de cada minijuego.
 # Igual con lo que el tablero lee solo al volver (los dados del premio): se suma a la lista de mr001.
+# Lo que se lee entre el REL y su aviso «module» (los efectos del minijuego, todo en un cuadro) es de ese REL; y lo propio de cada minijuego en
+# las instrucciones (video, miniatura, controles) va en la lista del minijuego: con arranque directo se sabe cuál es desde el comienzo.
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
-# Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 1048576] ~/isla-recomp-build/corridas/*/game.log > precarga.json
+# Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] ~/isla-recomp-build/corridas/*/game.log > precarga.json
 import argparse, json, re
 
 MOD = re.compile(r'\bmodule\s+loaded modules: (\S+)')
 MG = re.compile(r'mg\d+$')
+REL = re.compile(r'files/rel/(inst|m[gr]\d+)\.rel\.lz$')
 INST, TABLERO = 'files/rel/inst.rel.lz', 'files/rel/mr001.rel.lz'
-LEE = re.compile(r'\bdisc\s+read \d+ bytes from \S*?/(files/\S+?|sys/\S+?)(?: \(missing\))? in ')
+LEE = re.compile(r'\bdisc\s+read (\d+) bytes from \S*?/(files/\S+?|sys/\S+?)(?: \(missing\))? in ')
 
 def comunes(cargas, minimo):
     cuenta, orden = {}, {}
@@ -34,7 +37,7 @@ def main():
     a.add_argument('--manifiesto')
     a.add_argument('--lecturas', type=int, default=400)
     a.add_argument('--minimo', type=float, default=0.5)
-    a.add_argument('--tope', type=int, default=1 << 20, help='bytes: los archivos más grandes (wp_sound.brsar, streams) se leen a trozos y no se precargan')
+    a.add_argument('--tope', type=int, default=4 << 20, help='bytes: lo más grande (wp_sound.brsar) se lee a trozos y no se precarga; trabajador.js pone el mismo tope')
     a.add_argument('--disco', help='carpeta del disco, para el tope si el manifiesto no trae tamaños')
     o = a.parse_args()
     validas = None
@@ -49,9 +52,10 @@ def main():
                 validas = {r for r in validas if os.path.getsize(os.path.join(o.disco, r)) <= o.tope}
     cargas = {}   # rel → [dict ordenado de rutas de cada carga]
     rondas = []   # lecturas desde que termina un minijuego hasta el REL siguiente al de posiciones
+    instrucciones = {}   # minijuego → [lecturas de las instrucciones que lo anteceden]
     vueltas = []  # cargas de mr001 que siguen a una de esas rondas
     for nombre in o.registros:
-        actual = rel = ronda = volvio = None
+        actual = rel = ronda = volvio = antes = None   # antes: (REL leído que aún no avisa, sus lecturas)
         with open(nombre, errors='replace') as f:
             for linea in f:
                 if (m := MOD.search(linea)):
@@ -60,21 +64,29 @@ def main():
                             rondas.append(ronda)
                         ronda = None
                     volvio = volvio or MG.match(rel or '')
-                    actual, rel = {}, m.group(1)
+                    if rel == 'inst' and MG.match(m.group(1)):
+                        instrucciones.setdefault(m.group(1), []).append(actual)
+                    rel = m.group(1)
+                    actual = antes[1] if antes and antes[0] == rel else {}
+                    antes = None
                     cargas.setdefault(rel, []).append(actual)
                     if rel == 'mr001' and volvio:
                         vueltas.append(actual)
                         volvio = None
                 elif actual is not None and (m := LEE.search(linea)):
-                    ruta = m.group(1)
+                    ruta = m.group(2)
                     if MG.match(rel) and ruta == INST:
                         ronda = {}
+                    if not antes and int(m.group(1)) >= 32 and (m := REL.match(ruta)) and m.group(1) != rel:   # menos de 32 bytes: el relleno del archivo anterior
+                        antes = (m.group(1), {})
                     if validas is not None and ruta not in validas:
                         continue
                     if ronda is not None:
                         ronda.setdefault(ruta, None)
                     if len(actual) < o.lecturas:
                         actual.setdefault(ruta, None)
+                    if antes:
+                        antes[1].setdefault(ruta, None)
         if ronda is not None and TABLERO in ronda:
             rondas.append(ronda)
     salida = {}
@@ -83,6 +95,8 @@ def main():
         elegidas = comunes(lista, o.minimo)
         if MG.match(rel):
             elegidas += [r for r in posiciones if r not in elegidas]
+            de_inst = comunes(cargas.get('inst', []), o.minimo)
+            elegidas += [r for r in comunes(instrucciones.get(rel, []), o.minimo) if r not in elegidas and r not in de_inst]
         if rel == 'mr001' and vueltas:
             elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
         if elegidas:

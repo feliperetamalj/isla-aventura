@@ -72,3 +72,23 @@ test('cada entrada a una escena precarga su lista, también lo que la caché sue
   }
   assert.deepEqual(sincronas, [B, A, A]);
 });
+
+test('la música pide el trozo que sigue mientras suena el actual, y al final vuelve a pedir el primero', async (t) => {
+  const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, sincronas = [], pedidas = [], MB = 1 << 20;
+  t.after(() => Object.assign(globalThis, antes));
+  const largo = (r) => { const [a, b] = r.slice(6).split('-'); return b - a + 1; };
+  globalThis.XMLHttpRequest = class { open() {} setRequestHeader(_, v) { this.rango = v; } send() { sincronas.push(this.rango); this.status = 206; this.response = new ArrayBuffer(largo(this.rango)); } };
+  globalThis.fetch = async (_, { headers }) => { pedidas.push(headers.Range); return { ok: true, arrayBuffer: async () => new ArrayBuffer(largo(headers.Range)) }; };
+  const discos = globalThis.discos = {}, M = 'files/sound/stream/x.brstm', O = 'files/otro';
+  await globalThis.onmessage({ data: { id: 6, tipo: 'iniciar', disco: '', rels: [], lista: { [M]: MB + 10, [O]: 4 },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //m`)}` } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  const m = discos[M], espera = () => new Promise((ok) => setTimeout(ok, 5));
+  m.getter(0); await espera();
+  assert.equal(m.getter(1).length, 10);
+  discos[O].getter(0); delete m.chunks[0]; m.getter(1); await espera();   // la caché acotada soltó el comienzo: la vuelta tampoco detiene el juego
+  assert.equal(m.getter(0).length, MB);
+  assert.deepEqual(sincronas, [`bytes=0-${MB - 1}`, 'bytes=0-3']);
+  assert.deepEqual(pedidas, [`bytes=${MB}-${MB + 9}`, `bytes=0-${MB - 1}`]);
+});
