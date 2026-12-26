@@ -7,15 +7,24 @@
 // El volumen y el silencio del sitio salen solos: shell/masterVolume.js sustituye `destination` del contexto por su bus maestro, así que
 // el nodo se conecta a `contexto.destination` y queda bajo ese control (también al ocultar la pestaña).
 
+import { crearSalidaNodos } from './salidaNodos.js';
+
 const MAX_CUADROS = 4096;
 
+// Safari (y todo navegador de iPhone) suena sin AudioWorklet: salidaNodos.js dice por qué. `?audio=worklet` o `?audio=trozos` eligen a mano
+export function sinWorklet(ua = globalThis.navigator?.userAgent ?? '', busca = globalThis.location?.search) {
+  const pide = new URLSearchParams(busca).get('audio');
+  return pide === 'trozos' || (pide !== 'worklet' && /AppleWebKit/.test(ua) && !/Chrome\//.test(ua));
+}
+
 export async function crearSalida({ contexto, destino = null, url = new URL('./mezclador.js', import.meta.url) } = {}) {
+  if (sinWorklet()) return crearSalidaNodos({ contexto, destino });
   await contexto.audioWorklet.addModule(url);
   const nodo = new AudioWorkletNode(contexto, 'isla-salida', { numberOfInputs: 0, outputChannelCount: [2] });
   nodo.connect(destino ?? contexto.destination);
   const salida = {
     nodo,
-    estado: { faltan: 0, recortes: 0, min: 0, max: 0, recibidos: 0 },   // y tras cada trozo recibido: cola (cuadros en la cola del parlante) y sonando
+    estado: { faltan: 0, recortes: 0, min: 0, max: 0, recibidos: 0, huecos: 0 },   // huecos: faltan sumados desde el comienzo; y tras cada trozo recibido: cola (cuadros en la cola del parlante) y sonando
     // pcm: Int16Array entrelazado (L, R); se copia: el que llega suele ser una vista del heap del wasm
     alimentar(pcm, cuadros, tasa) {
       const copia = pcm.slice(0, cuadros * 2);
@@ -24,7 +33,7 @@ export async function crearSalida({ contexto, destino = null, url = new URL('./m
     vaciar() { nodo.port.postMessage({ tipo: 'vaciar' }); },
     cerrar() { try { nodo.disconnect(); } catch { /* ya cerrado */ } },
   };
-  nodo.port.onmessage = (e) => { if (e.data.tipo === 'cola') salida.estado.recibidos++; if (e.data.tipo === 'estado' || e.data.tipo === 'cola') Object.assign(salida.estado, e.data); };
+  nodo.port.onmessage = (e) => { if (e.data.tipo === 'cola') salida.estado.recibidos++; else if (e.data.tipo === 'estado') salida.estado.huecos += e.data.faltan; if (e.data.tipo === 'estado' || e.data.tipo === 'cola') Object.assign(salida.estado, e.data); };
   return salida;
 }
 

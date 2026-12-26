@@ -29,8 +29,9 @@ const SONDA_SIMD = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 
 const faltaSimd = async (base) => !globalThis.WebAssembly?.validate(SONDA_SIMD)
   && fetch(`${base}necesita.json`, { credentials: 'same-origin' }).then(async (r) => r.ok && (await r.json()).includes('simd')).catch(() => false);
 // El audio del juego sale por un AudioContext del sitio (shell/masterVolume.js le pone el volumen general); hay gesto del usuario: acaba de pulsar Jugar
+// latencyHint: 30 ms para el parlante; con lo mínimo ('interactive', por omisión) Chrome cruje si el equipo está exigido (Safari no lo mira)
 // catch: si «Cancelar» lo cierra con el resume pendiente, WebKit rechaza esa promesa (InvalidStateError)
-const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)(); c.resume?.()?.catch(() => {}); return c; } catch { return null; } };
+const contextoAudio = () => { try { const c = new (globalThis.AudioContext ?? globalThis.webkitAudioContext)({ latencyHint: 0.03 }); c.resume?.()?.catch(() => {}); return c; } catch { return null; } };
 
 // Cuántos píxeles de dibujo por píxel CSS pide la pantalla al motor. Original: 640×480 (16:9 ≈ 854×480). Con tope de 2× y 1920 de ancho un iPhone Pro Max
 // apaisado pedía ~1,7 Mpíxeles (5× el original): en pantallas táctiles el tope es 1280 de ancho. `?res=1` (o 0.75, 1.5…) fuerza el factor para comparar.

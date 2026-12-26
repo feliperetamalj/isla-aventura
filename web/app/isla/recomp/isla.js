@@ -146,15 +146,15 @@ export async function crearIsla({
     // en línea (net/enlinea.js): la red corre en el trabajador (net/trabajadorRed.js); aquí suena lo de los cuadros nuevos
     async red(tipo, datos = {}) {
       const r = await llamar('red.' + tipo, datos);
-      if (salida) for (const pcm of r.pcm ?? []) salida.alimentar(pcm, pcm.length / 2, r.tasa);
+      if (salida) for (const pcm of r.pcm ?? []) estirado.cuadro([pcm], r.tasa);   // un trozo por cuadro del juego
       return r;
     },
     cerrar() { trabajador.terminate(); salida?.cerrar(); },
     // ?fps=1: sumas desde la llamada anterior + lo fijo (camino de dibujo y su motivo, búfer, GPU); null sin ?fps=1
     diag() {
       if (!diagnostico) return null;
-      // cortes: veces que el mezclador se quedó sin sonido en el último segundo; cola: lo mínimo que tuvo en cola (ms)
-      const e = salida?.estado, cola = e ? { cortes: e.faltan, cola: Math.round(e.min / 32), objetivo: e.objetivo ?? 60 } : {};
+      // cortes: veces que el mezclador se quedó sin sonido en el último segundo (huecos: desde el comienzo); cola: lo mínimo que tuvo en cola (ms); atraso: lo que hay ahora entre el juego y el parlante (ms)
+      const e = salida?.estado, cola = e ? { cortes: e.faltan, huecos: e.huecos, cola: Math.round(e.min / 32), objetivo: e.objetivo ?? 60, atraso: Math.round((e.cola ?? 0) / 32) } : {};
       const r = { ...D, ...fijo, ...cola, dibujo: gl ? 'pagina' : lienzo ? 'trabajador' : null };
       D = D0();
       return r;
