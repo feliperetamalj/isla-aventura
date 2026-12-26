@@ -1,4 +1,5 @@
 import { gzip, gzipYSube } from './gzip.js';
 
-onmessage = ({ data: { partes, url } }) => (url ? gzipYSube(partes, url).then((n) => postMessage(n)) : gzip(partes).then((b) => postMessage(b, [b])))
+// solo las partes (también Atletismo): las comprime; { partes, url }: además las manda
+onmessage = ({ data }) => (data.url ? gzipYSube(data.partes, data.url).then((n) => postMessage(n)) : gzip(data).then((b) => postMessage(b, [b])))
   .catch(() => postMessage(null));

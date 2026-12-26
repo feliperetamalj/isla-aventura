@@ -16,7 +16,7 @@ function enTrabajador(partes, url) {
     const w = new Worker(new URL('./gzip-trabajador.js', import.meta.url), { type: 'module' });
     w.onmessage = (e) => { w.terminate(); if (e.data) ok(e.data); else mal(new Error('no se pudo comprimir')); };
     w.onerror = (e) => { w.terminate(); mal(new Error(e.message || 'no se pudo comprimir')); };
-    w.postMessage({ partes, url }, partes.map((p) => p.buffer));
+    w.postMessage(url ? { partes, url } : partes, partes.map((p) => p.buffer));
   });
 }
 // sin Worker: pruebas en Node
