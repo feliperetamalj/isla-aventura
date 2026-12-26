@@ -13,15 +13,34 @@
 # Igual con lo que el tablero lee solo al volver (los dados del premio): se suma a la lista de mr001.
 # Lo que se lee entre el REL y su aviso «module» (los efectos del minijuego, todo en un cuadro) es de ese REL; y lo propio de cada minijuego en
 # las instrucciones (video, miniatura, controles) va primero en la lista del minijuego: el juego lo elige unos cuadros antes de leerlas.
+# El sonido (wp_sound.brsar, 59 MB) se lee por grupos: el registro no dice de dónde, pero el par (cabecera, datos) es único en la tabla de grupos
+# del archivo. Con --disco cada grupo entra a la lista como los trozos de 1 MB que toca: «ruta#n».
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
 # Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] ~/isla-recomp-build/corridas/*/game.log > precarga.json
-import argparse, json, re
+import argparse, json, os, re, struct
 
 MOD = re.compile(r'\bmodule\s+loaded modules: (\S+)')
 MG = re.compile(r'mg\d+$')
 REL = re.compile(r'files/rel/(inst|m[gr]\d+)\.rel\.lz$')
 INST, TABLERO = 'files/rel/inst.rel.lz', 'files/rel/mr001.rel.lz'
 LEE = re.compile(r'\bdisc\s+read (\d+) bytes from \S*?/(files/\S+?|sys/\S+?)(?: \(missing\))? in ')
+
+BRSAR, TROZO, LECTURA = 'files/sound/wp_sound.brsar', 1 << 20, 1 << 19
+
+def grupos(archivo):
+    """(bytes de la cabecera, bytes de los datos) → trozos de 1 MB del grupo"""
+    with open(archivo, 'rb') as f:
+        info, largo = struct.unpack('>II', f.read(32)[24:32])
+        f.seek(info + 8)
+        b = f.read(largo - 8)
+    u32 = lambda p: struct.unpack_from('>I', b, p)[0]
+    tabla = u32(4 * 8 + 4)
+    salida = {}
+    for k in range(u32(tabla)):
+        cab, n_cab, dat, n_dat = struct.unpack_from('>4I', b, u32(tabla + 4 + k * 8 + 4) + 16)
+        trozos = {t for p, n in ((cab, n_cab), (dat, n_dat)) if n for t in range(p // TROZO, (p + n - 1) // TROZO + 1)}
+        salida.setdefault((n_cab, n_dat), set()).update(trozos)
+    return salida
 
 def comunes(cargas, minimo):
     cuenta, orden = {}, {}
@@ -38,7 +57,7 @@ def main():
     a.add_argument('--lecturas', type=int, default=400)
     a.add_argument('--minimo', type=float, default=0.5)
     a.add_argument('--tope', type=int, default=4 << 20, help='bytes: lo más grande (wp_sound.brsar) se lee a trozos y no se precarga; trabajador.js pone el mismo tope')
-    a.add_argument('--disco', help='carpeta del disco, para el tope si el manifiesto no trae tamaños')
+    a.add_argument('--disco', help='carpeta del disco: los grupos del sonido, y el tope si el manifiesto no trae tamaños')
     o = a.parse_args()
     validas = None
     if o.manifiesto:
@@ -48,13 +67,14 @@ def main():
         else:
             validas = set(m)
             if o.disco:
-                import os
                 validas = {r for r in validas if os.path.getsize(os.path.join(o.disco, r)) <= o.tope}
+    sonido = grupos(os.path.join(o.disco, BRSAR)) if o.disco else {}
     cargas = {}   # rel → [dict ordenado de rutas de cada carga]
     rondas = []   # lecturas desde que termina un minijuego hasta el REL siguiente al de posiciones
     instrucciones = {}   # minijuego → [lecturas de las instrucciones que lo anteceden]
     vueltas = []  # cargas de mr001 que siguen a una de esas rondas
     for nombre in o.registros:
+        cabecera = datos = 0   # del grupo de sonido que se está leyendo; los datos llegan en lecturas de 512 KB
         actual = rel = ronda = volvio = antes = None   # antes: (REL leído que aún no avisa, sus lecturas)
         with open(nombre, errors='replace') as f:
             for linea in f:
@@ -74,25 +94,34 @@ def main():
                         vueltas.append(actual)
                         volvio = None
                 elif actual is not None and (m := LEE.search(linea)):
-                    ruta = m.group(2)
+                    n, ruta = int(m.group(1)), m.group(2)
                     if MG.match(rel) and ruta == INST:
                         ronda = {}
-                    if not antes and int(m.group(1)) >= 32 and (m := REL.match(ruta)) and m.group(1) != rel:   # menos de 32 bytes: el relleno del archivo anterior
+                    if not antes and n >= 32 and (m := REL.match(ruta)) and m.group(1) != rel:   # menos de 32 bytes: el relleno del archivo anterior
                         antes = (m.group(1), {})
-                    if validas is not None and ruta not in validas:
+                    rutas = [ruta]
+                    if ruta == BRSAR:
+                        datos += n
+                        rutas = [f'{ruta}#{t}' for t in sorted(sonido.get((cabecera, datos), ()))]
+                        if n < LECTURA:
+                            cabecera, datos = n, 0
+                    elif validas is not None and ruta not in validas:
                         continue
-                    if ronda is not None:
-                        ronda.setdefault(ruta, None)
-                    if len(actual) < o.lecturas:
-                        actual.setdefault(ruta, None)
-                    if antes:
-                        antes[1].setdefault(ruta, None)
+                    for ruta in rutas:
+                        if ronda is not None:
+                            ronda.setdefault(ruta, None)
+                        if len(actual) < o.lecturas:
+                            actual.setdefault(ruta, None)
+                        if antes:
+                            antes[1].setdefault(ruta, None)
         if ronda is not None and TABLERO in ronda:
             rondas.append(ronda)
     salida = {}
     posiciones = comunes(rondas, o.minimo)
     for rel, lista in sorted(cargas.items()):
         elegidas = comunes(lista, o.minimo)
+        if re.match(r'm[gr]\d', rel):   # lo de su carpeta que sale solo a veces
+            elegidas += [r for r in comunes(lista, 0) if r.startswith(f'files/{rel}/') and r not in elegidas]
         if MG.match(rel):
             elegidas += [r for r in posiciones if r not in elegidas]
             de_inst = comunes(cargas.get('inst', []), o.minimo)
