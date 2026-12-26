@@ -68,7 +68,6 @@ export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => 
     otro() { return acum >= paso && hechos < max; },
     /** tras correr: el atraso que sobra de un paso se bota. → ms botados */
     soltar() { const sobra = Math.max(0, acum - paso); acum -= sobra; return sobra; },
-    resto() { acum %= paso; },   // en línea: la red decide cuántos cuadros corre
     vaciar() { acum = 0; },
     arrancar(t) { antes = t; acum = 0; },
     get acum() { return acum; },

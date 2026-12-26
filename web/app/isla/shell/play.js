@@ -234,11 +234,12 @@ export function renderIslaPlay(app, params = {}) {
   };
   // Saltar dibujo (isla-iphone 23-12, audio cortado en el iPhone): si el juego va atrasado, los cuadros de recuperación de un rAF corren SIN dibujar y
   // solo se dibuja el último; el juego y su sonido siguen a 60 cuadros/s aunque la pantalla muestre menos (sin dibujar un cuadro cuesta ~2–3 ms en el
-  // A18). Huellas iguales: wp_dibujar no toca la memoria del juego. En línea no: la red decide los cuadros (un paso por refresco).
+  // A18). Huellas iguales: wp_dibujar no toca la memoria del juego. En línea no: la red decide los cuadros.
   // Un cuadro saltado que copia el EFB a una textura (fondos, render a textura) se rehace dibujando en el trabajador (isla.cuadro({saltar})): no se pierde la escena.
   const SALTAR = ['1', 'exacto'].includes(new URLSearchParams(location.search).get('saltar'));   // apagado por omisión hasta pasar el e2e con paradas: ?saltar=1 (piso) o ?saltar=exacto
   const MODO_SALTAR = new URLSearchParams(location.search).get('saltar') === 'exacto' ? 'exacto' : 'piso';   // ?saltar=exacto: rehace con cualquier copia
-  const reloj = crearReloj({ iman: enLinea ? (d) => d : imanDeRitmo, max: enLinea || !SALTAR ? 2 : 4 });
+  // en línea un paso por refresco (la red decide si hace más de un cuadro: dos pasos dibujarían dos veces y se vería uno); el refresco perdido por un paso lento se recupera en el siguiente
+  const reloj = crearReloj({ iman: imanDeRitmo, max: enLinea ? 1 : SALTAR ? 4 : 2 });
   let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
   const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0, saltados: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
@@ -252,6 +253,7 @@ export function renderIslaPlay(app, params = {}) {
       lineas.push(`wasm ${f1(d.wasm / n)} (GL ${f1(d.glMs / n)}) · msj ${f1((d.ida - d.trabajo) / d.resp)} · audio ${f1(d.audio / n)} ms ${Math.round(d.audioFr / seg / 100) / 10}k/s${d.cortes != null ? ` (cortes ${d.cortes}, total ${d.huecos}, cola ${d.cola}/${d.objetivo} ms, atraso ${d.atraso})` : ''}${d.dibujo === 'pagina' ? ` · planB ${f1(d.planB / n)}` : ''}`,
         d.dibujo === 'pagina' ? `planB ${Math.round(d.planBCmds / n)} cmd/cuadro` : d.dibujoKB ? `2.º trabajador: dibujo ${f1(d.dibujoMs / n)} ms · ${Math.round(d.dibujoKB / n)} KB/cuadro` :
           `GL/cuadro ${Math.round(d.gl / n)} llam · ${Math.round(d.dibujos / n)} dib · ${f1(d.bytes / n / 1048576)} MB · sombr ${d.sombr}`,
+        `motor: corre ${f1(d.corre / n)} por cuadro (${f1(d.correMs / d.corre)} ms c/u)${enLinea ? ` · red: nuevos ${Math.round(d.nuevos / seg)}/s · puntos ${f1(d.puntosMs / n)} · volver ${f1(d.vuelveMs / n)} · copias ${d.copia} ${Math.round(d.copiaMs)} ms · trabajo ${f1(d.trabajo / n)}` : ''}`,
         `sinc ${Math.round(d.sinc / n)}/cuadro ${f1(d.sincMs / n)} ms: ${Object.entries(d.sincNombres ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([k, v]) => `${k} ${f1(v / n)}`).join(', ')}`,
         `disco ${Math.round(d.disco / seg)}/s ${Math.round(d.discoKB / seg)} KB/s ${Math.round(d.discoMs)} ms${d.precarga ? ` +${d.precarga} prec` : ''} · ${d.dibujo ?? 'sin imagen'}${d.motivo ? ` (${d.motivo})` : ''}`,
         `${d.ancho}×${d.alto} (×${f1(factorUsado)}, dpr ${f1(devicePixelRatio)})${performance.memory ? ` · JS ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB` : ''}${d.gpu ? ` · ${d.gpu.slice(0, 32)}` : ''}`);
@@ -292,9 +294,7 @@ export function renderIslaPlay(app, params = {}) {
         cargando.hidden = true;
         cuadro++;
         if (dibujar) marcar(performance.now() - t0);   // medidor de FPS compartido (Pausa → Gráficos → Avanzado); ?fps=1 es el desglose de Isla
-        if (enLinea) reloj.resto();   // la red decide cuántos cuadros corre: un paso por refresco
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
-        if (enLinea) break;
       }
       const sobra = reloj.soltar();   // el atraso que no se alcanzó a correr se bota (el juego va más lento, no persigue)
       if (fps) R.perdido += sobra;

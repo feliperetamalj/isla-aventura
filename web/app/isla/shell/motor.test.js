@@ -179,12 +179,17 @@ test('reloj: en pausa se vacía y un salto largo (pestaña oculta) se limita al 
   assert.equal(r.acum, 0);
 });
 
-test('reloj: en línea (un cuadro por refresco, el resto se conserva) y el imán ajusta los intervalos', () => {
+test('reloj: el imán ajusta los intervalos y el refresco que se perdió mientras corría un cuadro lento se recupera; en línea (max 1), sin correr dos pasos en el mismo', () => {
   const r = crearReloj({ iman: imanDeRitmo });
   r.arrancar(0); r.marca(17);   // 17 ms → 16,67
   assert.ok(Math.abs(r.acum - PASO_MS) < 1e-9);
   r.empezar(); assert.equal(r.tomar(), true);
-  r.resto(); assert.ok(r.acum < PASO_MS);
+  r.marca(33); r.marca(50);   // el cuadro tardó más de un refresco
+  r.empezar(); assert.equal(r.tomar() && r.tomar(), true); assert.equal(r.tomar(), false);
+  const l = crearReloj({ iman: imanDeRitmo, max: 1 });
+  l.arrancar(0); l.marca(17); l.marca(33);
+  l.empezar(); assert.equal(l.tomar(), true); assert.equal(l.tomar(), false); l.soltar();
+  l.empezar(); assert.equal(l.tomar(), true, 'el que faltaba, en el refresco siguiente');
 });
 
 test('hayEntradaDirecta: solo con un motor que trae wp_arranque_mg; sin motor o sin red, no', async () => {

@@ -25,8 +25,9 @@ import { crearRng } from '../../web/app/tanques/sim/rng.js';
 // monótono tampoco avanza); carga = ms que la pantalla 2 tarda en tener cada minijuego; desvio = ms en que se corrompe el estado de la pantalla 1;
 // lentas = { pantalla: ms que le cuesta cada cuadro del juego } (con más de 16,7 no alcanza los 60 por segundo); trabas = { pantalla: [1 de
 // cada tantos cuadros, ms de más] }; pesa = ms de más que tarda en subir el estado; deriva = cuánto más rápido corre el reloj de las pantallas
-// que el del servidor (0,08 = 8 %); quietas = { pantalla: cada cuántos cuadros cambia su entrada }
-export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, deriva = 0, quietas = {}, lentas = {}, trabas = {}, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
+// que el del servidor (0,08 = 8 %); quietas = { pantalla: cada cuántos cuadros cambia su entrada };
+// dibuja = ms que cuesta mostrar cada paso
+export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, deriva = 0, quietas = {}, lentas = {}, trabas = {}, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -47,7 +48,7 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
   for (let k = 0; k < n; k++) {
     const id = 100 + k;
     db.prepare('INSERT INTO players (user_id, username, first_seen) VALUES (?, ?, ?)').run(id, `u${id}`, '2026-12-22');
-    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, finales: [], errores: [], avisos: [], ocupada: 0, atrasos: [], iba: 0, retrocesos: [] };
+    const p = { k, id, salto: 0, ms: ms + azar(jitter + 1), desfase: desfase * ((k % 3) - 1), libreSub: 0, libreBaj: 0, on: new Map(), fin: null, finales: [], errores: [], avisos: [], ocupada: 0, atrasos: [], iba: 0, retrocesos: [], vistos: [] };
     const emitir = (tipo, m) => (p.congelada ? p.congelada.push([tipo, m]) : (p.on.get(tipo) ?? []).forEach((fn) => fn(m)));
     p.descongelar = () => { const xs = p.congelada; p.congelada = null; for (const x of xs) emitir(...x); };
     p.nuevaConn = () => { const c = { userId: id, username: `u${id}`, ws: { open: true }, recibir: (m) => { p.libreBaj = Math.max(p.libreBaj, t + retraso(p)); entregar(p.libreBaj, () => { if (p.conn === c && c.ws.open) emitir(m.t, m); }); } }; return c; };
@@ -146,7 +147,9 @@ export async function partidaVirtual({ pesa = 0, n = 4, semilla = 1, ms = 40, ji
     for (const p of pantallas) {
       if ((p.salio && p.ws.state !== 'open') || p.congelada || t < p.proximo) continue;
       if (tirones && azar(1000) < tirones) { p.proximo = t + 150 + azar(450); continue; }
+      const c0 = p.red.rb.cuadro;
       p.paso();
+      if (p.red.rb.cuadro > c0) { p.vistos.push(t); p.ocupada = Math.max(t, p.ocupada) + dibuja; }
       p.proximo = Math.max(t + DT, p.ocupada);
     }
     if (t % 1000 === 0) for (const p of pantallas) p.atrasos.push(isla.sala(sala.code).frente - p.red.rb.cuadro);
@@ -179,6 +182,8 @@ const casos = [
   { nombre: 'una pantalla a 28 cuadros por segundo y subidas de 12 s: lo que se sube se baja', semilla: 27, ms: 60, jitter: 20, lentas: { 1: 36 }, pesa: 12_000, rondas: 8, maxS: 400, atrasoMax: 40, sirven: true },
   { nombre: 'dos pantallas lentas que se traban 5 s: no se piden estados que llegan viejos', n: 2, semilla: 27, ms: 60, jitter: 20, lentas: { 0: 60, 1: 60 }, trabas: { 0: [200, 5000], 1: [150, 5000] }, pesa: 10_000, rondas: 8, maxS: 900, sirven: true },
   { nombre: 'si ninguna alcanza 60 cuadros por segundo, la partida va al ritmo de ellas', semilla: 29, ms: 60, jitter: 20, lentas: { 0: 20, 1: 22, 2: 20, 3: 20 }, rondas: 8, maxS: 400, atrasoMax: 9, corre: true },
+  { nombre: 'una pantalla con cuadros de 10 ms y tirones de 150: sigue mostrando casi 60 por segundo', semilla: 47, lentas: { 0: 4, 1: 10, 2: 4, 3: 4 }, trabas: { 1: [400, 150] }, dibuja: 4, rondas: 4, fluida: 50 },
+  { nombre: 'una pantalla con cuadros de 14 ms: no alcanza los 60, pero muestra los que hace', semilla: 47, lentas: { 0: 4, 1: 14, 2: 4, 3: 4 }, trabas: { 1: [400, 150] }, dibuja: 4, rondas: 4, fluida: 40 },
   { nombre: 'dos pantallas a 12 cuadros por segundo con el reloj 8 % rápido y casi sin tocar el control: la partida no retrocede', n: 2, semilla: 3, ms: 60, jitter: 20, deriva: 0.08, quietas: { 0: 20, 1: 600 }, lentas: { 0: 70, 1: 85 }, pesa: 8000, rondas: 8, maxS: 600, sinFin: true, sinRetroceso: true },
   { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
 ];
@@ -212,7 +217,7 @@ for (const c of casos) {
     assert.ok(pantallas.every((p) => JSON.stringify(p.fin.resultado) === JSON.stringify(fines[0])));
     // el resultado con consenso es el de cada simulación (todas terminaron igual)
     // (la que carga un estado frena el final a lo más FIN_ESPERA_MS: puede recibir il.fin sin haber llegado)
-    assert.ok(pantallas.every((p) => (c.sirven && !p.sim.fin()) || JSON.stringify(p.sim.fin()) === JSON.stringify(fines[0])));
+    assert.ok(pantallas.every((p) => ((c.sirven || c.nadieFrena) && !p.sim.fin()) || JSON.stringify(p.sim.fin()) === JSON.stringify(fines[0])));
     if (c.desvio) assert.ok(srv.desvios >= 1 && todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, `el desvío se detecta y se repara: ${msg()}`);
     else assert.equal(srv.desvios, 0, `sin desvíos: ${msg()}`);
     if (c.corte && c.corte[1] < RECONEXION_MS) assert.ok(todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, 'quien vuelve carga una instantánea');
@@ -220,6 +225,7 @@ for (const c of casos) {
     if (c.corte && c.corte[1] > RECONEXION_MS) assert.deepEqual(todas[Math.min(1, todas.length - 1)].finales, ['fuera'], 'quien vuelve tarde se entera una vez de que quedó fuera');
     if (c.abandono) assert.ok(srv.cpu.has(todas[(c.n ?? 4) - 1].yo), 'la CPU toma el asiento de quien sale');
     if (c.atrasoMax) { const peor = Math.max(...todas.flatMap((p) => p.atrasos)) / 60; assert.ok(peor < c.atrasoMax, `${peor.toFixed(1)} s atrás`); }
+    if (c.fluida) { const v = todas[1].vistos, porS = (1000 * v.length) / (v.at(-1) - v[0]); assert.ok(porS >= c.fluida, `muestra ${porS.toFixed(0)} por segundo`); }
     if (c.sirven) { const suma = (k) => todas.reduce((n, p) => n + p.red.dbg[k], 0); assert.ok(suma('snaps') && suma('subidas') <= 2 * suma('snaps') + 1, `suben ${suma('subidas')}, bajan ${suma('snaps')}`); }
     if (c.espera) assert.ok(todas.every((p) => !p.red.dbg.snaps && !p.red.dbg.movidos && !p.avisos.includes('sigue')), `sin puestas al día ni registros movidos: ${msg()}`);
     if (c.alDia) assert.deepEqual(todas.map((p) => p.red.dbg.snaps === 0), todas.map((_, k) => c.alDia.includes(k)), `solo la que va bajo 30 pide el estado: ${msg()}`);

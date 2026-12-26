@@ -56,7 +56,14 @@ async function mandarDibujo(captura) {
 }
 // ?fps=1 (docs/isla/RENDIMIENTO.md § iPhone): contadores que viajan con cada respuesta y se reinician; null = apagados, sin costo
 let diag = null;
-const nuevoDiag = () => ({ saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, dibujoMs: 0, dibujoKB: 0, disco: 0, discoKB: 0, discoMs: 0 });
+const nuevoDiag = () => ({ nuevos: 0, corre: 0, correMs: 0, puntos: 0, puntosMs: 0, vuelve: 0, vuelveMs: 0, copia: 0, copiaMs: 0, saltados: 0, rehechos: 0, audioFr: 0, precarga: 0, sincNombres: {}, trabajo: 0, wasm: 0, gl: 0, glMs: 0, dibujos: 0, bytes: 0, sinc: 0, sincMs: 0, sombr: 0, dibujoMs: 0, dibujoKB: 0, disco: 0, discoKB: 0, discoMs: 0 });
+// ?fps=1: lo que la red le pide al motor además del cuadro nuevo (rehacer, puntos, volver, copiar el estado)
+function contarMotor() {
+  for (const [fn, k] of Object.entries({ _wp_cuadro: 'corre', _wp_guardar: 'puntos', _wp_restaurar: 'vuelve', _wp_exportar: 'copia', _wp_importar: 'copia' })) {
+    const f = M[fn];
+    if (f) M[fn] = (...a) => { const t = performance.now(); try { return f(...a); } finally { diag[k]++; diag[k + 'Ms'] += performance.now() - t; } };
+  }
+}
 // un corte de red al leer un trozo del disco o un REL se reintenta en vez de matar la partida (Emscripten crea los XHR)
 if (globalThis.XMLHttpRequest) {
   const ConReintentos = conReintentos(XMLHttpRequest);
@@ -337,6 +344,7 @@ const acciones = {
     }
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
+    if (diag) contarMotor();
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
     if (arranque && !(M._wp_arranque && M._wp_arranque_estado && (!arranque.mg || M._wp_arranque_mg))) throw new Error('versión del juego desactualizada, recarga la página');
     // manifiesto: lista de rutas o {ruta: bytes}
@@ -482,9 +490,10 @@ Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDib
   copias: grabador ? () => null : dibujante ? async () => (await alDibujante({ tipo: 'copias' })).copias : undefined }), { entrar: fila.entrar }));
 // en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
 const pasoRed = acciones['red.paso'];
-let escenaRed = null;
+let escenaRed = null, cuadroRed = 0;
 acciones['red.paso'] = (d) => {
   const r = pasoRed(d);
+  if (diag) { diag.nuevos += Math.max(0, r.cuadro - cuadroRed); cuadroRed = r.cuadro; }
   escenaRed ??= M._wp_leer ? vigilarEscena((a, n) => M._wp_leer(a, n)) : () => [];
   r.eventos.push(...escenaRed());
   adelantar();

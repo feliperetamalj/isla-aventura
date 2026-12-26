@@ -149,8 +149,9 @@ lo que haya hasta el punto de rollback anterior). Cuatro cambios en `net/red.js`
    atrasa).
 2. **Retardo de entrada adaptativo** (como Boxeo y Básquet, pero medido): con el adelanto mínimo, un registro ajeno llega a una
    pantalla `≈ 2·ida − R` cuadros tarde (solo depende de la ida de ESA pantalla y de su `R`). Cada pantalla mide esa tardanza (p75 de
-   los registros ajenos) y ajusta su `R` para dejarla en el **objetivo**: 1 en los minijuegos (ver «En el A18») y **0 en el tablero**
-   (por turnos: lockstep con retardo por ping; el rollback queda solo de red de seguridad). `R` entre 2 y 12 (200 ms) en minijuegos y
+   los registros ajenos) y ajusta su `R` para dejarla en **0** en los minijuegos y en el tablero
+   (ver «Fluidez»; el rollback queda solo de red de seguridad). La tardanza se mide contra la hora de la partida (menos 2 cuadros de holgura), no
+   contra el cuadro propio: la pantalla atrasada los veía llegar temprano, bajaba su `R` y al ponerse al día rehacía más. `R` entre 2 y 12 (200 ms) en minijuegos y
    20 en el tablero; al cambiar `R` la pantalla se corre lo mismo (el registro propio sigue cayendo en el mismo cuadro del servidor:
    ningún registro movido). `sim.tablero()`: en el wasm, la escena activa no es un `mg…` (`net/simwasm.js`, `escena()`).
 3. **Cuantización sin pérdida** (`cuantizar` en `net/rollback.js`): puntero y acelerómetro viajan (y se predicen) a la resolución que
@@ -161,8 +162,8 @@ lo que haya hasta el punto de rollback anterior). Cuatro cambios en `net/red.js`
 4. **Rehacer sin dibujar**: `simWasm.cuadro(entradas, rehecho, dibuja)` llama `wp_dibujar(1)` solo en el último cuadro de cada paso
    (los rehechos y los nuevos intermedios de una puesta al día no se dibujan; los nuevos sí suenan).
 5. **Ritmo** (isla-opus56 23-12: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo): la pantalla va con
-   un cuadro de holgura y muestra **exactamente uno nuevo por paso** mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de
-   una vez. En la red virtual (reloj de ms enteros, como Safari), desde el comienzo: pasos con 0 / 1 / 2+ cuadros nuevos 58 / 7 696 /
+   un cuadro de holgura y muestra **exactamente uno nuevo por paso** mientras vaya de 1 a 3 cuadros atrás; de 4 a 30 se pone
+   al día de a 3 por paso como máximo (ver «Fluidez») y más atrás, de una vez. En la red virtual (reloj de ms enteros, como Safari), desde el comienzo: pasos con 0 / 1 / 2+ cuadros nuevos 58 / 7 696 /
    174 → 12 / 7 776 / 140 (10 ms) y 86 / 7 695 / 178 → 47 / 7 755 / 158 (60 ms); lo que queda de 2+ son los ajustes de R y del reloj.
    Como va un cuadro más atrás, también se rehace menos.
 Además, un **punto de rollback cada 2 cuadros** (antes 5: el rollback vuelve al punto anterior a la tardanza, en promedio
@@ -205,10 +206,29 @@ servidor son los del árbol, y anota la huella del motor que bajó. Primera corr
 un minijuego y una recarga, **0 desvíos**, 152 MB.
 
 **En el A18** (isla-rend 23-12, RENDIMIENTO § Rollback; jsc, sin dibujo, punto cada 2): sin rehacer 2,4 ms p50 y 6,9 p95 por cuadro;
-rehaciendo 2 cuadros 7,7 y 16,4. Con el dibujo (8–12 ms) un minijuego con objetivo 2 no cabe en 16,7 ms, así que el objetivo es **1**.
+rehaciendo 2 cuadros 7,7 y 16,4. Con el dibujo (8–12 ms) un minijuego con objetivo 2 no cabe en 16,7 ms, así que el objetivo bajó a 1 (desde el 26-12 es 0: «Fluidez»).
 Red virtual, cuadros rehechos por cuadro en minijuegos con objetivo 2 → 1: 30 ms 1,55 → 0,62 · 60 ms 1,63 → 0,65 · 100 ms 1,68 → 0,42
 (la tabla de arriba es con objetivo 2). La separación de huellas que se vio en esa medición era del build sin el parche 9; con él
 rehacer da la misma huella (isla-vm, `pipeline/isla/recomp/estado/rehacer.mjs`).
+
+### Fluidez (26-12)
+En un teléfono en línea iba a 30–59 cuadros por segundo y en local a 60. Medido en `mg441` con dos pantallas (Chrome + WebKit perfil iPhone en el
+mismo equipo, 40 ± 10 ms, `?fps=1`): WebKit mostraba 55 por segundo en local y 7 en línea, aunque en línea calculaba 49. Dos causas:
+- **Lo que se rehace.** Con objetivo 1 los minijuegos rehacían 0,3–1,0 cuadros por cuadro. Con 0, casi nada.
+- **Ponerse al día de una.** Con más de 3 cuadros de atraso se hacían todos en un paso y se mostraba el último; ese paso largo la dejaba atrás
+  otra vez y no salía. De a 3 por paso como máximo sigue mostrando; de a 2, a 60 Hz, no
+  alcanzaba si el cuadro pasa de ~6 ms (el paso ocupa dos refrescos y en ellos vencen dos cuadros).
+- **Un equipo que no alcanza.** Si cada cuadro del juego cuesta más de 10,5 ms, de a 3 tampoco se pone al día y solo se pierde imagen: va de a 1 hasta
+  los 14 cuadros de atraso. Desde los 12 el servidor frena la partida a su ritmo.
+
+La página da un paso por refresco. El refresco que se pierde mientras corre un paso lento se recupera en el siguiente (antes se botaba); dos pasos en
+el mismo refresco dibujan dos veces y se ve uno: de 60 a 31–34 por segundo en la simulación del bucle.
+
+Red virtual, 2 y 4 pantallas, 40 ± 10 ms, 3 semillas; una pantalla lenta con tirones de 150 ms y 4 ms para mostrar cada paso. Cuadros mostrados por segundo
+(mediana) según lo que cuesta cada cuadro del juego: 7 ms 43–54 → 58–59 · 10 ms 14–37 → 55–58 · 12 ms 8–10 → 50–56. Las otras pantallas siguen en 59.
+Con 5 ms para mostrar, de a 3 → de a 1: 14 ms 32 → 45 · 16 ms 19 → 47. Ahí el juego entero va a 54 y 48 cuadros por segundo (de a 3: 59 y 55), y esa pantalla
+ve la partida ~9 cuadros atrás.
+**El precio:** 1–2 cuadros más de retardo de entrada (17–33 ms). Lo cuida el caso «una pantalla con cuadros de 10 ms…» de `server/isla/red.test.js`.
 
 ## Pendiente
 - Medir en el iPhone la red con dibujo y la memoria de los puntos, y cuánto para la referencia al subir la instantánea de cada minuto: en el

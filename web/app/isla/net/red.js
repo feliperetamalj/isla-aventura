@@ -9,9 +9,8 @@ import { comprimir, descomprimir } from './gzip.js';
 
 export const RETRASO = 2;     // cuadros entre capturar la entrada propia y aplicarla (mínimo; sube con la latencia, ver `ajustarRetraso`)
 export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
-// rollback que se acepta en cada pantalla (cuadros que llegan tarde los registros ajenos, p75): en los minijuegos 2 (cada cuadro rehecho
-// cuesta un cuadro del juego: el iPhone da para 3–4 por cuadro, isla-rend); en el tablero 0 (por turnos: lockstep con retraso por ping)
-export const OBJETIVO = { minijuego: 1, tablero: 0 };   // 1 y no 2: medido en el A18 (EN-LINEA § Costo)
+const LEJOS = 30;             // cuadros de atraso hasta los que se pone al día de a 3 por paso como máximo, sin dejar de dibujar
+const CARO_MS = 10.5, AGUANTA = 14;   // con cuadros más caros no hay cómo ponerse al día: hasta AGUANTA va de a 1 (desde 12 el servidor frena la partida)
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
 const SUAVE_MS = 1000;        // en cuánto se descuenta un freno (il.sigue suave); el mismo de server/isla/salas.js
@@ -87,19 +86,17 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (d < 0 && frenado()) { altos.length = 0; bajos.length = 0; minimos.length = 0; return; }
     ajuste += d * DT; dbg.ajuste = Math.round(ajuste / DT); (dbg.calib ??= []).push([m.f, alto, bajo, tarde, d]); if (dbg.calib.length > 10) dbg.calib.shift(); altos.length = 0; bajos.length = 0; minimos.length = 0; ignorar = 2;
   }
-  // retardo de entrada: sube si los registros ajenos llegan más tarde que el objetivo (p75) y baja si llegan antes; al subir R, el registro
-  // más tardío llega antes y la calibración atrasa la pantalla (menos rollback); en el tablero el objetivo es 0 (lockstep por ping)
-  let modo = null;
+  // retardo de entrada: sube si los registros ajenos llegan tarde (p75) y baja si llegan antes; al subir R, el registro más tardío llega
+  // antes y la calibración atrasa la pantalla. Lo que se rehace le quita cuadros a la pantalla (EN-LINEA § Costo): casi nada
+  let modo = null, msCuadro = 0;   // lo que cuesta un cuadro del juego en esta pantalla (media de ~30 pasos)
   function ajustarRetraso() {
-    const ahora = sim.tablero?.() ? 'tablero' : 'minijuego', obj = OBJETIVO[ahora];
-    if (modo && modo !== ahora) R += OBJETIVO[modo] - obj;   // al cambiar de modo, el salto de una vez
-    modo = ahora;
+    modo = sim.tablero?.() ? 'tablero' : 'minijuego';
     if (tardanzas.length >= 20) {
       const o = tardanzas.sort((a, b) => a - b), p75 = o[Math.floor(o.length * 0.75)];
-      if (p75 > obj) R += p75 - obj; else if (p75 < obj - 1) R -= 1;
+      if (p75 > 0) R += p75; else if (p75 < -1) R -= 1;
       tardanzas.length = 0;
     }
-    R = Math.max(RETRASO, Math.min(RETRASO_MAX[ahora], R));
+    R = Math.max(RETRASO, Math.min(RETRASO_MAX[modo], R));
     // la pantalla se corre con el retardo: el registro propio sigue cayendo en el mismo cuadro del servidor (no se mueve) y los ajenos
     // llegan antes en la misma medida
     if (R !== dbg.retraso) { ajuste -= (R - dbg.retraso) * DT; dbg.retraso = R; }
@@ -130,14 +127,16 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso), c: rb.cuadro }); }
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
-    // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, se pone al día de una
+    // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, de a 3 como máximo: hacerlos todos en un paso
+    // y mostrar el último alarga el paso, que la deja atrás otra vez (mg441 en WebKit: 49 cuadros por segundo hechos y 7 mostrados)
     const debe = P + 1 - rb.cuadro;
-    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > 3 ? debe - 2 : 1), rb.cuadro + tope);
+    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : debe > LEJOS ? debe - 2 : debe > (msCuadro > CARO_MS ? AGUANTA : 3) ? Math.min(3, debe - 2) : 1), rb.cuadro + tope);
     if (hasta - rb.cuadro > 1) dbg.saltos++;
     const t0 = now();
     const r = rb.avanzar(hasta);
     if ((pausa ? P : presente()) - rb.cuadro <= PASOS_MAX) alDia = true;   // con la hora de después: rehacer lo exportado puede tardar segundos
     const hechos = rb.cuadro - antes[0] + rb.stats.cuadrosRehechos - antes[1], ms = now() - t0;
+    if (hechos > 0) msCuadro += (ms / hechos - msCuadro) / 30;
     if (hechos > 0) tope = ms > 0 ? Math.max(2, Math.min(PASOS_MAX, Math.floor((PASO_MS * hechos) / ms))) : PASOS_MAX;
     // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
     const c = (dbg.costo[modo ?? 'tablero'] ??= [0, 0]); c[0] += rb.cuadro - antes[0]; c[1] += rb.stats.cuadrosRehechos - antes[1];
@@ -188,7 +187,8 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   }
 
   const offs = [
-    ws.on('il.in', enOrden((m) => { if (m.s !== yo) for (const rec of m.d) { tardanzas.push(rb.cuadro - rec[0]); if (tardanzas.length > 600) tardanzas.shift(); rb.registro(m.s, rec); } })),
+    // la tardanza va contra la hora de la partida: contra el cuadro propio, la pantalla atrasada los veía llegar temprano, bajaba R y al ponerse al día rehacía
+    ws.on('il.in', enOrden((m) => { if (m.s !== yo) for (const rec of m.d) { tardanzas.push((pausa ? rb.cuadro : Math.max(rb.cuadro, presente() - 2)) - rec[0]); if (tardanzas.length > 600) tardanzas.shift(); rb.registro(m.s, rec); } })),
     // el siguiente registro propio va después del cuadro final de este (si no, cada uno corrido choca con el que sigue, en cascada)
     ws.on('il.mov', enOrden((m) => { if (rb.mover(yo, m.de, m.a)) dbg.movidos++; ultimoF = Math.max(ultimoF, m.a); })),
     ws.on('il.cf', enOrden((m) => {
