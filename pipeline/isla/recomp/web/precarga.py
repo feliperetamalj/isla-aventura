@@ -12,7 +12,7 @@
 # cuentan aparte, solo en las rondas que de verdad vuelven al tablero (se lee mr001.rel), y se suman a la lista de cada minijuego.
 # Igual con lo que el tablero lee solo al volver (los dados del premio): se suma a la lista de mr001.
 # Lo que se lee entre el REL y su aviso «module» (los efectos del minijuego, todo en un cuadro) es de ese REL; y lo propio de cada minijuego en
-# las instrucciones (video, miniatura, controles) va en la lista del minijuego: con arranque directo se sabe cuál es desde el comienzo.
+# las instrucciones (video, miniatura, controles) va primero en la lista del minijuego: el juego lo elige unos cuadros antes de leerlas.
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
 # Uso: precarga.py --manifiesto <disco>/manifiesto.json [--disco <disco>] [--lecturas 400] [--minimo 0.5] [--tope 4194304] ~/isla-recomp-build/corridas/*/game.log > precarga.json
 import argparse, json, re
@@ -96,7 +96,8 @@ def main():
         if MG.match(rel):
             elegidas += [r for r in posiciones if r not in elegidas]
             de_inst = comunes(cargas.get('inst', []), o.minimo)
-            elegidas += [r for r in comunes(instrucciones.get(rel, []), o.minimo) if r not in elegidas and r not in de_inst]
+            propias = [r for r in comunes(instrucciones.get(rel, []), o.minimo) if r not in de_inst]
+            elegidas = propias + [r for r in elegidas if r not in propias]   # se leen primero
         if rel == 'mr001' and vueltas:
             elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
         if elegidas:

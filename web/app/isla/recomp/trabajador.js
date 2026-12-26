@@ -137,9 +137,13 @@ function precargar(rel) {
     }
   }
 }
-// las instrucciones ya dicen qué minijuego viene: su lista se pide ahí, no al cargarse su REL (sus archivos se leen en los cuadros siguientes)
-function adelantar(eventos) {
-  for (const e of eventos) if (e.tipo === 'escena' && e.escena === 'inst' && e.mg) precargar(`mg${e.mg}`);
+// el tablero elige el minijuego ~20 cuadros antes de leer sus instrucciones (escena.js, 0x80235d8c): su lista se pide ahí, no al cargarse su REL
+let mgElegido = 0;
+function adelantar() {
+  const mg = M._wp_leer ? M._wp_leer(0x80235d8c, 4) >>> 0 : 0;
+  if (mg === mgElegido) return;
+  mgElegido = mg;
+  precargar(`mg${mg}`);
 }
 function tomar(clave) {
   const b = listos.get(clave);
@@ -341,7 +345,7 @@ const acciones = {
     if (diag) diag.wasm += ms;
     soltarBasura();
     const eventos = vigilar();
-    adelantar(eventos);
+    adelantar();
     // {tipo:'arranque', estado} al cambiar: 1 esperando, 2 hecho; 3–6 no se pudo (sigue el título normal)
     if (arranqueEstado !== null && arranqueEstado < 2) {
       const e = M._wp_arranque_estado();
@@ -404,9 +408,8 @@ let escenaRed = null;
 acciones['red.paso'] = (d) => {
   const r = pasoRed(d);
   escenaRed ??= M._wp_leer ? vigilarEscena((a, n) => M._wp_leer(a, n)) : () => [];
-  const escenas = escenaRed();
-  adelantar(escenas);
-  r.eventos.push(...escenas);
+  r.eventos.push(...escenaRed());
+  adelantar();
   return r;
 };
 

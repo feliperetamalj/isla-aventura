@@ -92,3 +92,22 @@ test('la música pide el trozo que sigue mientras suena el actual, y al final vu
   assert.deepEqual(sincronas, [`bytes=0-${MB - 1}`, 'bytes=0-3']);
   assert.deepEqual(pedidas, [`bytes=${MB}-${MB + 9}`, `bytes=0-${MB - 1}`]);
 });
+
+test('los archivos de un minijuego se piden cuando el tablero lo elige, antes de leerse', async (t) => {
+  const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, pedidas = [];
+  t.after(() => Object.assign(globalThis, antes));
+  globalThis.XMLHttpRequest = class { open(_, url) { assert.fail(`detuvo el juego por ${url}`); } };
+  globalThis.fetch = async (url) => { pedidas.push(url); return { ok: true, arrayBuffer: async () => new ArrayBuffer(4) }; };
+  const discos = globalThis.discos = {}, V = 'files/video';
+  globalThis.elegido = 0;
+  await globalThis.onmessage({ data: { id: 7, tipo: 'iniciar', disco: '', rels: [], lista: { [V]: 4 }, precargas: { mg441: [V] },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_cuadro() {},
+      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
+      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } } }) } }); //e`)}` } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  const cuadro = () => globalThis.onmessage({ data: { id: 8, tipo: 'cuadro' } });
+  await cuadro(); assert.deepEqual(pedidas, []);
+  globalThis.elegido = 441; await cuadro(); await cuadro(); await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(pedidas.length, 1);
+  assert.equal(discos[V].getter(0).length, 4);
+});
