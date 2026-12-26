@@ -1,0 +1,636 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · menos costo del DSP: las direcciones calientes del AX corren en tramos con los registros en locales, los modos de SR conocidos y un solo chequeo de ciclos por bloque; el código por instrucción queda de camino lento. Mismos bits. Cambia el traductor del DSP: python3 -B recompiler/dsp/recomp_dsp.py (isla-iphone).
+--- a/engine/include/wp/dsp_inline.h
++++ b/engine/include/wp/dsp_inline.h
+@@ -14,44 +14,109 @@
+ 
+ using DSP::SDSP;
+ 
+-WP_DSP_INLINE s64 acc(const SDSP& s, int reg) {
++// Estado de un tramo rápido: los registros en locales y lo demás en el DSP.
++// kMode >= 0: valor conocido de los bits de modo de SR; kLinear: los cuatro WR en 0xffff (sin buffers circulares).
++inline constexpr u16 kModeBits = DSP::SR_40_MODE_BIT | DSP::SR_MUL_MODIFY | DSP::SR_MUL_UNSIGNED;
++
++template <int kMode, bool kLinear>
++struct Local {
++    DSP::DSP_Regs r;
++    SDSP& o;
++    u16* const dram;
++    const u16* const iram;
++    const u16* const irom;
++    bool trap = false;
++
++    WP_DSP_INLINE explicit Local(SDSP& s) : r(s.r), o(s), dram(s.dram), iram(s.iram), irom(s.irom) {
++        if (kLinear) {
++            r.wr[0] = r.wr[1] = r.wr[2] = r.wr[3] = 0xffff;
++        }
++    }
++    WP_DSP_INLINE static bool accepts(const SDSP& s) {
++        return (kMode < 0 || (s.r.sr & kModeBits) == kMode) && (!kLinear || (s.r.wr[0] & s.r.wr[1] & s.r.wr[2] & s.r.wr[3]) == 0xffff);
++    }
++    WP_DSP_INLINE u16 ReadDMEM(u16 address) {
++        if ((address >> 12) == 1) {
++            return o.coef[address & DSP::DSP_COEF_MASK];
++        }
++        u16 value = o.ReadDMEM(address);
++        trap = o.exceptions != 0;
++        return value;
++    }
++    WP_DSP_INLINE void WriteDMEM(u16 address, u16 value) {
++        o.WriteDMEM(address, value);
++        trap = o.exceptions != 0;
++    }
++    WP_DSP_INLINE u16 ReadIMEM(u16 address) const { return o.ReadIMEM(address); }
++    WP_DSP_INLINE void StoreStack(DSP::StackRegister stack, u16 value) {
++        const auto i = static_cast<size_t>(stack);
++        o.reg_stack_ptrs[i] = (o.reg_stack_ptrs[i] + 1) & DSP::DSP_STACK_MASK;
++        o.reg_stacks[i][o.reg_stack_ptrs[i]] = r.st[i];
++        r.st[i] = value;
++    }
++    WP_DSP_INLINE u16 PopStack(DSP::StackRegister stack) {
++        const auto i = static_cast<size_t>(stack);
++        const u16 value = r.st[i];
++        r.st[i] = o.reg_stacks[i][o.reg_stack_ptrs[i]];
++        o.reg_stack_ptrs[i] = (o.reg_stack_ptrs[i] - 1) & DSP::DSP_STACK_MASK;
++        return value;
++    }
++};
++
++WP_DSP_INLINE bool mode(const SDSP& s, u16 bit) {
++    return (s.r.sr & bit) != 0;
++}
++
++template <int kMode, bool kLinear>
++WP_DSP_INLINE bool mode(const Local<kMode, kLinear>& s, u16 bit) {
++    return ((kMode < 0 ? s.r.sr : kMode) & bit) != 0;
++}
++
++template <class S>
++WP_DSP_INLINE s64 acc(const S& s, int reg) {
+     return static_cast<s64>(s.r.ac[reg].val);
+ }
+ 
+-WP_DSP_INLINE void set_acc(SDSP& s, int reg, s64 value) {
++template <class S>
++WP_DSP_INLINE void set_acc(S& s, int reg, s64 value) {
+     s.r.ac[reg].val = static_cast<u64>((value << 24) >> 24);
+ }
+ 
+-WP_DSP_INLINE s64 acx(const SDSP& s, int reg) {
++template <class S>
++WP_DSP_INLINE s64 acx(const S& s, int reg) {
+     return static_cast<s32>(s.r.ax[reg].val);
+ }
+ 
+-WP_DSP_INLINE s64 prod(const SDSP& s) {
++template <class S>
++WP_DSP_INLINE s64 prod(const S& s) {
+     s64 high = static_cast<s64>(static_cast<s8>(static_cast<u8>(s.r.prod.h))) << 32;
+     s64 low = ((static_cast<s64>(s.r.prod.m) + s.r.prod.m2) << 16) | s.r.prod.l;
+     return high + low;
+ }
+ 
+-WP_DSP_INLINE void set_prod(SDSP& s, s64 value) {
++template <class S>
++WP_DSP_INLINE void set_prod(S& s, s64 value) {
+     s.r.prod.val = static_cast<u64>(value & 0x000000FFFFFFFFFFULL);
+ }
+ 
+-WP_DSP_INLINE s64 multiply(const SDSP& s, u16 a, u16 b, int sign) {
++template <class S>
++WP_DSP_INLINE s64 multiply(const S& s, u16 a, u16 b, int sign) {
+     s64 product;
+-    if (sign == 1 && (s.r.sr & DSP::SR_MUL_UNSIGNED)) {
++    if (sign == 1 && mode(s, DSP::SR_MUL_UNSIGNED)) {
+         product = static_cast<u32>(a) * b;
+-    } else if (sign == 2 && (s.r.sr & DSP::SR_MUL_UNSIGNED)) {
++    } else if (sign == 2 && mode(s, DSP::SR_MUL_UNSIGNED)) {
+         product = a * static_cast<s16>(b);
+     } else {
+         product = static_cast<s16>(a) * static_cast<s16>(b);
+     }
+-    if (!(s.r.sr & DSP::SR_MUL_MODIFY)) {
++    if (!mode(s, DSP::SR_MUL_MODIFY)) {
+         product <<= 1;
+     }
+     return product;
+ }
+ 
+-WP_DSP_INLINE s64 multiply_mulx(const SDSP& s, int axh0, int axh1, u16 val1, u16 val2) {
++template <class S>
++WP_DSP_INLINE s64 multiply_mulx(const S& s, int axh0, int axh1, u16 val1, u16 val2) {
+     if (axh0 == 0 && axh1 == 0) {
+         return multiply(s, val1, val2, 1);
+     }
+@@ -91,28 +156,34 @@
+     return ((val1 ^ result) & (-val2 ^ result)) < 0;
+ }
+ 
+-WP_DSP_INLINE void sticky(SDSP& s, bool overflow) {
++template <class S>
++WP_DSP_INLINE void sticky(S& s, bool overflow) {
+     s.r.sr = static_cast<u16>(s.r.sr | (static_cast<u16>(overflow) * DSP::SR_OVERFLOW_STICKY));
+ }
+ 
+-WP_DSP_INLINE void set_cmp_bits(SDSP& s, s64 value, bool carry, bool overflow) {
++template <class S>
++WP_DSP_INLINE void set_cmp_bits(S& s, s64 value, bool carry, bool overflow) {
+     s.r.sr = static_cast<u16>((s.r.sr & ~DSP::SR_CMP_MASK) | cmp_bits64(value, carry, overflow));
+ }
+ 
+-WP_DSP_INLINE void flags64(SDSP& s, s64 value, bool carry = false, bool overflow = false) {
++template <class S>
++WP_DSP_INLINE void flags64(S& s, s64 value, bool carry = false, bool overflow = false) {
+     set_cmp_bits(s, value, carry, overflow);
+     sticky(s, overflow);
+ }
+ 
+-WP_DSP_INLINE void flags64_add(SDSP& s, s64 val1, s64 val2, s64 result) {
++template <class S>
++WP_DSP_INLINE void flags64_add(S& s, s64 val1, s64 val2, s64 result) {
+     flags64(s, result, carry_add(val1, result), overflow_add(val1, val2, result));
+ }
+ 
+-WP_DSP_INLINE void flags64_sub(SDSP& s, s64 val1, s64 val2, s64 result) {
++template <class S>
++WP_DSP_INLINE void flags64_sub(S& s, s64 val1, s64 val2, s64 result) {
+     flags64(s, result, carry_sub(val1, result), overflow_sub(val1, val2, result));
+ }
+ 
+-WP_DSP_INLINE void flags16(SDSP& s, s16 value, bool carry, bool overflow, bool over_s32) {
++template <class S>
++WP_DSP_INLINE void flags16(S& s, s16 value, bool carry, bool overflow, bool over_s32) {
+     u16 bits = static_cast<u16>(carry);
+     bits |= static_cast<u16>(overflow) * (DSP::SR_OVERFLOW | DSP::SR_OVERFLOW_STICKY);
+     bits |= static_cast<u16>(value == 0) << 2;
+@@ -123,11 +194,13 @@
+     s.r.sr = static_cast<u16>((s.r.sr & ~DSP::SR_CMP_MASK) | bits);
+ }
+ 
+-WP_DSP_INLINE void logic_zero(SDSP& s, bool value) {
++template <class S>
++WP_DSP_INLINE void logic_zero(S& s, bool value) {
+     s.r.sr = static_cast<u16>(value ? (s.r.sr | DSP::SR_LOGIC_ZERO) : (s.r.sr & ~DSP::SR_LOGIC_ZERO));
+ }
+ 
+-WP_DSP_INLINE bool condition(const SDSP& s, int code) {
++template <class S>
++WP_DSP_INLINE bool condition(const S& s, int code) {
+     u16 sr = s.r.sr;
+     bool carry = (sr & DSP::SR_CARRY) != 0;
+     bool overflow = (sr & DSP::SR_OVERFLOW) != 0;
+@@ -176,7 +249,8 @@
+     return value != static_cast<s32>(value);
+ }
+ 
+-WP_DSP_INLINE u16 increment_ar(const SDSP& s, int reg) {
++template <class S>
++WP_DSP_INLINE u16 increment_ar(const S& s, int reg) {
+     u32 ar = s.r.ar[reg];
+     u32 wr = s.r.wr[reg];
+     u32 nar = ar + 1;
+@@ -186,7 +260,8 @@
+     return static_cast<u16>(nar);
+ }
+ 
+-WP_DSP_INLINE u16 decrement_ar(const SDSP& s, int reg) {
++template <class S>
++WP_DSP_INLINE u16 decrement_ar(const S& s, int reg) {
+     u32 ar = s.r.ar[reg];
+     u32 wr = s.r.wr[reg];
+     u32 nar = ar + wr;
+@@ -196,7 +271,8 @@
+     return static_cast<u16>(nar);
+ }
+ 
+-WP_DSP_INLINE u16 increase_ar(const SDSP& s, int reg, s16 ix_value) {
++template <class S>
++WP_DSP_INLINE u16 increase_ar(const S& s, int reg, s16 ix_value) {
+     u32 ar = s.r.ar[reg];
+     u32 wr = s.r.wr[reg];
+     s32 ix = ix_value;
+@@ -213,14 +289,16 @@
+     return static_cast<u16>(nar);
+ }
+ 
+-WP_DSP_INLINE u16 read_dmem(SDSP& s, u16 address) {
++template <class S>
++WP_DSP_INLINE u16 read_dmem(S& s, u16 address) {
+     if ((address >> 12) == 0) {
+         return s.dram[address & DSP::DSP_DRAM_MASK];
+     }
+     return s.ReadDMEM(address);
+ }
+ 
+-WP_DSP_INLINE void write_dmem(SDSP& s, u16 address, u16 value) {
++template <class S>
++WP_DSP_INLINE void write_dmem(S& s, u16 address, u16 value) {
+     if ((address >> 12) == 0) {
+         s.dram[address & DSP::DSP_DRAM_MASK] = value;
+     } else {
+@@ -228,7 +306,8 @@
+     }
+ }
+ 
+-WP_DSP_INLINE u16 read_imem(const SDSP& s, u16 address) {
++template <class S>
++WP_DSP_INLINE u16 read_imem(const S& s, u16 address) {
+     switch (address >> 12) {
+     case 0:
+         return s.iram[address & DSP::DSP_IRAM_MASK];
+@@ -239,7 +318,8 @@
+     }
+ }
+ 
+-WP_DSP_INLINE u16 read_reg(SDSP& s, int reg) {
++template <class S>
++WP_DSP_INLINE u16 read_reg(S& s, int reg) {
+     switch (reg & 0x1f) {
+     case DSP::DSP_REG_ST0:
+     case DSP::DSP_REG_ST1:
+@@ -287,7 +367,7 @@
+         return s.r.ac[reg & 1].l;
+     case DSP::DSP_REG_ACM0:
+     case DSP::DSP_REG_ACM1: {
+-        if (s.r.sr & DSP::SR_40_MODE_BIT) {
++        if (mode(s, DSP::SR_40_MODE_BIT)) {
+             s64 value = acc(s, reg & 1);
+             if (value != static_cast<s32>(value)) {
+                 return value > 0 ? 0x7fff : 0x8000;
+@@ -300,7 +380,8 @@
+     }
+ }
+ 
+-WP_DSP_INLINE void write_reg(SDSP& s, int reg, u16 value) {
++template <class S>
++WP_DSP_INLINE void write_reg(S& s, int reg, u16 value) {
+     switch (reg & 0x1f) {
+     case DSP::DSP_REG_ACH0:
+     case DSP::DSP_REG_ACH1:
+@@ -369,11 +450,12 @@
+     }
+ }
+ 
+-WP_DSP_INLINE void extend_acc(SDSP& s, int reg) {
++template <class S>
++WP_DSP_INLINE void extend_acc(S& s, int reg) {
+     if (reg != DSP::DSP_REG_ACM0 && reg != DSP::DSP_REG_ACM1) {
+         return;
+     }
+-    if (!(s.r.sr & DSP::SR_40_MODE_BIT)) {
++    if (!mode(s, DSP::SR_40_MODE_BIT)) {
+         return;
+     }
+     u16 value = s.r.ac[reg & 1].m;
+--- a/engine/src/audio/dsp.cpp
++++ b/engine/src/audio/dsp.cpp
+@@ -438,6 +438,10 @@
+         state.r.ix[i] = static_cast<uint16_t>(next(4) == 0 ? next(0x10000) : next(9) - 4);
+         state.r.wr[i] = static_cast<uint16_t>(next(2) == 0 ? 0xFFFF : next(0x10000));
+     }
++    const bool linear = next(2) == 0;  // los tramos rápidos piden los cuatro WR en 0xffff
++    for (int i = 0; i < 4 && linear; i++) {
++        state.r.wr[i] = 0xFFFF;
++    }
+     for (int i = 0; i < 2; i++) {
+         uint64_t value = (static_cast<uint64_t>(random()) << 32) | random();
+         if (next(4) == 0) {
+@@ -469,7 +473,7 @@
+     std::vector<uint8_t> original = save_state();
+     uint16_t control = g_control;
+     std::mt19937 random(0x5eed);
+-    const int budgets[] = {1, 2, 3, 8};
++    const int budgets[] = {1, 2, 3, 8, 40, 200};
+     g_self_testing = true;
+     uint64_t checks_before = g_verify_checks;
+     uint64_t failures_before = g_verify_failures;
+@@ -920,6 +924,12 @@
+     auto* out = static_cast<u8*>(destination);
+     auto* in = static_cast<const u8*>(source);
+     u32 i = 0;
++    for (; i + 4 <= words; i += 4) {
++        u64 value;
++        std::memcpy(&value, in + 2 * i, sizeof value);
++        value = (value & 0x00FF00FF00FF00FFull) << 8 | (value >> 8 & 0x00FF00FF00FF00FFull);
++        std::memcpy(out + 2 * i, &value, sizeof value);
++    }
+     for (; i < words; i++) {
+         u16 value;
+         std::memcpy(&value, in + 2 * i, sizeof value);
+--- a/recompiler/dsp/inline_ops.py
++++ b/recompiler/dsp/inline_ops.py
+@@ -67,7 +67,7 @@
+     dreg = ((opc >> 3) & 7) + AXL0
+     pre = [f"u16 e0 = read_dmem(s, s.r.ar[{sreg}]);", f"u16 e1 = {advance};"]
+     if dreg >= ACM0:
+-        pre.append("bool e40 = (s.r.sr & DSP::SR_40_MODE_BIT) != 0;")
++        pre.append("bool e40 = mode(s, DSP::SR_40_MODE_BIT);")
+         post = [
+             "if (e40) {",
+             f"    write_reg(s, {h(dreg - ACM0 + ACH0)}, (e0 & 0x8000) != 0 ? 0xFFFF : 0x0000);",
+@@ -332,6 +332,11 @@
+     return [f"set_acc(s, {reg}, 0);"], Flags("0")
+ 
+ 
++def op_abs(opc, imm):
++    reg = (opc >> 11) & 1
++    return [f"set_acc(s, {reg}, acc(s, {reg}) < 0 ? -acc(s, {reg}) : acc(s, {reg}));"], Flags(f"acc(s, {reg})")
++
++
+ def op_tst(opc, imm):
+     reg = (opc >> 11) & 1
+     return [], Flags(f"acc(s, {reg})")
+@@ -585,6 +590,7 @@
+     "asr": op_asr,
+     "clr": op_clr,
+     "tst": op_tst,
++    "abs": op_abs,
+     "nx": lambda opc, imm: ([], None),
+     "addp": op_addp,
+     "subp": op_subp,
+--- a/recompiler/dsp/recomp_dsp.py
++++ b/recompiler/dsp/recomp_dsp.py
+@@ -17,6 +17,37 @@
+ IRAM_WORDS = 0x1000
+ EXCEPTION_VECTORS = [2 * i for i in range(1, 8)]
+ SR_ACCESS = re.compile(r"(read|write)_reg\(s, 0x13[,)]")
++# SR modes and wrap registers must stay fixed inside a fast run.
++MODE_WRITE = re.compile(r"write_reg\(s, 0x(13|8|9|a|b),|s\.r\.sr [|&]=")
++RUN_CHECK = 24
++BRANCHES = ("jcc", "call", "ret", "ifcc")
++MULX2, MULU, SET40 = 0x2000, 0x8000, 0x4000
++# Hot addresses of each microcode and the modes seen there: [(SR mode bits or -1 for any, all WR at 0xffff)].
++RUNS = {
++    "ax": {
++        **dict.fromkeys(range(0x00A8, 0x018C, 0x13), [(MULU | SET40, True)]),
++        **dict.fromkeys(range(0x0190, 0x0228, 0x13), [(MULU | SET40, True)]),
++        0x0243: [(MULU | SET40, True)],
++        0x0283: [(-1, True)],
++        0x0339: [(-1, True)],
++        0x046A: [(-1, True)],
++        0x047F: [(-1, True)],
++        0x048F: [(-1, True)],
++        0x058A: [(-1, True)],
++        0x028D: [(-1, True)],
++        0x035F: [(MULU, True)],
++        0x0370: [(MULU | SET40, True)],
++        0x04F5: [(MULX2, True), (MULU | MULX2, True)],
++        0x051D: [(MULU | SET40, True)],
++        0x053F: [(MULU | SET40, True)],
++        0x0561: [(MULU | SET40, True)],
++        0x0644: [(MULU | SET40, True)],
++        0x0736: [(SET40, False)],
++        0x0BDA: [(MULU | SET40, True)],
++        0x0BF4: [(MULU | SET40, True)],
++        0x0C10: [(MULU | SET40, True)],
++    },
++}
+ 
+ 
+ def write_if_changed(path, text):
+@@ -210,6 +241,193 @@
+         return lines
+ 
+ 
++class Run:
++    """Straight code and hardware loops from `head`, run with the registers in locals and one cycle check per block."""
++
++    def __init__(self, program, head, variants, heads=()):
++        self.program = program
++        self.head = head
++        self.variants = variants
++        self.name = f"run_{head:04x}"
++        self.free_mode = all(mode < 0 for mode, _ in variants)
++        self.free_wrap = not any(linear for _, linear in variants)
++        self.addresses = []
++        address = head
++        while address in program.entry and self.accepts(address) and (address == head or address not in heads):
++            self.addresses.append(address)
++            if self.branch(address) in ("jcc", "call", "ret") and program.words[address] & 0xF == 0xF:
++                break
++            address = program.following[address]
++        inside = set(self.addresses)
++        self.inside = inside
++        self.leaders = {head}
++        count = 0
++        for address in self.addresses:
++            following = program.following[address]
++            count += 1
++            end = (following - 1) & 0xFFFF
++            if program.info[address] is None or end in program.loop_ends or count == RUN_CHECK:
++                self.leaders.add(following)
++            for end in program.loop_ends:
++                if address in program.loop_starts.get(end, ()):
++                    self.leaders.add(address)
++            if self.branch(address) == "jcc":
++                self.leaders.add(program.immediate(address))
++            elif self.branch(address) == "ifcc":
++                self.leaders.add((following + program.size_at(following)) & 0xFFFF)
++            if following in self.leaders:
++                count = 0
++        self.leaders &= inside
++
++    def accepts(self, address):
++        program = self.program
++        info = program.info[address]
++        if info is not None:
++            written = MODE_WRITE.findall("\n".join(info.pre + info.lines + info.post))
++            return all(self.free_wrap if register in ("8", "9", "a", "b") else self.free_mode for register in written)
++        name = program.tables.handler(program.words[address])
++        if name in BRANCHES:
++            return True
++        if name not in ("bloop", "bloopi", "loop", "loopi"):
++            return False
++        end = self.loop_address(address)
++        return end in program.entry and program.size_at(end) == 1
++
++    def branch(self, address):
++        name = self.program.tables.handler(self.program.words[address])
++        return name if self.program.info[address] is None and name in BRANCHES else None
++
++    def branch_body(self, address):
++        program = self.program
++        code = program.words[address] & 0xF
++        following = program.following[address]
++        name = self.branch(address)
++        if name == "ret":
++            return conditional(code, ["s.o.pc = s.PopStack(DSP::StackRegister::Call);", "next = kChanged;", "goto leave;"])
++        if name == "ifcc":
++            skip = self.jump((following + program.size_at(following)) & 0xFFFF)
++            return [] if code == 0xF else [f"if (!condition(s, 0x{code:x})) {{"] + [f"    {line}" for line in skip] + ["}"]
++        push = [f"s.StoreStack(DSP::StackRegister::Call, 0x{following:04x});"] if name == "call" else []
++        return conditional(code, push + self.jump(program.immediate(address)))
++
++    def jump(self, target):
++        end = (target - 1) & 0xFFFF
++        return (self.loop_end(end) if end in self.program.loop_ends else []) + self.go(target)
++
++    def loop_address(self, address):
++        name = self.program.tables.handler(self.program.words[address])
++        return self.program.immediate(address) if name.startswith("b") else self.program.following[address]
++
++    def block(self, leader):
++        block = [leader]
++        while True:
++            following = self.program.following[block[-1]]
++            if following not in self.inside or following in self.leaders:
++                return block
++            block.append(following)
++
++    def go(self, target):
++        if target in self.leaders and target not in self.program.idle:
++            return [f"goto F_{target:04x};"]
++        return [f"s.o.pc = 0x{target:04x};", "next = kDispatch;", "goto leave;"]
++
++    def loop_end(self, end):
++        lines = [f"if (s.r.st[2] == 0x{end:04x} && s.r.st[3] > 0) {{", "    s.r.st[3]--;", "    if (s.r.st[3] > 0) {"]
++        for start in sorted(self.program.loop_starts.get(end, ())):
++            if start in self.leaders:
++                lines.append(f"        if (s.r.st[0] == 0x{start:04x}) goto F_{start:04x};")
++        lines += [
++            "        s.o.pc = s.r.st[0];",
++            "        next = kDispatch;",
++            "        goto leave;",
++            "    }",
++            "    s.PopStack(DSP::StackRegister::Call);",
++            "    s.PopStack(DSP::StackRegister::LoopAddress);",
++            "    s.PopStack(DSP::StackRegister::LoopCounter);",
++            "}",
++        ]
++        return lines
++
++    def loop_body(self, address):
++        program = self.program
++        inst = program.words[address]
++        name = program.tables.handler(inst)
++        following = program.following[address]
++        end = self.loop_address(address)
++        skip = self.jump((end + 1) & 0xFFFF)
++        if name.endswith("i"):
++            counter = inst & 0xFF
++            return push_loop(following, end, counter) if counter else skip
++        return ([f"u16 counter = read_reg(s, 0x{inst & 0x1F:x});", "if (counter == 0) {"]
++                + [f"    {line}" for line in skip] + ["}"] + push_loop(following, end, "counter"))
++
++    def emit(self):
++        program = self.program
++        out = [
++            "template <int kMode, bool kLinear>",
++            f"[[gnu::noinline]] static int {self.name}(DSP::SDSP& state, int cycles, int& next) {{",
++            "    Local<kMode, kLinear> s(state);",
++            "    [[maybe_unused]] s64 fv = 0;",
++            "    [[maybe_unused]] bool fc = false;",
++            "    [[maybe_unused]] bool fo = false;",
++            "    [[maybe_unused]] bool pending = false;",
++        ]
++        previous = None
++        for leader in (a for a in self.addresses if a in self.leaders):
++            block = self.block(leader)
++            materialize = f"{inline_ops.MATERIALIZE} " if previous in program.in_chain else ""
++            out.append(f"F_{leader:04x}:")
++            out.append(f"    if (__builtin_expect(cycles < {len(block)} || s.trap, 0)) {{ {materialize}next = 0x{leader:04x}; goto leave; }}")
++            out.append(f"    cycles -= {len(block)};")
++            for i, address in enumerate(block):
++                info = program.info[address]
++                following = program.following[address]
++                body = self.branch_body(address) if self.branch(address) else self.loop_body(address) if info is None else instruction_body(program, address)
++                out.append("    {")
++                out += [f"        {line}" for line in body]
++                out.append("    }")
++                if address != block[-1] and "_dmem(" in "\n".join(body):
++                    materialize = f"{inline_ops.MATERIALIZE} " if address in program.in_chain else ""
++                    out.append(f"    if (__builtin_expect(s.trap, 0)) {{ {materialize}cycles += {len(block) - 1 - i}; next = 0x{following:04x}; goto leave; }}")
++                previous = address
++            end = (program.following[block[-1]] - 1) & 0xFFFF
++            if end in program.loop_ends:
++                out += [f"    {line}" for line in self.loop_end(end)]
++        following = program.following[self.addresses[-1]]
++        if self.addresses[-1] in program.in_chain:
++            out.append(f"    {inline_ops.MATERIALIZE}")
++        out += [
++            f"    next = 0x{following:04x};" if following in program.entry
++            else f"    s.o.pc = 0x{following:04x}; next = kDispatch;",
++            "leave:",
++            "    state.r = s.r;",
++            "    return cycles;",
++            "}",
++            "",
++        ]
++        used = set(re.findall(r"\bgoto (\w+);", "\n".join(out)))
++        return [line for line in out if not line.endswith(":") or line[:-1] in used]
++
++    def enter(self):
++        lines = [f"if (cycles >= {len(self.block(self.head))} && s.exceptions == 0) {{"]
++        for mode, linear in self.variants:
++            variant = f"{'-1' if mode < 0 else f'0x{mode:04x}'}, {'true' if linear else 'false'}"
++            lines.append(f"    if (Local<{variant}>::accepts(s)) {{ cycles = {self.name}<{variant}>(s, cycles, next); goto after_run; }}")
++        return lines + ["}"]
++
++
++def instruction_body(program, address):
++    info = program.info[address]
++    body = info.pre + info.lines
++    if address in program.deferred:
++        body += inline_ops.deferred_flag_statements(info.flags)
++    elif info.flags:
++        body.append(inline_ops.flag_statement(info.flags))
++    if address in program.clears and address not in program.deferred:
++        body.append("pending = false;")
++    return body + info.post
++
++
+ def push_loop(following, loop_address, counter):
+     return [
+         f"s.StoreStack(DSP::StackRegister::Call, 0x{following:04x});",
+@@ -272,6 +490,7 @@
+     following = program.following[address]
+     lines = [
+         f"L_{address:04x}:",
++        *(f"    {line}" for line in (program.runs[address].enter() if address in program.runs else ())),
+         "    if (__builtin_expect(cycles <= 0 || s.exceptions != 0, 0)) {",
+         f"        s.pc = 0x{address:04x};",
+         "        if (cycles <= 0) return cycles;",
+@@ -284,14 +503,7 @@
+         lines.append(f"E_{address:04x}:")
+     info = program.info[address]
+     if info is not None:
+-        body = info.pre + info.lines
+-        if address in program.deferred:
+-            body += inline_ops.deferred_flag_statements(info.flags)
+-        elif info.flags:
+-            body.append(inline_ops.flag_statement(info.flags))
+-        if address in program.clears and address not in program.deferred:
+-            body.append("pending = false;")
+-        body += info.post
++        body = instruction_body(program, address)
+         lines.append("    {")
+         lines += [f"        {line}" for line in body]
+         lines.append("    }")
+@@ -324,7 +536,13 @@
+     pages = {}
+     for address in program.starts:
+         pages.setdefault(program.page_of(address), []).append(address)
++    heads = RUNS.get(name.removeprefix("run_"), {})
++    program.runs = {head: Run(program, head, variants, heads) for head, variants in heads.items()}
+     out = []
++    if program.runs:
++        out += ["constexpr int kDispatch = -2;", "constexpr int kChanged = -3;", ""]
++    for run in program.runs.values():
++        out += run.emit()
+     inlined = 0
+     for page, addresses in pages.items():
+         page_start = len(out)
+@@ -338,6 +556,13 @@
+             "    int entry = next;",
+             "    next = -1;",
+             "    goto select;",
++            "after_run:",
++            "    if (next == kDispatch) { next = -1; goto dispatch; }",
++            "    if (next == kChanged) { next = -1; goto changed; }",
++            f"    if (((next + {program.bias}) / {program.width}) != {page}) return cycles;",
++            "    entry = next;",
++            "    next = -1;",
++            "    goto select;",
+             "changed:",
+             "    if (s.GetAnalyzer().IsLoopEnd(static_cast<u16>(s.pc - 1))) in.HandleLoop();",
+             "dispatch:",

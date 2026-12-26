@@ -1,0 +1,466 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · menos costo del hilo del juego: la reverberación del SDK en f32 y de a 4 muestras (el recompilador pone el gancho que dice game.toml), los pares de flotantes se guardan de una vez y el FIFO se atiende primero. Mismos bits. Cambia el traductor y cpu.h: hay que volver a traducir y compilar todo (isla-iphone).
+--- a/recompiler/recomp.py
++++ b/recompiler/recomp.py
+@@ -182,7 +182,7 @@
+     return lines + [f"    {function_name(start)}(c);" if start else "    return;"]
+ 
+ 
+-def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump, name=None, bodies=None, fixed=None):
++def render_function(start, instrs, entries, dol, stats, replacements, save_context, set_jump, name=None, bodies=None, fixed=None, native={}):
+     if start in replacements:
+         return render_replacement(start, replacements[start], stats)
+     end = start + 4 * len(instrs)
+@@ -201,6 +201,8 @@
+             body.append(f"{label(instr.addr)}:")
+         if instr.addr in emitter.resume_points:
+             body.append(f"{resume_label(instr.addr)}:")
++        if instr.addr in native:
++            body.append(f"    wp::{native[instr.addr]}(c);")
+         if instr.word == 0:
+             continue
+         if instr.mn is None:
+@@ -293,10 +295,11 @@
+     stats = {"functions": 0, "instructions": 0, "illegal": 0, "jump_tables": 0, "unresolved_jumps": 0, "replaced": 0, "unsupported": collections.Counter(), "resumes": []}
+ 
+     fixed = small_data_bases(bodies)
++    native = current.native
+     chunks = []
+     current = []
+     for start in entries:
+-        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump, names.get(start), bodies, fixed))
++        current.extend(render_function(start, bodies[start], entry_set, dol, stats, replacements, save_context, set_jump, names.get(start), bodies, fixed, native))
+         current.append("")
+         if len(current) >= LINES_PER_FILE:
+             chunks.append(current)
+--- a/recompiler/game.py
++++ b/recompiler/game.py
+@@ -16,6 +16,7 @@
+         self.id = config["id"]
+         self.executable = config["executable"]
+         self.sdk = config.get("sdk", {})
++        self.native = {}
+         self.disc = self.folder / config["disc"]
+         self.extracted = self.folder / "extracted"
+         self.dol = self.extracted / "sys" / "main.dol"
+@@ -27,6 +28,7 @@
+         if version:
+             self.analysis = self.folder / version["analysis"]
+             self.sdk = version.get("sdk", self.sdk)
++            self.native = {int(address, 16): name for address, name in version.get("native", {}).items()}
+         self.resources = self.folder / "res"
+         self.symbol_map = ROOT / "reference" / "symbols" / f"{self.id}.map"
+         self.build = ROOT / "build" / key
+--- a/games/wiiparty/game.toml
++++ b/games/wiiparty/game.toml
+@@ -10,6 +10,10 @@
+ [versions.f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c]
+ analysis = "analysis"
+ 
++# Funciones del motor que adelantan un bucle del juego: se llaman al llegar a esa instrucción y el código traducido sigue desde ahí.
++[versions.f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c.native]
++0x80162330 = "axfx_reverb"
++
+ [versions.9c5d9bb7dc58cf07dd7fb677ddf2527563a5b0f79130245b4d3bdf51d7225ba6]
+ analysis = "analysis/SUPJ01"
+ 
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -18,6 +18,7 @@
+     src/gpu/gx_render_common.cpp
+     src/audio/dsp.cpp
+     src/audio/audio.cpp
++    src/audio/axfx.cpp
+     src/audio/dsp_roms.cpp
+     src/ios/ios.cpp
+     src/ios/ipc.cpp
+@@ -71,6 +72,9 @@
+     WP_DSP_IROM_PATH="${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_rom.bin"
+     WP_DSP_COEF_PATH="${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_coef.bin")
+ set_source_files_properties(src/audio/dsp_roms.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_rom.bin;${CMAKE_SOURCE_DIR}/third_party/dolphin/Data/Sys/GC/dsp_coef.bin")
++if(EMSCRIPTEN)
++    set_source_files_properties(src/audio/axfx.cpp PROPERTIES COMPILE_OPTIONS -msimd128)
++endif()
+ target_link_libraries(wp_engine PUBLIC wp_dolphin_dsp)
+ if(WIN32)
+     target_link_libraries(wp_engine PUBLIC gdi32 user32 d3d11 d3dcompiler dxgi ole32 windowscodecs dwmapi ws2_32 bcrypt)
+--- a/engine/include/wp/hle.h
++++ b/engine/include/wp/hle.h
+@@ -8,4 +8,6 @@
+ 
+ HleFunction find_replacement(const char* name);
+ 
++void axfx_reverb(Cpu& c) noexcept;
++
+ }
+--- a/engine/include/wp/cpu.h
++++ b/engine/include/wp/cpu.h
+@@ -575,7 +575,8 @@
+     }
+ }
+ 
+-[[gnu::noinline]] inline void load_quantized_general(WP_NOESCAPE Cpu& c, uint32_t d, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++// El tamaño se devuelve por valor: por referencia, cada función traducida con un psq_l o psq_st reservaría pila en memoria.
++[[gnu::noinline]] inline uint32_t load_quantized_general(WP_NOESCAPE Cpu& c, uint32_t d, uint32_t address, uint32_t w, uint32_t index) noexcept {
+     uint32_t gqr = c.spr[kSprGqr0 + index];
+     uint32_t type = (gqr >> 16) & 7;
+     uint32_t scale = (gqr >> 24) & 0x3F;
+@@ -583,49 +584,80 @@
+     c.f[d] = dequantize(address, type, scale, first);
+     if (w) {
+         c.ps1[d] = 1.0;
+-        size = first;
+-    } else {
+-        uint32_t second = 0;
+-        c.ps1[d] = dequantize(address + first, type, scale, second);
+-        size = first + second;
++        return first;
+     }
++    uint32_t second = 0;
++    c.ps1[d] = dequantize(address + first, type, scale, second);
++    return first + second;
+ }
+ 
+-[[gnu::noinline]] inline void store_quantized_general(WP_NOESCAPE Cpu& c, uint32_t s, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++[[gnu::noinline]] inline uint32_t store_quantized_general(WP_NOESCAPE Cpu& c, uint32_t s, uint32_t address, uint32_t w, uint32_t index) noexcept {
+     uint32_t gqr = c.spr[kSprGqr0 + index];
+     uint32_t type = gqr & 7;
+     uint32_t scale = (gqr >> 8) & 0x3F;
+     uint32_t first = 0;
+     quantize(address, static_cast<float>(c.f[s]), type, scale, first);
+     if (w) {
+-        size = first;
+-    } else {
+-        uint32_t second = 0;
+-        quantize(address == kFifoAddress ? address : address + first, static_cast<float>(c.ps1[s]), type, scale, second);
+-        size = first + second;
++        return first;
+     }
++    uint32_t second = 0;
++    quantize(address == kFifoAddress ? address : address + first, static_cast<float>(c.ps1[s]), type, scale, second);
++    return first + second;
+ }
+ 
+-inline void load_quantized(Cpu& c, uint32_t d, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++inline uint32_t load_pair(WP_NOESCAPE Cpu& c, uint32_t d, uint32_t address, uint32_t index) noexcept {
+     if (((c.spr[kSprGqr0 + index] >> 16) & 7) < 4) [[likely]] {
+         c.f[d] = rdf32(address);
+-        c.ps1[d] = w ? 1.0 : rdf32(address + 4);
+-        size = w ? 4 : 8;
+-        return;
++        c.ps1[d] = rdf32(address + 4);
++        return 8;
+     }
+-    load_quantized_general(c, d, address, w, index, size);
++    return load_quantized_general(c, d, address, 0, index);
+ }
+ 
+-inline void store_quantized(Cpu& c, uint32_t s, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++// Los dos valores de una vez cuando ambas páginas están listas y ninguno es NaN; si no, cada uno por su camino.
++[[gnu::noinline]] inline uint32_t store_pair(WP_NOESCAPE Cpu& c, uint32_t s, uint32_t address, uint32_t index) noexcept {
+     if ((c.spr[kSprGqr0 + index] & 7) < 4) [[likely]] {
+-        wrf32(address, static_cast<float>(c.f[s]));
+-        if (!w) {
+-            wrf32(address == kFifoAddress ? address : address + 4, static_cast<float>(c.ps1[s]));
++        const float first = static_cast<float>(c.f[s]), second = static_cast<float>(c.ps1[s]);
++#ifdef WP_PAGE_LOG
++        if ((g_page_ready[address >> kPageShift] & g_page_ready[(address + 4) >> kPageShift]) > (address & 3) && !__builtin_isunordered(first, second)) [[likely]] {
++            uint32_t bits[2];
++            std::memcpy(&bits[0], &first, 4);
++            std::memcpy(&bits[1], &second, 4);
++            bits[0] = __builtin_bswap32(bits[0]);
++            bits[1] = __builtin_bswap32(bits[1]);
++            std::memcpy(g_memory + (address & kAddressMask), &bits[0], 4);
++            std::memcpy(g_memory + ((address + 4) & kAddressMask), &bits[1], 4);
++            return 8;
+         }
+-        size = w ? 4 : 8;
+-        return;
++#endif
++        wrf32(address, first);
++        wrf32(address == kFifoAddress ? address : address + 4, second);
++        return 8;
++    }
++    return store_quantized_general(c, s, address, 0, index);
++}
++
++[[gnu::always_inline]] inline void load_quantized(Cpu& c, uint32_t d, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++    if (!w) {
++        size = load_pair(c, d, address, index);
++    } else if (((c.spr[kSprGqr0 + index] >> 16) & 7) < 4) [[likely]] {
++        c.f[d] = rdf32(address);
++        c.ps1[d] = 1.0;
++        size = 4;
++    } else {
++        size = load_quantized_general(c, d, address, 1, index);
++    }
++}
++
++[[gnu::always_inline]] inline void store_quantized(Cpu& c, uint32_t s, uint32_t address, uint32_t w, uint32_t index, uint32_t& size) noexcept {
++    if (!w) {
++        size = store_pair(c, s, address, index);
++    } else if ((c.spr[kSprGqr0 + index] & 7) < 4) [[likely]] {
++        wrf32(address, static_cast<float>(c.f[s]));
++        size = 4;
++    } else {
++        size = store_quantized_general(c, s, address, 1, index);
+     }
+-    store_quantized_general(c, s, address, w, index, size);
+ }
+ 
+ inline void ps_set(Cpu& c, int d, double x, double y) {
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -5,6 +5,7 @@
+ #include <cstdlib>
+ #include <deque>
+ 
++#include "wp/gx.h"
+ #include "wp/memory.h"
+ #include "wp/runtime.h"
+ 
+@@ -364,6 +365,10 @@
+ #endif
+ 
+ void write8_slow(uint32_t address, uint8_t value) noexcept {
++    if (address == kFifoAddress) {   // lo más frecuente
++        gx::push(value, 1);
++        return;
++    }
+     if (slow_address(address)) {
+         mmio::write8(address, value);
+         return;
+@@ -375,6 +380,10 @@
+ }
+ 
+ void write16_slow(uint32_t address, uint16_t value) noexcept {
++    if (address == kFifoAddress) {   // lo más frecuente
++        gx::push(value, 2);
++        return;
++    }
+     if (slow_address(address)) {
+         mmio::write16(address, value);
+         return;
+@@ -387,6 +396,10 @@
+ }
+ 
+ void write32_slow(uint32_t address, uint32_t value) noexcept {
++    if (address == kFifoAddress) {   // lo más frecuente
++        gx::push(value, 4);
++        return;
++    }
+     if ((address & 0xF0000000) == kLockedCacheBase) {   // ni registro ni página: directo
+         value = __builtin_bswap32(value);
+         std::memcpy(host(address), &value, sizeof value);
+--- /dev/null
++++ b/engine/src/audio/axfx.cpp
+@@ -0,0 +1,209 @@
++// AXFX (SDK): la reverberación HI del juego, la función más pesada del código traducido. Son 96 muestras por canal cada 3 ms con una
++// línea de retardo por paso; traducida instrucción por instrucción relee punteros, índices y coeficientes en cada muestra. Aquí van los
++// mismos pasos en f32 (el mismo redondeo que fmuls/fadds), un canal a la vez y de a 4 muestras.
++#include "wp/hle.h"
++
++#include <algorithm>
++#include <bit>
++#include <type_traits>
++
++namespace wp {
++namespace {
++
++using F4 = float __attribute__((vector_size(16)));
++using U4 = uint32_t __attribute__((vector_size(16)));
++using I4 = int32_t __attribute__((vector_size(16)));
++template <class F> using Bits = std::conditional_t<sizeof(F) == 16, U4, uint32_t>;
++
++template <class U> inline U swap(U v) {
++    return (v << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
++}
++template <class U> inline U load(const uint8_t* p) {
++    U v;
++    std::memcpy(&v, p, sizeof v);
++    return swap(v);
++}
++template <class F> inline F load_float(const uint8_t* p) {
++    return std::bit_cast<F>(load<Bits<F>>(p));
++}
++// Como wrf32: los dos signos del NaN por omisión se guardan igual (guest_float_bits).
++template <class F> inline void store(uint8_t* p, F v) {
++    Bits<F> bits = std::bit_cast<Bits<F>>(v);
++    if constexpr (sizeof(F) == 16) {
++        bits &= ~(static_cast<U4>((bits & 0x7FFFFFFFu) == 0x7FC00000u) & 0x80000000u);
++    } else {
++        bits = guest_float_bits(bits);
++    }
++    bits = swap(bits);
++    std::memcpy(p, &bits, sizeof bits);
++}
++template <class F> inline F to_float(Bits<F> v) {
++    if constexpr (sizeof(F) == 16) {
++        return __builtin_convertvector(static_cast<I4>(v), F4);
++    } else {
++        return static_cast<float>(static_cast<int32_t>(v));
++    }
++}
++// fctiwz: satura, y un NaN da el mínimo.
++template <class F> inline void store_int(uint8_t* p, F v) {
++    Bits<F> bits;
++    if constexpr (sizeof(F) == 16) {
++#ifdef __wasm_simd128__
++        bits = static_cast<U4>(__builtin_wasm_trunc_saturate_s_i32x4_f32x4(v)) | (static_cast<U4>(v != v) & 0x80000000u);
++#else
++        for (int i = 0; i < 4; i++) bits[i] = static_cast<uint32_t>(fpr_bits(convert_to_int(v[i], true)));
++#endif
++    } else {
++        bits = static_cast<uint32_t>(fpr_bits(convert_to_int(v, true)));
++    }
++    bits = swap(bits);
++    std::memcpy(p, &bits, sizeof bits);
++}
++
++// Deja lista para escribir directo cada página del tramo (el registro del retroceso); false si no es RAM.
++bool writable(uint32_t address, uint32_t size) {
++    if (slow_address(address) || (address & 3) != 0) {
++        return false;
++    }
++    for (uint32_t page = address & ~0xFFFu; page < address + size; page += 0x1000u) {
++        if (WP_SLOW_WRITE(page, 4)) {
++            wr32(page, rd32(page));
++        }
++    }
++    return true;
++}
++
++}
++
++// Al principio del bucle de muestras (0x80162330): adelanta todas las que puede y deja al menos una al código traducido, que así termina
++// con los mismos registros y el mismo marco. Los sondeos de interrupciones se descuentan igual (3 por muestra).
++void axfx_reverb(Cpu& c) noexcept {
++    const uint32_t state = c.r[4], frame = c.r[1];
++    const uint32_t extra_in = rd32(state + 0x138), extra_out = rd32(state + 0x13C), delay = rd32(state + 0x3C);
++    const float damp = c.f[1], allpass = c.f[3], keep = c.f[4], wet = c.f[5], cross = c.f[6];
++    const float zero = rdf32(c.r[2] + 0xFFFF94BCu), gain = rdf32(state + 0x140), extra_gain = rdf32(state + 0x144);
++    uint32_t left = std::min(95u - c.r[31], (g_poll_counter - 1) / 3);
++    while (left != 0) {
++        uint32_t count = left;
++        const auto limit = [&](uint32_t index, uint32_t top) {
++            const uint32_t i = rd32(state + index), t = rd32(state + top);
++            count = std::min(count, i < t ? t - i : 1u);
++        };
++        for (uint32_t i : {0x0Cu, 0x10u, 0x14u}) limit(i, 0x18);
++        if (delay != 0) limit(0x38, 0x3C);
++        for (uint32_t i : {0u, 4u, 8u}) limit(0x68 + i, 0x74 + i), limit(0xD4 + i, 0xE0 + i);
++        for (uint32_t i : {0u, 4u}) limit(0xB0 + i, 0xB8 + i);
++
++        const auto line = [&](uint32_t base, uint32_t index) { return rd32(state + base) + 4 * rd32(state + index); };
++        bool ready = writable(state, 0x148);
++        for (uint32_t k = 0; k < 3; k++) {
++            ready &= writable(line(4 * k, 0x14), 4 * count) && writable(line(0xC8 + 4 * k, 0xD4 + 4 * k), 4 * count);
++            ready &= delay == 0 || writable(line(0x2C + 4 * k, 0x38), 4 * count);
++            for (uint32_t i = 0; i < 3; i++) ready &= writable(line(0x44 + 12 * k + 4 * i, 0x68 + 4 * i), 4 * count);
++            for (uint32_t i = 0; i < 2; i++) ready &= writable(line(0x98 + 8 * k + 4 * i, 0xB0 + 4 * i), 4 * count);
++            ready &= writable(rd32(frame + 0x2C + 4 * k), 4 * count);
++            ready &= extra_out == 0 || writable(c.r[k == 0 ? 3 : 4 + k], 4 * count);
++        }
++        if (!ready) {
++            return;
++        }
++
++        float out[3][96];
++        for (uint32_t k = 0; k < 3; k++) {
++            const uint8_t* in = host(rd32(frame + 0x2C + 4 * k));
++            const uint8_t* in2 = extra_in != 0 ? host(rd32(frame + 0x8 + 4 * k)) : nullptr;
++            const uint8_t *tap0 = host(line(4 * k, 0x0C)), *tap1 = host(line(4 * k, 0x10));
++            uint8_t* early = host(line(4 * k, 0x14));
++            uint8_t* pre = delay != 0 ? host(line(0x2C + 4 * k, 0x38)) : nullptr;
++            uint8_t *comb[3], *all[2], *last = host(line(0xC8 + 4 * k, 0xD4 + 4 * k));
++            float g[3], t[3];
++            for (uint32_t i = 0; i < 3; i++) {
++                comb[i] = host(line(0x44 + 12 * k + 4 * i, 0x68 + 4 * i));
++                g[i] = rdf32(state + 0x8C + 4 * i);
++                t[i] = rdf32(state + 0x20 + 4 * i);
++            }
++            for (uint32_t i = 0; i < 2; i++) all[i] = host(line(0x98 + 8 * k + 4 * i, 0xB0 + 4 * i));
++            float low = rdf32(state + 0xFC + 4 * k);
++
++            const auto step = [&]<class F>(uint32_t n, F) __attribute__((always_inline)) {
++                const uint32_t at = 4 * n;
++                Bits<F> sample = load<Bits<F>>(in + at);
++                if (in2 != nullptr) sample += load<Bits<F>>(in2 + at);
++                F x = to_float<F>(sample);
++                const F first = load_float<F>(tap0 + at) * t[0] + load_float<F>(tap1 + at) * t[1];
++                const F dry = load_float<F>(early + at) * t[2] + first;
++                store(early + at, x);
++                if (pre != nullptr) {
++                    const F delayed = load_float<F>(pre + at);
++                    store(pre + at, x);
++                    x = delayed;
++                }
++                F sum = zero - F{};
++                for (uint32_t i = 0; i < 3; i++) {
++                    const F old = load_float<F>(comb[i] + at);
++                    sum = sum + old;
++                    store(comb[i] + at, x + old * g[i]);
++                }
++                const auto diffuse = [&](uint8_t* p, F v) __attribute__((always_inline)) {
++                    const F old = load_float<F>(p + at);
++                    v = v + old * allpass;
++                    store(p + at, v);
++                    return old - v * allpass;
++                };
++                F v = diffuse(all[1], diffuse(all[0], sum)) * keep;
++                if constexpr (sizeof(F) == 16) {
++                    for (int i = 0; i < 4; i++) v[i] = low = v[i] + damp * low;
++                } else {
++                    v = low = v + damp * low;
++                }
++                v = diffuse(last, v) * wet + dry;
++                std::memcpy(out[k] + n, &v, sizeof v);
++            };
++            uint32_t n = 0;
++            // De a 4, salvo que lo recién escrito se vuelva a leer antes de 4 muestras.
++            if (static_cast<uintptr_t>(early - tap0) - 1 >= 12 && static_cast<uintptr_t>(early - tap1) - 1 >= 12) {
++                for (; n + 4 <= count; n += 4) step(n, F4{});
++            }
++            for (; n < count; n++) step(n, 0.0f);
++            store(host(state + 0xFC + 4 * k), low);
++        }
++
++        uint8_t *to[3], *to2[3];
++        for (uint32_t k = 0; k < 3; k++) {
++            to[k] = host(rd32(frame + 0x2C + 4 * k));
++            to2[k] = extra_out != 0 ? host(c.r[k == 0 ? 3 : 4 + k]) : nullptr;
++        }
++        const auto mix = [&]<class F>(uint32_t n, F a, F b, F d) __attribute__((always_inline)) {
++            std::memcpy(&a, out[0] + n, sizeof a);
++            std::memcpy(&b, out[1] + n, sizeof b);
++            std::memcpy(&d, out[2] + n, sizeof d);
++            const F mixed[3] = {a + (b + d) * cross, b + (a + d) * cross, d + (a + b) * cross};
++            for (uint32_t k = 0; k < 3; k++) {
++                store_int(to[k] + 4 * n, mixed[k] * gain);
++                if (extra_out != 0) store_int(to2[k] + 4 * n, mixed[k] * extra_gain);
++            }
++        };
++        uint32_t n = 0;
++        for (; n + 4 <= count; n += 4) mix(n, F4{}, F4{}, F4{});
++        for (; n < count; n++) mix(n, 0.0f, 0.0f, 0.0f);
++
++        const auto advance = [&](uint32_t index, uint32_t top) {
++            const uint32_t i = rd32(state + index) + count;
++            wr32(state + index, i < rd32(state + top) ? i : 0);
++        };
++        for (uint32_t i : {0x0Cu, 0x10u, 0x14u}) advance(i, 0x18);
++        if (delay != 0) advance(0x38, 0x3C);
++        for (uint32_t i : {0u, 4u, 8u}) advance(0x68 + i, 0x74 + i), advance(0xD4 + i, 0xE0 + i);
++        for (uint32_t i : {0u, 4u}) advance(0xB0 + i, 0xB8 + i);
++        for (uint32_t k = 0; k < 3; k++) {
++            wr32(frame + 0x2C + 4 * k, rd32(frame + 0x2C + 4 * k) + 4 * count);
++            if (extra_in != 0) wr32(frame + 0x8 + 4 * k, rd32(frame + 0x8 + 4 * k) + 4 * count);
++            if (extra_out != 0) c.r[k == 0 ? 3 : 4 + k] += 4 * count;
++        }
++        c.r[31] += count;
++        g_poll_counter -= 3 * count;
++        left -= count;
++    }
++}
++
++}
