@@ -2,7 +2,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crearRedIsla, transporteHttp } from './red.js';
-import { comprimir } from './gzip.js';
 import { crearSimFalso } from './simfalso.js';
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,8 +93,9 @@ test('la instantánea se comprime sin Blob (WebKit lo guarda en el proceso de re
   const { Blob, fetch } = globalThis;
   globalThis.Blob = class { constructor() { throw new Error('Blob'); } };
   try {
-    const gz = await comprimir(partes);
-    globalThis.fetch = async () => new Response(gz, { headers: { 'X-Isla-Cuadro': '29' } });
+    let gz = null;
+    globalThis.fetch = async (_, m) => (m.method === 'POST' ? (gz = m.body, new Response()) : new Response(gz, { headers: { 'X-Isla-Cuadro': '29' } }));
+    assert.equal(await transporteHttp().subir({ partida: 1, f: 29 }, partes), gz.byteLength);
     const { f, bytes } = await transporteHttp().bajar({ partida: 1 });
     assert.equal(f, 29);
     assert.deepEqual(Buffer.from(bytes), Buffer.concat(partes));

@@ -36,7 +36,7 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   estado. Huellas viejas que vengan en camino después de servirle el estado se ignoran.
 - **Instantáneas**: el servidor le pide a la **referencia** (conectada, sin esperar estado, mayor racha de huellas coincidentes)
   `il.sube`; ella exporta su estado tras su última huella avalada y lo sube por HTTP (`POST /api/isla/instantanea?partida&f`,
-  comprimido con gzip en la pantalla, en un trabajador de un solo uso y sin `Blob` (`net/gzip.js`): en WebKit los ~100 MB sueltos de un `Blob`
+  comprimido con gzip y mandado desde un trabajador de un solo uso, sin `Blob` (`net/gzip.js`): en WebKit los ~100 MB sueltos de un `Blob`
   viven en el proceso de red hasta que se recolecta; el servidor lo guarda opaco, máx. 64 MB). Quienes esperan reciben `il.snap {f, regs, a}` y lo
   bajan (`GET /api/isla/instantanea?partida`, cabecera `X-Isla-Cuadro`). Si la referencia no empieza a subir en 8 s (20 s si sigue mandando su atraso con `il.va`; o no termina en 45 s: `llegaInstantanea`; son 20–25 MB), se le pide a otra (la que llegue tarde también vale si es más nueva que la guardada); si no hay
   ninguna, sirve la última guardada (o el comienzo, f = −1: la pantalla rehace desde su estado inicial). Con una sola persona
@@ -234,6 +234,8 @@ ve la partida ~9 cuadros atrás.
 ## Pendiente
 - Medir en el iPhone la red con dibujo y la memoria de los puntos, y cuánto para la referencia al subir la instantánea de cada minuto: en el
   banco (Chrome con GPU, juego real, 23-12) la peor llamada `il.sube` tardó 74 ms, con 93,4 MB de estado que viajaban como 1,7 MB en gzip al comienzo; en un minijuego son 20–25 MB (25-12).
+  En una sala de tablero (26-12, Chrome con dos navegadores en el equipo) el peor paso al entregar el estado fue de 472–596 ms con el motor v5.13 (exporta entero y rehace) y
+  de 95–100 ms con el v5.14 (por partes).
 
 ## Mediciones
 (`server/isla/red.test.js`, simulador falso, tiempo virtual; ver la bitácora para el barrido `ISLA_RED_SEMILLAS=1-40`)

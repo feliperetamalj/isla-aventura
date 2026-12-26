@@ -5,7 +5,7 @@
 //   red.paso()   // una vez por cuadro de 60 Hz: registra la entrada propia (si cambió), la manda y simula hasta la hora del servidor
 //   red.on('aviso' | 'fin' | 'estado', fn); red.pausa(true|false); red.atraso(); red.salir(); red.cerrar(); red.dbg
 import { crearRollbackIsla, NEUTRO, quieto as quietoDe, cuantizar } from './rollback.js';
-import { comprimir, descomprimir } from './gzip.js';
+import { comprimir, comprimirYSubir, descomprimir } from './gzip.js';
 
 export const RETRASO = 2;     // cuadros entre capturar la entrada propia y aplicarla (mínimo; sube con la latencia, ver `ajustarRetraso`)
 export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
@@ -21,11 +21,8 @@ const hex = (b) => { let s = ''; for (let i = 0; i < b.length; i++) s += (b[i] <
 
 // Transporte de instantáneas por HTTP (comprimidas con gzip en la pantalla; el servidor las guarda opacas)
 export const transporteHttp = (base = '') => ({
-  async subir({ partida, f }, bytes) {   // bytes: Uint8Array, o una lista de ellos
-    const cuerpo = await comprimir([].concat(bytes));
-    await fetch(`${base}/api/isla/instantanea?partida=${partida}&f=${f}`, { method: 'POST', body: cuerpo, headers: { 'Content-Type': 'application/octet-stream' }, credentials: 'same-origin' });
-    return cuerpo.byteLength;
-  },
+  // bytes: Uint8Array, o una lista de ellos
+  subir: ({ partida, f }, bytes) => comprimirYSubir([].concat(bytes), `${base}/api/isla/instantanea?partida=${partida}&f=${f}`),
   async bajar({ partida }) {
     const r = await fetch(`${base}/api/isla/instantanea?partida=${partida}`, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) return null;
