@@ -9,6 +9,7 @@ import { menuPausa, textoSalir } from '../../shell/pausaOpciones.js';
 import { confirmSheet } from '../../shell/chrome.js';
 import { registrarLocal } from '../../shell/jugadoresLocales.js';
 import { getPairing } from '../../shell/pairing.js';
+import { marcar } from '../../shell/medidor.js';
 import { crearEntradaIsla, punteroDe } from '../input/entrada.js';
 import { cargarTabla } from '../input/tabla.js';
 import { montarTactil } from '../input/tactil.js';
@@ -50,7 +51,7 @@ export function renderIslaPlay(app, params = {}) {
   const aviso = h('div', { 'data-isla-aviso': '', hidden: true, role: 'note', style: { position: 'absolute', left: '50%', top: '10px', transform: 'translateX(-50%)', zIndex: 7, maxWidth: 'min(560px, 90%)',
     background: 'rgba(255,255,255,.94)', color: '#12384f', borderRadius: '14px', padding: '8px 14px', fontWeight: 700, fontSize: '.85rem', textAlign: 'center', boxShadow: '0 4px 14px rgba(0,0,0,.25)', pointerEvents: 'none' } },
     'En pruebas: puede fallar. Todavía falta: revisar todos los minijuegos y afinar el rendimiento en celulares.');
-  const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 11px/1.35 monospace', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '2px 6px', borderRadius: '6px', whiteSpace: 'pre', pointerEvents: 'none' } }, '— FPS') : null;
+  const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '46px', zIndex: 6, font: '700 11px/1.35 monospace', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '2px 6px', borderRadius: '6px', whiteSpace: 'pre', pointerEvents: 'none' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
   // irse de la sala lo dice la página y no el trabajador: cargando todavía no hay red, y al salir el trabajador ya está cortado. Una sola vez:
@@ -288,6 +289,7 @@ export function renderIslaPlay(app, params = {}) {
         if (await isla.cuadro(enLinea ? undefined : dibujar ? { dibujar: true } : { saltar: MODO_SALTAR }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
         cuadro++;
+        if (dibujar) marcar(performance.now() - t0);   // medidor de FPS compartido (Pausa → Gráficos → Avanzado); ?fps=1 es el desglose de Isla
         if (enLinea) reloj.resto();   // la red decide cuántos cuadros corre: un paso por refresco
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
         if (enLinea) break;
