@@ -1,7 +1,7 @@
 // Isla Aventura · qué motor se elige: el juego de verdad si está en el sitio, el simulador solo a propósito, o «En construcción» (sinJuego).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, crearReloj, PASO_MS, BASE, BASE_54, NUEVO_POR_OMISION, NAND_GUARDADO, NAND_MII } from './motor.js';
+import { crearMotor, soloConDatos, factorDeDibujo, imanDeRitmo, crearReloj, hayEntradaDirecta, PASO_MS, BASE, BASE_54, NUEVO_POR_OMISION, NAND_GUARDADO, NAND_MII } from './motor.js';
 
 const asientos = [{ humano: true }, { humano: false }, { humano: false }, { humano: false }];
 const opciones = { canvas: null, guardado: null, mii: new Uint8Array(4), alGuardar() {}, alEvento() {}, asientos };
@@ -185,4 +185,14 @@ test('reloj: en línea (un cuadro por refresco, el resto se conserva) y el imán
   assert.ok(Math.abs(r.acum - PASO_MS) < 1e-9);
   r.empezar(); assert.equal(r.tomar(), true);
   r.resto(); assert.ok(r.acum < PASO_MS);
+});
+
+test('hayEntradaDirecta: solo con un motor que trae wp_arranque_mg; sin motor o sin red, no', async () => {
+  const antes = globalThis.fetch, con = async (f) => { globalThis.fetch = f; return hayEntradaDirecta(); };
+  try {
+    assert.equal(await con(async (u) => ({ ok: u === `${BASE_54}wiiparty.js`, text: async () => 'M["_wp_arranque_mg"]=…' })), true);
+    assert.equal(await con(async () => ({ ok: true, text: async () => 'M["_wp_arranque"]=…' })), false);
+    assert.equal(await con(async () => ({ ok: false, text: async () => 'wp_arranque_mg' })), false);
+    assert.equal(await con(async () => { throw new TypeError('sin red'); }), false);
+  } finally { globalThis.fetch = antes; }
 });

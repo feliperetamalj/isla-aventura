@@ -11,7 +11,8 @@ cp "$W"/games/wiiparty/CMakeFiles/wiiparty.dir/__/__/engine/src/app/{main,wasm_a
 cp "$W"/rel/*.wasm "$D/rel/"
 source "$HOME/emsdk/emsdk_env.sh" > /dev/null 2>&1
 EXPORTA=_main,_wp_iniciar,_wp_cuadro,_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella,_wp_dibujar,_wp_entrada,_wp_leer,_wp_escribir8
-EXPORTA+=,_wp_exportar,_wp_exportado,_wp_importar,_wp_estado_mapa,_malloc,_free
+EXPORTA+=,_wp_exportar,_wp_exportado,_wp_importar,_wp_estado_mapa,_wp_arranque,_wp_arranque_estado,_malloc,_free
+! emnm "$D/in/libwp_engine.a" 2> /dev/null | grep ' T wp_arranque_mg$' > /dev/null || EXPORTA+=,_wp_arranque_mg   # desde la v5.10
 # el módulo principal en dirección fija (0017, desde la v5.5) deja libre el comienzo de la memoria para el Cpu, como el build web
 BASE=(); grep -q -- '-sGLOBAL_BASE=8192' "$W/build.ninja" && BASE=(-sGLOBAL_BASE=8192)
 cd "$D"

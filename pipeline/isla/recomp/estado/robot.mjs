@@ -16,7 +16,8 @@ export function crearRobot(entrada, n, semilla, cuadro) {
   const cada = (k, f, a, b) => { if (prox[k] === undefined) prox[k] = f + entre(1, b); if (f < prox[k]) return false; prox[k] = f + entre(a, b); return true; };
   const sostener = (code, f, dura) => { if (!puestas.has(code)) { as.tecla(code, true); puestas.set(code, f + dura); } };
   return (f, escena) => {
-    for (const [c, hasta] of puestas) if (f >= hasta) { as.tecla(c, false); puestas.delete(c); }
+    for (const [c, hasta] of puestas) if (f >= hasta || escena === 'resultados') { as.tecla(c, false); puestas.delete(c); }
+    if (escena === 'resultados') return;   // ahí elige quien llama; aquí solo se suelta lo que quedó apretado del minijuego
     const min = as.minijuego, jugando = min && !min.menu;
     if (cada('meta', f, 30, 120)) meta = escena === 'inst' && r() < 0.5 ? COMENZAR : r() < 0.5 ? SITIOS[entre(0, 5)] : [r() * 1.6 - 0.8, (r() * 1.4 - 0.7) * (escena === 'inst' ? 0.6 : 1)];
     p = [p[0] + (meta[0] - p[0]) * 0.12, p[1] + (meta[1] - p[1]) * 0.12];

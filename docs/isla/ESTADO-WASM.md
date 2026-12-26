@@ -168,6 +168,11 @@ cuatro argumentos de isla-astra, decisión de isla-opus 13:11; reemplaza al parc
   y el aviso del alta se confirma solo. Los avisos de error (guardado dañado, sin espacio) no se tocan: el pedido no pasa a 2.
 - Dibujo y sonido: el menú y el fundido corren sin verse (~290 cuadros); conviene no dibujar ni sonar hasta que `mr001` esté
   enlazado (escena `mr001`, o el evento `escena` de isla-recomp/isla-mandos).
+- `wp_arranque_mg(mg, solo)` (desde la v5.10, parche 0025), justo después de `wp_arranque`: en vez del tablero, un solo minijuego con el
+  modo Juego libre del original: instrucciones → `mgNNN` → resultados. `solo` = asiento (0–3) que juega solo en los de 1 contra 3; en
+  los de 1 contra 1 juegan los asientos 0 y 1. En los resultados, la primera opción repite sin salir; con las otras el juego vuelve a su
+  menú y el estado pasa a 6 en ese mismo cuadro (escena `menu`): la página se va con eso, no hay otro aviso. No escribe el guardado de
+  Isla Aventura. Prueba en Node: `estado/minijuego.mjs`.
 - El pedido va en el estado del rollback: una pantalla que entra con un estado exportado ya trae el arranque hecho.
 
 **Cómo lo hace**

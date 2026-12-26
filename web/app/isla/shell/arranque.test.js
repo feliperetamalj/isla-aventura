@@ -40,6 +40,9 @@ test('arranqueDe: una persona con su Mii en la ranura 5 y tres CPU', () => {
 test('arranqueDe: los canales siguen el orden de juego (personas primero) y los invitados son distintos', () => {
   const a = arranqueDe({ asientos: h(false, true, true, true), slots: [null, null, 7, null], nivel: 1 });
   assert.equal(a.humanos, 3);
+  assert.equal('mg' in a, false, 'la partida de siempre no pide minijuego');
+  const suelto = arranqueDe({ asientos: h(true, true, false, false), slots: [null, null, null, null], mg: 304, solo: 1 });
+  assert.deepEqual([suelto.mg, suelto.solo], [304, 1]);
   assert.deepEqual(a.mii, [0x10000, 0x80000007, 0x10001, 0], 'J2 invitado 0, J3 la ranura 7, J4 invitado 1, la CPU (J1) en 0');
 });
 

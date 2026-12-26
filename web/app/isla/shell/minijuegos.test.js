@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+// el módulo trae el UI del sitio (sonido y ajustes leen localStorage al cargarse)
+const memoria = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+globalThis.localStorage ??= memoria();
+globalThis.sessionStorage ??= memoria();
+const { listaPorTipo, TIPOS } = await import('./minijuegos.js');
+
+test('listaPorTipo: agrupa por tipo, ordena por número y deja fuera lo que no es de Isla', () => {
+  const datos = {
+    410: { tipo: '4', nombre: 'B', roles: [{ rol: 0, pose: 'lado', botones: [], mov: [] }] },
+    102: { tipo: '4', nombre: 'A', roles: [{ rol: 0, pose: 'vertical', botones: ['A'], mov: [] }] },
+    300: { tipo: '1c3', nombre: 'C', roles: [] },
+    501: { tipo: '1c1', nombre: 'D', roles: [{ rol: 0, pose: 'apuntar', botones: ['A'], mov: [] }] },
+    201: { tipo: '2c2', nombre: 'Pareja' },
+    999: { tipo: '4' },
+  };
+  const l = listaPorTipo(datos);
+  assert.deepEqual(Object.keys(l), TIPOS.map((t) => t.tipo));
+  assert.deepEqual(l['4'].map((m) => [m.mg, m.nombre, m.pose]), [[102, 'A', 'vertical'], [410, 'B', 'lado']]);
+  assert.deepEqual(l['1c3'], [{ mg: 300, nombre: 'C', pose: null }]);
+  assert.deepEqual(l['1c1'].map((m) => m.mg), [501]);
+  assert.deepEqual(listaPorTipo(null), { 4: [], '1c3': [], '1c1': [] });
+});

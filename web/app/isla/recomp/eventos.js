@@ -6,7 +6,7 @@
 //   {tipo:'escena', escena, mg, roles} cambió la escena (escena.js): mg = n.º del minijuego que se juega o se explica (null en el tablero, los menús
 //                            y los resultados) y roles = rol por asiento (0, 2 o null = mira); con esto la entrada cambia sola los controles (también en línea)
 import { clasificarIsla } from '../net/simwasm.js';
-import { leerEscena } from './escena.js';
+import { leerEscena, enInstrucciones } from './escena.js';
 
 const ESCENA = 0x802f5d9c, MODO = 0x80231d6c;
 const enMemoria = (p) => (p >= 0x80000000 && p < 0x81800000) || (p >= 0x90000000 && p < 0x94000000);
@@ -22,15 +22,7 @@ function tarea(leer) {
 
 // Cambios de escena: una vez por cambio confirmado (las transiciones sin escena no cuentan). La escena «inst» lleva el minijuego que explica
 // (ahí se practica y se maneja su menú), pero también muestra los resultados del que se acaba de jugar: esa pasada va sin minijuego.
-// Lo dice el propio juego: al volver de «Practicar» también se viene de mgNNN, pero son instrucciones otra vez. Mientras la escena se arma se usa el orden.
-// → true = instrucciones, false = resultados, null = aún no se sabe. [Leído y visto en memoria] inst@0x802f8a44: S = ptr(BSS+8), u8(S+0x1c4) = 1 si se entró
-// con la bandera 0x100 (del tablero) o 0x80 (de la práctica) de 0x802f5d4c; se escribe antes de crear la tarea ptr(S+0x1bc).
-function enInstrucciones(leer) {
-  let p = ESCENA;
-  for (const d of [0, 0x10, 8]) { p = leer(p, 4) >>> 0; if (!enMemoria(p)) return null; p += d; }
-  const S = leer(p, 4) >>> 0;
-  return enMemoria(S) && enMemoria(leer(S + 0x1bc, 4) >>> 0) ? leer(S + 0x1c4, 1) !== 0 : null;
-}
+// Lo dice el propio juego (escena.js enInstrucciones); mientras la escena se arma se usa el orden.
 export function vigilarEscena(leer) {
   let antes = null, jugado = null;
   return () => {

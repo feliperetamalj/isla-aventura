@@ -32,21 +32,21 @@ Object.assign(globalThis, { document: doc, Node: Nodo, Element: Nodo, HTMLElemen
 globalThis.OffscreenCanvas = class {};
 let trabajadores = [];
 globalThis.Worker = class { vivo = true; eventos = []; pedidos = []; constructor() { trabajadores.push(this); }
-  postMessage(d) { this.pedidos.push(d); setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: d.tipo.startsWith('red.') ? this.eventos.splice(0) : [] } }); }); }
+  postMessage(d) { this.pedidos.push(d); setTimeout(() => { if (this.vivo) this.onmessage({ data: d === 0 ? true : { id: d.id, ok: true, salida: [], eventos: /^(red\.|cuadro)/.test(d.tipo) ? this.eventos.splice(0) : [] } }); }); }
   terminate() { this.vivo = false; } };
 const conJuego = (llega) => { globalThis.fetch = async () => { if (!llega) await new Promise(() => {}); return { ok: true, status: 200, json: async () => ({}), arrayBuffer: async () => new ArrayBuffer(0) }; }; };
 conJuego(true);
 const { renderIslaPlay } = await import('./play.js');
 const { desempaquetar } = await import('../input/muestra.js'), { BIT } = await import('../input/entrada.js');
 
-function abrir({ enLinea = true, control = 'teclado' } = {}) {
+function abrir({ enLinea = true, control = 'teclado', mg } = {}) {
   trabajadores = [];
-  const enviados = [], oyentes = {};
-  const app = { user: { username: 'a' }, api: {}, go() {}, toast() {}, pairing: null,
+  const enviados = [], oyentes = {}, idas = [];
+  const app = { user: { username: 'a' }, api: { islaGuardado: async () => ({ rev: 0, datos: null }) }, go: (...a) => idas.push(a), toast() {}, pairing: null,
     ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
   const asientos = [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
-  const vista = renderIslaPlay(app, { asientos, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
-  return { vista, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
+  const vista = renderIslaPlay(app, { asientos, mg, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
+  return { vista, idas, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
 }
 const hasta = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), 'no llegó'); };
 const errorDe = (p) => p.vista.el.todos().find((x) => x.tagName === 'PRE')?.hijos.join('');
@@ -94,6 +94,51 @@ test('con la partida terminada, B y + no cierran el aviso del final', async () =
   assert.ok(p.vista.el.querySelector('[data-isla-salir]'));
   p.vista.destroy();
   assert.equal(p.salidas(), 1);
+});
+
+for (const [motivo, ida, avisos] of [['fin', ['islaSala', { join: 'ABCD', modo: 'minijuegos' }], 0], ['fuera', ['islaOnline', { modo: 'minijuegos' }], 1]]) test(`al terminar un minijuego en línea (${motivo}) se vuelve a ${ida[0]}`, async () => {
+  conJuego(true);
+  const p = abrir({ mg: 441 });
+  await jugando(p);
+  trabajadores[0].eventos.push({ tipo: 'fin', m: { partida: 1, motivo } });
+  p.recibir('il.vuelve', { partida: 1, s: 1 });
+  await hasta(() => p.vista.el.querySelector('[data-isla-salir]'));
+  p.vista.el.querySelector('[data-isla-salir]').oyentes.click();
+  p.vista.destroy();
+  assert.deepEqual(p.idas, [ida]);
+  assert.equal(p.salidas(), avisos);
+});
+
+for (const [mg, llegada, destino] of [[441, 'inst', 'islaMinijuegos'], [undefined, 'mr001', 'isla']]) test(`en local, al volver el juego a su menú se va a ${destino}`, async () => {
+  conJuego(true);
+  const p = abrir({ enLinea: false, mg });
+  await hasta(() => errorDe(p) || trabajadores.some((t) => t.pedidos.some((d) => d.arranque)));
+  const t = trabajadores.find((x) => x.pedidos.some((d) => d.arranque));
+  assert.equal(t.pedidos.find((d) => d.arranque).arranque.mg, mg);
+  await jugando(p);
+  let reloj = performance.now();
+  const escena = async (e) => {
+    t.eventos.push({ tipo: 'escena', escena: e, mg: null, roles: null });
+    for (let i = 0; i < 200 && t.eventos.length; i++) { cuadro?.(reloj += 17); await new Promise((r) => setTimeout(r, 2)); }
+    await new Promise((r) => setTimeout(r, 5));
+  };
+  await escena('menu');
+  assert.deepEqual(p.idas, [], 'antes de llegar es el paso por el menú');
+  await escena(llegada); await escena('menu');
+  assert.deepEqual(p.idas.map((x) => x[0]), [destino]);
+  p.vista.destroy();
+});
+
+test('en línea, si el juego ya salió de los resultados, el fin lleva a la sala sin otro aviso', async () => {
+  conJuego(true);
+  const p = abrir({ mg: 441 });
+  await jugando(p);
+  trabajadores[0].eventos.push({ tipo: 'escena', escena: 'inst', mg: null, roles: null }, { tipo: 'escena', escena: 'menu', mg: null, roles: null }, { tipo: 'fin', m: { partida: 1, motivo: 'fin' } });
+  p.recibir('il.vuelve', { partida: 1, s: 1 });
+  await hasta(() => p.idas.length);
+  assert.deepEqual(p.idas, [['islaSala', { join: 'ABCD', modo: 'minijuegos' }]]);
+  p.vista.destroy();
+  assert.equal(p.salidas(), 0, 'sigue en la sala');
 });
 
 test('la partida local no manda nada a la sala', async () => {

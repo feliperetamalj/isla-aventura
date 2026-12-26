@@ -2,7 +2,7 @@
 // el ejemplo observado en Dolphin (gana J3, J1 y J2 empatan a 28 casillas, J4 a 33) y controles negativos que deben dar null.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clasificarIsla } from './simwasm.js';
+import { clasificarIsla, clasificarMinijuego } from './simwasm.js';
 
 function memoria({ estado = 22, fin = 1, modo = 0, nombre = 'mr001', ganador = 2, victoria = 1, distancia = [28, 28, 0, 33] } = {}) {
   const m = new Map(), w32 = (p, v) => m.set(p, ['u32', v >>> 0]), w8 = (p, v) => m.set(p, ['u8', v]);
@@ -25,6 +25,30 @@ test('resultados de Isla: ganador primero, empates compartidos, puestos por asie
 test('fuera de los resultados o con datos incoherentes: null', () => {
   for (const caso of [{ estado: 21 }, { fin: 0 }, { modo: 1 }, { nombre: 'mr002' }, { nombre: 'menu1' }, { victoria: 0 }]) assert.equal(clasificarIsla(memoria(caso)), null, JSON.stringify(caso));
   assert.equal(clasificarIsla(() => 0), null, 'memoria vacía');
+});
+
+// un minijuego suelto (Juego libre) en la escena inst: S+0x1c4 = 1 son las instrucciones, 0 los resultados
+function suelto({ modo = 0x12, instrucciones = 0, grupo = [0, 1, 1, 1], puesto = [1, 0, 0, 0] } = {}) {
+  const base = memoria({ modo, nombre: 'inst' }), S = 0x80503000, m = new Map([[0x80500208, S], [S + 0x1bc, 0x80503400], [S + 0x1c4, instrucciones], [0x80235d8c, 304], [0x80235d90, 2]]);
+  for (let i = 0; i < 4; i++) { m.set(0x80231984 + 0x30 * i, grupo[i]); m.set(0x802319a8 + 0x30 * i, puesto[i]); }
+  return (p, n) => m.get(p) ?? base(p, n);
+}
+
+test('un minijuego suelto: puestos desde 1 y null para quien mira el duelo', () => {
+  assert.deepEqual(clasificarMinijuego(suelto()), { puesto: [2, 1, 1, 1] });
+  assert.deepEqual(clasificarMinijuego(suelto({ grupo: [0, 1, -1, -1], puesto: [0, 1, 0, 0] })), { puesto: [1, 2, null, null] });
+  for (const caso of [{ modo: 0 }, { instrucciones: 1 }]) assert.equal(clasificarMinijuego(suelto(caso)), null, JSON.stringify(caso));
+  assert.equal(clasificarMinijuego(memoria()), null, 'la partida de Isla');
+});
+
+test('un minijuego suelto termina cuando sus resultados ya se vieron un rato', async () => {
+  const { simWasm } = await import('./simwasm.js');
+  const sim = simWasm({ _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_cuadro() {}, _wp_leer: suelto(),
+    _wp_escribir8() {}, _wp_guardar() {}, _wp_restaurar() {}, _wp_olvidar_antes() {}, _wp_exportar() {}, _wp_exportado() {}, _wp_importar() {} });
+  let n = 0;
+  while (!sim.fin() && n < 1000) { sim.cuadro([null, null, null, null]); n++; }
+  assert.ok(n >= 300 && n < 310, `terminó a los ${n} cuadros`);
+  assert.deepEqual(sim.fin().puesto, [2, 1, 1, 1]);
 });
 
 // isla-re-astra 23-12 04:24: el resultado ya visto viaja en la instantánea (si el estado 22 terminó antes de la foto, quien la carga vota igual)

@@ -27,5 +27,9 @@ export function renderIslaMenu(app) {
       mode('online', { icon: I.globe, color: 'ico-leaf', title: 'En línea', badge: 'En pruebas', desc: 'Una partida de hasta cuatro, cada uno desde su casa. Con mala conexión puede ir a saltos.', onClick: () => app.go('islaOnline') }),
       mode('ranking', { icon: I.trophy, color: 'ico-sun', title: 'Ranking', desc: 'Quién ganó más partidas en línea.', onClick: () => abrirRanking(app) }))),
     enlaceCodigo());
+  // modo Minijuegos (docs/isla/MINIJUEGOS-PLAN.md): oculto tras ?minijuegos=1, y solo si el motor del sitio ya tiene la entrada directa
+  if (new URLSearchParams(location.search).get('minijuegos') === '1') import('./motor.js').then((m) => m.hayEntradaDirecta()).then((hay) => {
+    if (hay) el.querySelector('[data-mode="ranking"]').before(mode('minijuegos', { icon: I.play, color: 'ico-sun', title: 'Minijuegos', badge: 'En pruebas', desc: 'Elige un minijuego y juégalo directo, sin tablero.', onClick: () => app.go('islaMinijuegos') }));
+  });
   return { el, focus: () => el.querySelector('[data-mode="local"]')?.focus({ preventScroll: true }) };
 }

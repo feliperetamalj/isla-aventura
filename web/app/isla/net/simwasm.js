@@ -3,7 +3,7 @@
 // fin(). Es la versión del navegador de pipeline/isla/recomp/estado/simwasm.mjs (isla-vm), que la probó en Node con el juego real: misma
 // lógica de relevo por la CPU (MAPA § 7.1) y del punto con su cuadro. Corre DENTRO del trabajador (llamadas síncronas a M._wp_*).
 //   const sim = simWasm(M, { audio })   audio() vacía el anillo del DSP; sim.sonido() devuelve lo de los cuadros no rehechos
-import { leerEscena } from '../recomp/escena.js';
+import { leerEscena, enInstrucciones } from '../recomp/escena.js';
 
 const MUESTRA = 15, N = 4;
 // byte de control del asiento i (0 humano, 1 consola); cuenta de humanos (u8, se calcula si aún vale 0); bit 2 de u16be(VETO): pausa o diálogo
@@ -13,7 +13,8 @@ const QUIETO = Uint8Array.from({ length: MUESTRA }, (_, i) => (i === MUESTRA - 1
 // fin de la partida (MAPA § 4, § 5.1 y «Ejemplo de lectura durante los resultados», isla-re-astra): escena activa N = ptr(0x802f5d9c)
 // con nombre «mr001», su BSS = ptr(ptr(N)+0x10), S = ptr(BSS+0x14), T = ptr(S+0x1c8); en el estado 22 de T, B = ptr(T+0x1d4) con la
 // marca de fin B+0xe8 y G = ptr(B+0x98): ganador en B+0x11c y distancias en G+0x1f4. Modo de juego (0 = Isla Aventura) en 0x80231d6c
-const ESCENA = 0x802f5d9c, MODO = 0x80231d6c;
+const ESCENA = 0x802f5d9c, MODO = 0x80231d6c, JUEGO_LIBRE = 0x12;
+const VER_RESULTADO = 300;   // cuadros que un minijuego suelto muestra sus resultados antes de darse por terminado
 const enMemoria = (p) => (p >= 0x80000000 && p < 0x81800000) || (p >= 0x90000000 && p < 0x94000000);
 
 // → { orden, puesto, distancia } (asientos 0…3; puesto desde 1, empates compartidos) o null si el juego no está en los resultados
@@ -34,6 +35,14 @@ export function clasificarIsla(leer) {
   const distancia = asientos.map((i) => u32(G + 0x1f4 + i * 4) | 0);
   const resto = asientos.filter((i) => i !== ganador).sort((i, j) => distancia[i] - distancia[j] || i - j);
   return { orden: [ganador, ...resto], puesto: asientos.map((i) => (i === ganador ? 1 : 2 + resto.filter((j) => distancia[j] < distancia[i]).length)), distancia };
+}
+
+// un minijuego suelto (Juego libre) en sus resultados → { puesto } (por asiento, desde 1, empates compartidos; null = miraba el duelo) o null.
+// Ficha de cada jugador: grupo +0x04 (negativo = mira) y puesto +0x28 (0 = primero), ya escritos al llegar a esa escena
+export function clasificarMinijuego(leer) {
+  if (leer(MODO, 4) >>> 0 !== JUEGO_LIBRE || leerEscena(leer)?.escena !== 'inst' || enInstrucciones(leer) !== false) return null;
+  const F = 0x80231980;
+  return { puesto: [0, 1, 2, 3].map((i) => ((leer(F + PASO * i + 4, 4) | 0) < 0 ? null : (leer(F + PASO * i + 0x28, 4) >>> 0) + 1)) };
 }
 
 // texturas que el juego copió de la pantalla una sola vez (caras de los Mii, fondos): están solo en la GPU, así que el estado exportado no
@@ -94,10 +103,13 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
         copias.push(n); if (copias.length > 8) copias.shift();
       }
       // el resultado queda pegado al estado (va en guardar/restaurar): el estado 22 puede durar menos que el paso entre huellas
-      if (!resultado) resultado = clasificarIsla((d, n) => M._wp_leer(d, n));
+      if (!resultado) {
+        const leer = (d, n) => M._wp_leer(d, n), suelto = clasificarMinijuego(leer);
+        resultado = suelto ? { ...suelto, desde: f } : clasificarIsla(leer);
+      }
       const trozos = audio();
-      // el estado 2 llega antes de que el tablero esté enlazado: se espera la escena (con 3–5 se deja de tapar)
-      if (tapado) { const a = arranque(); tapado = a === 1 || (a === 2 && leerEscena((d, n) => M._wp_leer(d, n))?.escena !== 'mr001'); }
+      // el estado 2 llega antes de que el tablero (o las instrucciones de un minijuego suelto) esté enlazado: se espera la escena (con 3–5 se deja de tapar)
+      if (tapado) { const a = arranque(); tapado = a === 1 || (a === 2 && !/^(mr001|inst)$/.test(leerEscena((d, n) => M._wp_leer(d, n))?.escena)); }
       if (!rehecho && !tapado) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
     perdio: () => perdio,   // el último cuadro corrió sin dibujar y se perdió una copia de una sola vez
@@ -141,7 +153,7 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },
     falta: () => null,   // el disco se lee con XHR síncrono en el trabajador: una pantalla lenta se atrasa y se pone al día
-    fin: () => resultado,
+    fin: () => (resultado?.desde && f < resultado.desde + VER_RESULTADO ? null : resultado),
     // por turnos (la red pide lockstep): todo lo que no es un minijuego
     tablero: () => !/^mg/.test(leerEscena((d, n) => M._wp_leer(d, n))?.escena ?? ''),
     get cuadroActual() { return f; },

@@ -31,11 +31,12 @@ export function nivelMaximo(bytes) {
  * mii[c] es el jugador del canal c del juego (personas primero, ordenDeJuego): 0x80000000 | ranura de la base RFL, o 0x10000 + n.º de invitado
  * (0…5, distinto por persona); las CPU llevan 0 (el juego sortea sus Mii). `nueva` = alta confirmada: la cuenta se leyó bien y no tiene guardado (rev 0, guardado.js
  * cargar() → null); solo entonces el motor puede dar de alta un perfil nuevo (isla-astra 12:40). → null si no hay ninguna persona.
+ * mg = el minijuego suelto del modo Minijuegos (wp_arranque_mg) y solo = el canal que juega solo en los de 1 contra 3.
  */
-export function arranqueDe({ asientos, slots, nivel = NIVEL_POR_OMISION, maximo = NIVEL_BASE, nueva = false }) {
+export function arranqueDe({ asientos, slots, nivel = NIVEL_POR_OMISION, maximo = NIVEL_BASE, nueva = false, mg = null, solo = 0 }) {
   const orden = ordenDeJuego(asientos), humanos = asientos.filter((a) => a.humano).length;
   if (humanos < 1) return null;
   let invitado = 0;
   const mii = orden.map((s, c) => (c >= humanos ? 0 : slots[s] != null ? (0x80000000 | slots[s]) >>> 0 : 0x10000 + invitado++));
-  return { humanos, nivel: Math.max(0, Math.min(Number.isInteger(nivel) ? nivel : NIVEL_POR_OMISION, maximo)), mii, nueva: nueva === true };
+  return { humanos, nivel: Math.max(0, Math.min(Number.isInteger(nivel) ? nivel : NIVEL_POR_OMISION, maximo)), mii, nueva: nueva === true, ...(mg ? { mg, solo } : {}) };
 }

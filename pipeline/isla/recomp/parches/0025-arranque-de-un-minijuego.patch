@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · arranque directo a un solo minijuego (wp_arranque_mg), con el modo Juego libre del juego. Solo cambia el motor (isla-red).
+--- a/engine/src/core/arranque.cpp
++++ b/engine/src/core/arranque.cpp
+@@ -4,6 +4,9 @@
+ // propias rutinas del juego los pasos 1–5 (modo, asientos, Mii, nivel, 802fe0c0) y se vuelve al despachador sin encolarlo. La tarea
+ // exterior 802f8a40 consume el bit 0 y empuja mr001 sola (paso 6). Direcciones del menú en la disposición del MAPA (sección 1 en
+ // 0x802f8900); se reubican con la sección 1 enlazada.
++// Con wp_arranque_mg, en cambio, un solo minijuego con el modo del juego para eso (Juego libre, 0x12): instrucciones, minijuego y
++// resultados, con las rutinas de su cuadrícula. Al salir de los resultados el menú se vuelve a cargar y pide otra vez 8030e5c0: ahí
++// termina (kVolvio) y el menú queda en negro.
+ #include <cstdint>
+ 
+ #include "wp/cpu.h"
+@@ -14,7 +17,7 @@
+ namespace {
+ 
+ constexpr uint32_t kMenuModule = 3, kMapaSeccion1 = 0x802f8900;
+-constexpr uint32_t kEntrada = 0x8030e5c0, kVuelta = 0x80303a58, kOpciones = 0x8038b860;
++constexpr uint32_t kEntrada = 0x8030e5c0, kVuelta = 0x80303a58, kOpciones = 0x8038b860, kJuegoLibre = 0x12;
+ 
+ struct Pedido {
+     uint32_t armado = 0;   // 1 = esperando la llamada; después, el resultado (Estado)
+@@ -24,10 +27,12 @@
+     uint32_t correa = 0;    // 1 cuando ya se marcó la pulsación del aviso de la correa
+     uint32_t nueva = 0;     // alta confirmada por el sitio
+     uint32_t cierre = 0;    // pendiente hasta el primer destructor de menú
++    uint32_t mg = 0;        // 0 = Isla Aventura; si no, el minijuego
++    uint32_t solo = 0;      // en los de 1 contra 3, el asiento que juega solo
+ };
+ Pedido g_pedido;
+ 
+-enum Estado : uint32_t { kEsperando = 1, kHecho = 2, kFueraDeLugar = 3, kNivelNoHabilitado = 4, kMiiInvalido = 5 };
++enum Estado : uint32_t { kEsperando = 1, kHecho = 2, kFueraDeLugar = 3, kNivelNoHabilitado = 4, kMiiInvalido = 5, kVolvio = 6 };
+ 
+ state::Subsystem g_state("arranque", [](state::Writer& w) { w.value(g_pedido); }, [](state::Reader& r) { r.value(g_pedido); });
+ 
+@@ -60,7 +65,7 @@
+ }  // namespace
+ 
+ bool armado() {
+-    return g_pedido.armado == kEsperando || g_pedido.cierre;
++    return g_pedido.armado == kEsperando || g_pedido.cierre || (g_pedido.mg && g_pedido.armado == kHecho);
+ }
+ 
+ // en el límite de cuadro: con boot.rel (módulo 1) enlazado, su tarea del aviso de la correa recibe la pulsación ya hecha (tarea+0x1b8 = 1,
+@@ -116,8 +121,9 @@
+         }
+         return false;
+     }
+-    if (g_pedido.armado != kEsperando) return false;
+-    if (direccion == base + 0x16850 && c.lr == 0x0100b0cc && g_pedido.nueva) {
++    const bool vuelve = g_pedido.mg && g_pedido.armado == kHecho;
++    if (g_pedido.armado != kEsperando && !vuelve) return false;
++    if (!vuelve && direccion == base + 0x16850 && c.lr == 0x0100b0cc && g_pedido.nueva) {
+         const uint32_t tabla = rd32(info + 16), bss = rd32(tabla + 48) & ~1u, datos = rd32(tabla + 40) & ~1u;
+         const uint32_t tarea = rd32(bss + 8), gestor = tarea ? rd32(tarea + 0x1bc) : 0;
+         if (!gestor || rd32(gestor + 0x1f0) != 1) return false;
+@@ -139,7 +145,12 @@
+         g_pedido.armado = kFueraDeLugar;   // otra llegada (reentrada, pila con más escenas): título normal
+         return false;
+     }
+-    uint32_t h = g_pedido.humanos, nivel = g_pedido.nivel, ids[4];
++    if (vuelve) {
++        g_pedido.armado = kVolvio;
++        return true;
++    }
++    const uint32_t h = g_pedido.humanos, nivel = g_pedido.nivel, mg = g_pedido.mg, modo = mg ? kJuegoLibre : 0;
++    uint32_t ids[4];
+     if (h < 1 || h > 4) { g_pedido.armado = kMiiInvalido; return false; }
+     for (uint32_t i = 0; i < h; i++) {
+         if (!id_de(g_pedido.mii[i], ids[i])) {
+@@ -158,9 +169,9 @@
+         c.r[1] = pila - 0x40;   // marco propio en la pila del hilo: 8 bytes temporales para la identidad del Mii
+         wr32(c.r[1], pila);
+         uint32_t temporal = c.r[1] + 0x10;
+-        llamar(c, 0x80007520, vuelta, 0);                                       // 1. modo 0 (Isla Aventura)
+-        llamar(c, 0x80007540, vuelta, llamar(c, 0x8000e1f0, vuelta, 0));        //    categoría
+-        llamar(c, menu(0x802fe550), vuelta, 0);                                 //    selección del menú
++        llamar(c, 0x80007520, vuelta, modo);                                    // 1. modo
++        llamar(c, 0x80007540, vuelta, llamar(c, 0x8000e1f0, vuelta, modo));     //    categoría
++        llamar(c, menu(0x802fe550), vuelta, modo);                              //    selección del menú
+         llamar(c, menu(0x802fd810), vuelta, 4);                                 // 2. total 4
+         llamar(c, menu(0x802fd830), vuelta, h);                                 //    humanos (y byte CPU de las 4 fichas)
+         llamar(c, menu(0x802fd8b0), vuelta, h);                                 //    canales humanos
+@@ -179,14 +190,21 @@
+             }
+             llamar(c, menu(0x802feba0), vuelta, nivel);                         //    CPU: sortea sus Mii
+         }
++        if (mg) {
++            llamar(c, menu(0x802fddf0), vuelta, mg);                            // 5. minijuego, tipo, cuántos juegan y grupos
++            for (uint32_t i = 0; mg / 100 == 3 && i < 4; i++) {
++                llamar(c, 0x8000fca0, vuelta, i, i != g_pedido.solo);           //    1 contra 3: 0 solo, 1 los demás
++            }
++            wr32(0x802f5d4c, rd32(0x802f5d4c) | 4);                             //    sin escribir el guardado de Isla Aventura
++        }
+         c.r[1] = pila;
+     }
+     g_pedido.armado = kHecho;
+     g_pedido.cierre = 1;
+-    // 5. 802fe0c0 al final y con la vuelta del despachador: si cede el hilo (espera el audio), la pila única lo reanuda dentro y al
++    // 5. 802fe0c0 (Isla) u 802fdf50 (un minijuego) al final y con la vuelta del despachador: si cede el hilo (espera el audio), la pila única lo reanuda dentro y al
+     // terminar sigue en 80303a58, como si hubiera vuelto 8030e5c0 sin encolar el título
+     c.lr = vuelta;
+-    call(c, menu(0x802fe0c0));
++    call(c, menu(mg ? 0x802fdf50 : 0x802fe0c0));
+     return true;
+ }
+ 
+@@ -200,7 +218,13 @@
+ EMSCRIPTEN_KEEPALIVE void wp_arranque(uint32_t humanos, uint32_t nivel, const uint32_t* mii, uint32_t nueva) {
+     wp::arranque::g_pedido = {1, humanos, nivel, {mii[0], mii[1], mii[2], mii[3]}, 0, nueva == 1, 0};
+ }
+-// 0 sin pedido, 1 esperando, 2 hecho, 3 llegó fuera de lugar, 4 nivel no habilitado, 5 Mii inválido (3–5: siguió el título normal)
++// después de wp_arranque, en vez del tablero: el minijuego mg (100–499) y, en los de 1 contra 3, el asiento que juega solo (0–3)
++EMSCRIPTEN_KEEPALIVE void wp_arranque_mg(uint32_t mg, uint32_t solo) {
++    wp::arranque::g_pedido.mg = mg;
++    wp::arranque::g_pedido.solo = solo;
++}
++// 0 sin pedido, 1 esperando, 2 hecho, 3 llegó fuera de lugar, 4 nivel no habilitado, 5 Mii inválido (3–5: siguió el título normal),
++// 6 volvió del minijuego
+ EMSCRIPTEN_KEEPALIVE uint32_t wp_arranque_estado() {
+     return wp::arranque::g_pedido.armado;
+ }

@@ -10,6 +10,10 @@ const BOTONES = new Set(['A', 'B', '1', '2', 'cruz']), MOVS = new Set(['agitar',
 // la respuesta en el código de cada uno. Sin esto, la palanca a fondo daba solo del 67 al 76 % de lo que da un Wii Remote.
 const TOPE_GRADOS = { 102: 65, 104: 60, 302: 90, 403: 90, 404: 90, 407: 90 };
 
+// Modo Minijuegos: los que ya entran directo y vuelven de punta a punta; los demás salen «Pronto» y no se eligen (el servidor tampoco los acepta).
+// shortcut: lista a mano, se borra cuando estén los 57
+export const LISTOS = new Set([100, 101, 102, 104, 106, 107, 108, 109, 110, 111, 112, 300, 301, 302, 303, 304, 400, 401, 402, 403, 404, 405, 406, 407, 408, 410, 411, 412, 413, 414, 441]);
+
 export function validarRol(r) {
   if (!r || !POSES.includes(r.pose) || !Array.isArray(r.botones) || !r.botones.every((b) => BOTONES.has(b)) || !Array.isArray(r.mov) || !r.mov.every((m) => MOVS.has(m))) {
     throw new Error(`rol de minijuego inválido: ${JSON.stringify(r)}`);
@@ -28,6 +32,8 @@ export function crearTabla(datos) {
   return {
     // el rol pedido (rol 0 si el minijuego no tiene ese); null si el minijuego no está
     minijuego(mg, rol = 0) { const m = datos?.[mg]; return m ? conTope(mg, conGolpe(mg, conA(m.roles.find((r) => r.rol === rol) ?? m.roles[0]))) ?? null : null; },
+    // los que se pueden elegir sueltos (modo Minijuegos): número, nombre y tipo
+    get lista() { return Object.entries(datos ?? {}).filter(([, m]) => m.nombre && m.tipo).map(([n, m]) => ({ n: +n, nombre: m.nombre, tipo: String(m.tipo) })); },
     get tamano() { return Object.keys(datos ?? {}).length; },
   };
 }

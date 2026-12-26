@@ -81,12 +81,12 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   entradas** (desvío). Ahora usa `performance.now()`.
 
 ## Protocolo (`il.*`)
-Cliente → servidor: `il.create {visibility, motor}`, `il.join {code, motor}`, `il.leave`, `il.list`, `il.ready {ready}`, `il.invite {username}`,
-`il.ping {rtt}`, `il.nivel {nivel}` (anfitrión, en la sala: 0 Novato, 1 Intermedio por omisión, 2 Avanzado), `il.start` (anfitrión), `il.in {partida, d: [[f, hex], …] (≤ 8)}`, `il.h {partida, f, h}`, `il.snap {partida}`,
+Cliente → servidor: `il.create {visibility, motor, modo}`, `il.join {code, motor}`, `il.leave`, `il.list`, `il.ready {ready}`, `il.invite {username}`,
+`il.ping {rtt}`, `il.nivel {nivel}` (anfitrión, en la sala: 0 Novato, 1 Intermedio por omisión, 2 Avanzado), `il.mg {mg}` (anfitrión, en una sala de Minijuegos), `il.start` (anfitrión), `il.in {partida, d: [[f, hex], …] (≤ 8)}`, `il.h {partida, f, h}`, `il.snap {partida}`,
 `il.pausa {partida, pausa}`, `il.falta {partida, f}`, `il.listo {partida}`, `il.fin {partida, f, r}`.
 
 Servidor → cliente: `il.state {sala}`, `il.pings`, `il.salas {salas, mia}`, `il.left`, `il.invited`, `il.start {partida, seed, startsAt,
-holgura, cada, humanos, nivel, motor, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
+holgura, cada, humanos, nivel, mg, motor, asientos: [{username, name, mii} | {cpu: true}]}` (personas en los asientos 0…humanos−1; canal k = asiento k),
 `il.in {partida, s, d}`, `il.mov {partida, de, a}`, `il.cf {partida, f, a, l}`, `il.desvio {partida, f}`, `il.sube {partida}`,
 `il.snap {partida, f, regs, a, startsAt, pausa}`, `il.espera | il.vuelve | il.sale {partida, s}`, `il.pausa {partida, f, motivo} | {votos, quiere}`,
 `il.sigue {partida, startsAt}`, `il.solo {partida}`, `il.fin {partida, motivo: 'fin'|'abandono'|'fuera', resultado}`. `WSR_ISLA_RED=0` lo apaga.
@@ -125,6 +125,11 @@ red.pausa(true); red.atraso(); red.salir(); red.cerrar(); red.dbg;
   con otro a medias (el de afuera volvía al punto del de adentro y la partida quedaba negra).
 - **Enganchado**: `recomp/trabajador.js` atiende `red.*` con `simWasm`, `isla.red()` lleva la red al trabajador, `shell/play.js` usa
   `islaEnLinea` si hay `params.enLinea` y el menú muestra «En línea» con `?isla=enlinea`.
+- **Modo Minijuegos** (sala con `modo: 'minijuegos'`): el anfitrión elige el minijuego y `il.start` lo trae en `mg`; cada pantalla entra
+  directo (`wp_arranque_mg`). En los de 1 contra 3 el asiento que juega solo es `seed % humanos`; en los de 1 contra 1 no se empieza con
+  más de dos personas. El resultado son los puestos que deja el juego en sus fichas (`clasificarMinijuego`, `null` = no jugó), por el mismo
+  consenso que la partida entera; al terminar se vuelve a la sala. El ranking guarda el minijuego de cada partida: se ve por minijuego, el
+  general de todos o el de Isla Aventura (`/api/isla/ranking?minijuegos=`).
 - **Avisos**: la pantalla recibe `{ tipo: 'red', aviso: { tipo, s } }` (corte, espera, vuelve, sale, desvío, carga, pausa, voto).
 - **Arranque directo** (ESTADO-WASM § 4): las pantallas piden lo mismo (`shell/arranque.js`); la red avisa `{ tipo: 'arranque', estado }`
   al cambiar y no suena hasta que el tablero (`mr001`) está enlazado. Quien vuelve con un estado exportado no lo pide.

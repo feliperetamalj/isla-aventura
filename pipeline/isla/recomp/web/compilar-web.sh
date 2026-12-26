@@ -18,6 +18,7 @@ PIC=-fPIC; [ -e "$S/recompiler/fix_cpu.py" ] && PIC=-fvisibility=default
 CF="-DWP_SINGLE_STACK -DWP_PAGE_LOG -fwasm-exceptions -sSUPPORT_LONGJMP=wasm $PIC"
 EXPORTA=_main,_wp_iniciar,_wp_cuadro,$([ -z "$(grep -l wp_retomar "$S/engine/src/app/wasm_api.cpp")" ] || echo _wp_retomar,)_wp_guardar,_wp_restaurar,_wp_olvidar_antes,_wp_huella,_wp_dibujar,_wp_entrada
 EXPORTA+=,_wp_audio_disponible,_wp_audio_tasa,_wp_audio_leer,_wp_audio_descartar,_wp_leer,_wp_escribir8,_wp_exportar,_wp_exportado,_wp_importar,_wp_estado_mapa,_wp_copias_saltadas,_wp_arranque,_wp_arranque_estado,_wp_entrada_acel,_malloc,_free
+! grep -q wp_arranque_mg "$S/engine/src/core/arranque.cpp" || EXPORTA+=,_wp_arranque_mg   # desde la v5.10
 LF="-fwasm-exceptions -sSUPPORT_LONGJMP=wasm -sMAIN_MODULE=1 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=crearWiiParty -sINVOKE_RUN=0"
 LF+=" -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=512MB -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=16MB -sFORCE_FILESYSTEM=1"
 LF+=" -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 -sEXPORTED_FUNCTIONS=$EXPORTA"

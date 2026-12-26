@@ -29,7 +29,7 @@ export async function crearIsla({
   dibujo = 'auto',                // 'trabajador' | 'pagina' | 'auto' (?isla=dibujo-pagina fuerza 'pagina')
   archivos = {},                  // NAND de la cuenta: ruta → Uint8Array ('title/00010000/53555045/data/wiiparty.bin', 'shared2/menu/FaceLib/RFL_DB.dat')
   alGuardar = null,               // (Uint8Array) => void: el juego dejó su guardado definitivo
-  arranque = null,                // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva}: entra directo al tablero de Isla (ESTADO-WASM § 4)
+  arranque = null,                // {humanos 1–4, nivel 0–4, mii: [4 × u32], nueva, mg?, solo?}: entra directo al tablero de Isla (ESTADO-WASM § 4) o a ese minijuego
   alEvento = () => {},             // {tipo:'error'|'nueva'|'fin', …}
   graficos = null,                // {escala, muestras, cada}: calidad del dibujo (shell/graficos-isla.js); null = la original
   senal = null,                   // AbortSignal: corta el trabajador aunque todavía esté cargando (salir de la pantalla de carga)

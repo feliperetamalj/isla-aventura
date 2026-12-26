@@ -11,7 +11,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { openDb } from '../db.js';
 import { WsFail } from '../hub.js';
-import { createIslaSalas, DT, RECONEXION_MS, rutasIsla } from './salas.js';
+import { createIslaSalas, DT, FIN_ESPERA_MS, RECONEXION_MS, rutasIsla } from './salas.js';
 import { crearRedIsla } from '../../web/app/isla/net/red.js';
 import { islaEnLinea } from '../../web/app/isla/net/enlinea.js';
 import { accionesRed } from '../../web/app/isla/net/trabajadorRed.js';
@@ -211,7 +211,7 @@ for (const c of casos) {
     assert.equal(fines.length, 1, 'el servidor escribe el resultado una vez');
     assert.ok(pantallas.every((p) => JSON.stringify(p.fin.resultado) === JSON.stringify(fines[0])));
     // el resultado con consenso es el de cada simulación (todas terminaron igual)
-    // (la que carga un estado no frena el final: puede recibir il.fin sin haber llegado)
+    // (la que carga un estado frena el final a lo más FIN_ESPERA_MS: puede recibir il.fin sin haber llegado)
     assert.ok(pantallas.every((p) => (c.sirven && !p.sim.fin()) || JSON.stringify(p.sim.fin()) === JSON.stringify(fines[0])));
     if (c.desvio) assert.ok(srv.desvios >= 1 && todas[Math.min(1, todas.length - 1)].red.dbg.snaps >= 1, `el desvío se detecta y se repara: ${msg()}`);
     else assert.equal(srv.desvios, 0, `sin desvíos: ${msg()}`);
@@ -358,6 +358,25 @@ test('nivel de la CPU: lo elige el anfitrión en la sala y llega a todas en il.s
   assert.equal(s.enviados.find((x) => x.t === 'il.start').nivel, 2);
 });
 
+test('sala de minijuegos: el anfitrión elige, llega a todas en il.start y uno de 1 contra 1 no admite tres personas', () => {
+  const s = salaDe(3), [, , c3] = s.conns;
+  assert.throws(() => s.m('il.mg', s.a, { mg: 441 }), undefined, 'en una sala de Isla Aventura no se elige');
+  for (const c of s.conns) s.m('il.leave', c);
+  s.m('il.create', s.a, { modo: 'minijuegos' });
+  const { code } = s.enviados.findLast((x) => x.t === 'il.state').sala;
+  for (const c of [s.b, c3]) { s.m('il.join', c, { code }); s.m('il.ready', c, { ready: true }); }
+  assert.throws(() => s.m('il.start', s.a), undefined, 'sin elegir no empieza');
+  for (const mg of [441.5, '441', 99, 201, 500]) assert.throws(() => s.m('il.mg', s.a, { mg }), undefined, `mg ${mg}`);
+  assert.throws(() => s.m('il.mg', s.a, { mg: 499 }), { code: 'minijuego_pronto' });
+  assert.throws(() => s.m('il.mg', s.b, { mg: 441 }), undefined, 'solo el anfitrión');
+  s.m('il.mg', s.a, { mg: 104 });
+  assert.throws(() => s.m('il.start', s.a), undefined, '1 contra 1 con tres personas');
+  s.m('il.mg', s.a, { mg: 441 });
+  s.m('il.start', s.a);
+  assert.equal(s.enviados.findLast((x) => x.t === 'il.start').mg, 441);
+  assert.throws(() => s.m('il.create', s.a, { modo: 'otro' }));
+});
+
 test('el mismo motor: entra solo quien trae la marca de la sala, y va en il.start para quien vuelve', () => {
   const { a, b, m, isla, enviados } = salaDeDos();
   m('il.leave', b); m('il.leave', a);
@@ -383,6 +402,25 @@ for (const corte of [false, true]) {
     assert.deepEqual(fines, [{ puestos: [0, 1, 2, 3] }]);
   });
 }
+
+// sala de 1 contra 3 (25-12): el teléfono lento bajaba el estado justo al terminar y volvía a la sala sin ver el resultado
+test('el final espera a quien está bajando el estado, y a lo más FIN_ESPERA_MS si no le llega', () => {
+  for (const llega of [true, false]) {
+    const { a, b, m, sala, ir, isla, fines } = salaDeDos(), fin = { partida: sala.partida, f: 59, r: { puesto: [1, 2, 3, 4] } };
+    ir(100); m('il.snap', b, { partida: sala.partida });
+    m('il.fin', a, fin);
+    assert.equal(sala.status, 'playing', 'la otra todavía no ve el final');
+    if (llega) {
+      isla.subirInstantanea(1, { partida: sala.partida, f: 89, bytes: new Uint8Array(4) });
+      ir(130); assert.equal(sala.status, 'playing', 'ya tiene el estado: falta que llegue al final');
+      m('il.fin', b, fin);
+    } else {
+      ir(100 + (FIN_ESPERA_MS - 1000) / DT); assert.equal(sala.status, 'playing');
+      ir(101 + FIN_ESPERA_MS / DT);
+    }
+    assert.equal(sala.status, 'lobby'); assert.equal(fines.length, 1);
+  }
+});
 
 // isla-re-astra 22-12 18:05: cortarse o irse en medio de un gesto (A + 3,5 g ya repartido para cuadros futuros) no deja el canal activo
 for (const corte of [false, true]) {

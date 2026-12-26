@@ -58,9 +58,11 @@ const CSS = `
 @media (max-height:500px){.ip-principal>.ip-bloque{display:none}}   /* celular acostado: la explicación ya está en cada tarjeta */
 @media (max-width:560px){.ip-bloque,.ip-tarjeta{padding:var(--s4)}.ip-tarjeta{padding-top:calc(var(--s4) + 4px)}}
 `;
+const MIRAN = { '1c3': 'El Jugador 1 juega solo contra los otros tres. Con «Cambiar de puesto» eligen quién es.', '1c1': 'Juegan el Jugador 1 y el Jugador 2; los demás miran.' };
 const TONOS = ['#0a6fa8', '#c8432f', '#1f7a3a', '#9a5b00'];   // los de J1–J4 de shell/opciones.js COLOR_JUGADOR
 
-export function renderIslaPreparar(app) {
+export function renderIslaPreparar(app, params = {}) {
+  const mg = Number.isInteger(params.mg) ? { mg: params.mg, tipo: params.tipo } : {};   // modo Minijuegos (minijuegos.js): entra directo a ese minijuego
   sound.bgm('menu');
   if (!document.getElementById('isla-prep-css')) document.head.append(h('style', { id: 'isla-prep-css' }, CSS));
   const tactil = matchMedia('(pointer: coarse)').matches;
@@ -152,15 +154,16 @@ export function renderIslaPreparar(app) {
       return tarjetas[0]?.querySelector('[data-teclado]:not([hidden])')?.focus({ preventScroll: false });
     }
     sound.play('decide');
-    app.go('islaPlay', { asientos: a, nivel });
+    app.go('islaPlay', { asientos: a, nivel, ...mg });
   }
   const boton = h('button.btn.ip-jugar', { type: 'button', 'data-isla-jugar': '', onclick: jugar }, h('span', { svg: I.play, 'aria-hidden': 'true' }), 'Jugar');
 
-  const el = h('main.screen.wii-bg', { 'data-isla': 'preparar' }, topbar(app, { title: 'Isla Aventura · Local', iconSvg: I.users }),
+  const el = h('main.screen.wii-bg', { 'data-isla': 'preparar' }, topbar(app, { title: mg.mg ? 'Isla Aventura · Minijuego' : 'Isla Aventura · Local', iconSvg: I.users }),
     h('div.ip',
       h('div.ip-principal',
         h('section.panel.ip-bloque', { 'aria-label': 'Los asientos' }, h('h2', 'Los cuatro asientos'),
-          h('p.ip-nota', 'Se juega de 1 a 4. Cada persona usa su control; los asientos sin control los juega la CPU del propio juego, con el nivel que elijas aquí.')),
+          h('p.ip-nota', 'Se juega de 1 a 4. Cada persona usa su control; los asientos sin control los juega la CPU del propio juego, con el nivel que elijas aquí.'),
+          MIRAN[mg.tipo] ? h('p.ip-nota', { 'data-isla-reparto': '' }, MIRAN[mg.tipo]) : null),
         lista),
       h('aside.ip-lado', { 'aria-label': 'La partida y Jugar' }, nivelEl, h('div.panel.ip-accion', resumen, boton))));
   construir();

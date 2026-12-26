@@ -36,11 +36,14 @@ export function renderIslaPlay(app, params = {}) {
   const offs = [], salida = new AbortController();
   let isla = null, simulado = true, pausa = null, destroyed = false, raf = 0, cuadro = 0, listo = false;
 
+  // modo Minijuegos (params.mg): se entra directo a ese minijuego y al salir se vuelve a elegir otro
+  const enLinea = params.enLinea ?? null;
+  const volver = () => (!params.mg ? app.go('isla') : enLinea ? app.go('islaOnline', { modo: 'minijuegos' }) : app.go('islaMinijuegos'));
   const nuevoLienzo = () => h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
   let canvas = nuevoLienzo();
-  const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: 'Tira los dados y llega a la cima de la isla.' });
+  const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: params.mg ? 'Entras directo al minijuego.' : 'Tira los dados y llega a la cima de la isla.' });
   // la carga puede tardar (o no terminar con mala red): siempre hay cómo salir
-  loading.append(h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-cancelar': '', style: { position: 'absolute', zIndex: 1, left: 'max(10px, env(safe-area-inset-left))', top: 'max(10px, env(safe-area-inset-top))' }, onclick: () => app.go('isla') }, 'Cancelar'));
+  loading.append(h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-cancelar': '', style: { position: 'absolute', zIndex: 1, left: 'max(10px, env(safe-area-inset-left))', top: 'max(10px, env(safe-area-inset-top))' }, onclick: volver }, 'Cancelar'));
   let tapada = true;   // la pantalla de carga o la del error cubre el juego
   const chip = h('span.badge', { 'data-isla-simulado': '', hidden: true, style: { position: 'absolute', left: '10px', top: '10px', zIndex: 6 } }, 'En construcción · simulador de pruebas');
   // Aviso honesto mientras el juego esté en pruebas (encargo de isla-opus 20:48): qué falta
@@ -50,10 +53,9 @@ export function renderIslaPlay(app, params = {}) {
   const fps = new URLSearchParams(location.search).get('fps') === '1' ? h('span', { 'data-isla-fps': '', style: { position: 'absolute', right: '58px', top: '12px', zIndex: 6, font: '700 11px/1.35 monospace', color: '#fff', background: 'rgba(0,0,0,.6)', padding: '2px 6px', borderRadius: '6px', whiteSpace: 'pre', pointerEvents: 'none' } }, '— FPS') : null;
   const cargando = h('span.badge.badge--muted', { 'data-isla-cargando': '', hidden: true, style: { position: 'absolute', left: '10px', bottom: '10px', zIndex: 6 } }, 'Cargando…');
   // en línea: avisos de la red (net/red.js → alEvento tipo 'red') y el final de la partida
-  const enLinea = params.enLinea ?? null;
   // irse de la sala lo dice la página y no el trabajador: cargando todavía no hay red, y al salir el trabajador ya está cortado. Una sola vez:
   // un il.leave tardío sacaría a la persona de la sala siguiente
-  let seFue = false, terminada = false;
+  let seFue = false, terminada = false, fuera = false, enElMenu = false;
   const irse = () => { if (enLinea && !seFue) { seFue = true; app.ws.send({ t: 'il.leave' }); } };
   const red = h('span.badge.badge--muted', { 'data-isla-red': '', hidden: true, role: 'status', style: { position: 'absolute', left: '10px', bottom: '48px', zIndex: 6 } });
   const AVISO_RED = { corte: 'Sin conexión: la partida espera…', espera: 'Esperando a un jugador…', vuelve: 'Un jugador volvió', sale: 'Un jugador se fue: la CPU toma su asiento', desvio: 'Resincronizando…',
@@ -159,7 +161,7 @@ export function renderIslaPlay(app, params = {}) {
       if (!si) return;
     }
     irse();   // antes de que islaOnline pregunte por la partida en curso
-    app.go(enLinea ? 'islaOnline' : 'isla');
+    if (enLinea && !params.mg) app.go('islaOnline'); else volver();
   }
   // fin de la partida LOCAL: el juego dice quién terminó 1.º, 2.º… (puestos[i] = asiento que terminó i-ésimo). La cuenta de J1 manda su resultado al servidor
   // (perfil); los invitados lo guardan en este navegador (shell/jugadoresLocales.js). Una vez por partida: el id es de esta pantalla.
@@ -183,11 +185,17 @@ export function renderIslaPlay(app, params = {}) {
     if (j1?.humano && p1 && app.user) enviarResultado(app.api, { id: idPartida, puesto: p1, jugadores: personas });
     registrarLocal(app, 'isla', asientos.flatMap((a, s) => (a.humano && s > 0 && puestoDe(s) ? [{ slot: a.slot, resultado: puestoDe(s) === 1 ? 'victoria' : 'derrota' }] : [])));
   }
+  // de un minijuego se vuelve a la misma sala, para elegir otro; quien quedó fuera ya no está en ella
+  function volverASala() {
+    if (params.mg && !fuera) { seFue = true; app.go('islaSala', { join: enLinea.code, modo: 'minijuegos' }); return; }
+    irse(); if (params.mg) volver(); else app.go('islaOnline');
+  }
   // fin de la partida en línea: resultado del servidor y salir
   function finEnLinea(m) {
     if (pausa) cerrarMenu();
-    terminada = true; alVencer = null;
-    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : m?.motivo === 'fuera' ? 'Quedaste fuera: estuviste mucho rato sin conexión.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: () => { irse(); app.go('islaOnline'); }, data: 'data-isla-salir' }] });
+    terminada = true; alVencer = null; fuera = m?.motivo === 'fuera';
+    if (params.mg && enElMenu && !fuera) { volverASala(); return; }   // ya salieron de los resultados: detrás solo queda negro
+    pausa = menuPausa({ titulo: 'Fin de la partida', app, nota: m?.motivo === 'abandono' ? 'La partida terminó porque se fueron los demás.' : m?.motivo === 'fuera' ? 'Quedaste fuera: estuviste mucho rato sin conexión.' : 'La partida terminó.', items: [{ texto: 'Volver a la sala', onclick: volverASala, data: 'data-isla-salir' }] });
     el.append(pausa.el);
   }
   function abrirMenu(nota = null) {
@@ -206,11 +214,13 @@ export function renderIslaPlay(app, params = {}) {
     // cambió la escena (recomp/eventos.js): los controles de cada asiento pasan solos al esquema del minijuego (rol por asiento) o al del tablero
     else if (ev.tipo === 'escena') {
       const escena = ev.escena ?? String(ev.rel ?? '').replace(/\.rel$/, '');   // el simulador manda { rel: 'mg4NN.rel' }
-      if (escena === 'mr001') tableroVisto = true;
+      enElMenu = escena === 'menu';
+      const llegada = escena === (params.mg ? 'inst' : 'mr001');   // un minijuego suelto empieza en sus instrucciones
+      if (llegada) entroAlJuego = true;
       // terminó la partida (o se salió por la pausa del juego) y el juego volvió al menú de Wii Party: aquí solo hay Isla (MAPA § 6.2, SceneStack_Pop tras el
-      // diálogo final). El guardado ya se escribió antes de ese diálogo. En línea la sala cierra antes, en los resultados.
-      else if (escena === 'menu' && tableroVisto && !enLinea) { app.go('isla'); return; }
-      if (hechoArranque && escena === 'mr001') { hechoArranque = false; alVencer = null; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero
+      // diálogo final), o se eligió salir en los resultados de un minijuego suelto. El guardado ya se escribió antes de ese diálogo. En línea la sala cierra antes, en los resultados.
+      else if (escena === 'menu' && entroAlJuego && !enLinea) { volver(); return; }
+      if (hechoArranque && llegada) { hechoArranque = false; alVencer = null; clearTimeout(esperaArranque); esperaArranque = setTimeout(quitarCarga, 600); }   // el primer dibujo del tablero o de las instrucciones
       if (escena !== 'mr001') partidaNueva();
       entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), rolesPorAsiento(ev.roles, orden) ?? 0, escena === 'inst');
     }
@@ -293,8 +303,8 @@ export function renderIslaPlay(app, params = {}) {
   const motivo = (err) => String(err?.message ?? err ?? 'Error desconocido').split('\n')[0].replace(/(^|: )(\w*Error: )+/, '$1').slice(0, 180);
   // arranque directo (arranque.js): el juego entra solo a Isla y la pantalla de carga tapa el aviso, el título y el menú de Wii Party hasta el estado 2
   // (1 esperando, 2 hecho, 3–5 siguió el título normal: se avisa y se vuelve). Una build sin soporte falla al iniciar (trabajador.js).
-  // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001) y su primer dibujo. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
-  let esperaArranque = null, hechoArranque = false, tableroVisto = false;
+  // El estado 2 llega unos 55 cuadros ANTES de que el tablero esté enlazado (isla-astra): se destapa con la escena del tablero (mr001; las instrucciones en un minijuego suelto) y su primer dibujo. Con 3–5 o sin respuesta NO se destapa el menú normal de Wii Party (solo Isla): se dice qué pasó y se vuelve a la preparación.
+  let esperaArranque = null, hechoArranque = false, entroAlJuego = false;
   // plazos del arranque en tiempo de juego corrido: con el celular bloqueado o en otra app el juego no avanza y el plazo tampoco
   let plazo = 0, alVencer = null;
   const esperar = (ms, f) => { plazo = ms; alVencer = f; };
@@ -303,8 +313,8 @@ export function renderIslaPlay(app, params = {}) {
     if (destroyed || !alVencer && !esperaArranque && !loading.isConnected) return;
     // El estado 2 llega ~55 cuadros de juego antes del tablero: a 9–16 cuadros/s (celular lento) un plazo fijo destapaba la pantalla antes de tiempo (isla-astra 14:09). Se destapa
     // con la escena mr001; el plazo (40 s) es solo un seguro: si el juego no llega al tablero, error con Volver (nunca el menú de Wii Party).
-    if (estado === 2) { hechoArranque = true; clearTimeout(esperaArranque); if (tableroVisto) { alVencer = null; esperaArranque = setTimeout(quitarCarga, 600); } else esperar(40000, () => alArranque(6)); }
-    else if (estado === 6) fallo(new Error('Isla Aventura no llegó al tablero a tiempo.'));
+    if (estado === 2) { hechoArranque = true; clearTimeout(esperaArranque); if (entroAlJuego) { alVencer = null; esperaArranque = setTimeout(quitarCarga, 600); } else esperar(40000, () => alArranque(6)); }
+    else if (estado === 6) fallo(new Error(`Isla Aventura no llegó al ${params.mg ? 'minijuego' : 'tablero'} a tiempo.`));
     else if (estado >= 3) fallo(new Error(`No se pudo entrar directo a Isla Aventura (estado ${estado}).`));
   }
   let arrancado = 0;
@@ -319,7 +329,7 @@ export function renderIslaPlay(app, params = {}) {
     loading.style.overflowY = 'auto';   // apaisado no cabe entero: se desliza
     const viejo = err?.navegadorViejo;   // no es una falla: sin detalles técnicos ni simulador, solo qué hacer
     loading.replaceChildren(h('div.panel', { 'data-isla-error': '' }, h('h2', viejo ? motivo(err) : 'No se pudo abrir Isla Aventura'), h('p.mode-desc', viejo ? 'Actualiza el teléfono o el navegador y vuelve a entrar.' : motivo(err)), viejo ? null : h('details', { style: { margin: '0 0 var(--s3)', fontSize: '.75rem', textAlign: 'left', maxHeight: '30vh', maxWidth: '100%', overflow: 'auto' } }, h('summary', 'Detalles técnicos'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, [err, err?.stack].filter(Boolean).join('\n'))),
-      h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'var(--s3)' } }, h('button.btn', { type: 'button', onclick: () => app.go('isla') }, 'Volver'),
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 'var(--s3)' } }, h('button.btn', { type: 'button', onclick: volver }, 'Volver'),
         enLinea || viejo ? null : h('button.btn.btn--light', { type: 'button', 'data-isla-simulador': '', onclick: () => { loading.replaceChildren(); arrancar(true); } }, 'Probar el simulador')), enlaceCodigo()));
   }
   const arrancar = async (simulador = false) => {
@@ -330,7 +340,8 @@ export function renderIslaPlay(app, params = {}) {
       const miis = baseMiis(asientos);
       // En línea (isla-astra 13:16): las cuatro pantallas piden lo MISMO (personas primero y los mismos Mii por il.start, nivel común, máximo base, alta sobre la NAND
       // canónica vacía de la sala: sin guardado de cuenta). Una pantalla que se reincorpora con un estado exportado ya trae el arranque hecho: no se pide.
-      const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
+      const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null,
+        mg: params.mg, solo: enLinea ? (enLinea.start?.seed ?? 0) % (enLinea.start?.humanos || 1) : 0 });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
       const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, graficos: graficosIsla(), senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed || loading.querySelector('[data-isla-error]')) { motor.isla.cerrar(); return; }   // falló mientras cargaba (p. ej. sin WebGL2): el error se queda, no se destapa un juego sin imagen

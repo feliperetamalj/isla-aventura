@@ -240,7 +240,7 @@ const acciones = {
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
-    if (arranque && !(M._wp_arranque && M._wp_arranque_estado)) throw new Error('versión del juego desactualizada, recarga la página');
+    if (arranque && !(M._wp_arranque && M._wp_arranque_estado && (!arranque.mg || M._wp_arranque_mg))) throw new Error('versión del juego desactualizada, recarga la página');
     // manifiesto: lista de rutas o {ruta: bytes}
     for (const [ruta, tamano] of Array.isArray(lista) ? lista.map((r) => [r, null]) : Object.entries(lista)) perezoso('disc/' + ruta, disco + ruta, { tamano });
     for (const nombre of rels) perezoso(`rel/${nombre}.wasm`, `${base}rel/${nombre}.wasm`, { entero: true });
@@ -266,6 +266,7 @@ const acciones = {
       const mii = M._malloc(16);
       new Uint32Array(M.HEAPU8.buffer, mii, 4).set(arranque.mii);
       M._wp_arranque(arranque.humanos, arranque.nivel, mii, arranque.nueva ? 1 : 0);
+      if (arranque.mg) M._wp_arranque_mg(arranque.mg, arranque.solo);   // un minijuego suelto en vez del tablero
     }
     entradaPtr = M._malloc(MUESTRA * 4);
     acelPtr = M._malloc(24 * 4);
@@ -324,7 +325,7 @@ const acciones = {
       if (e !== arranqueEstado) { arranqueEstado = e; eventos.push({ tipo: 'arranque', estado: e }); }
       if (e !== 1) arranqueEstado = Math.max(e, 2);
     }
-    if (silenciarHastaTablero && eventos.some(e => e.tipo === 'escena' && e.escena === 'mr001'))
+    if (silenciarHastaTablero && eventos.some(e => e.tipo === 'escena' && /^(mr001|inst)$/.test(e.escena)))
       silenciarHastaTablero = false;
     const pcm = audio();
     if (silenciarHastaTablero) pcm.length = 0;

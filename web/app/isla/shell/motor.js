@@ -20,6 +20,8 @@ const quiereNuevo = () => { const m = new URLSearchParams(globalThis.location?.s
 // En línea, el que pide la dirección y sin respaldo si falta: las pantallas de una sala tienen que correr el mismo o se desincronizan (la marca de
 // net/version.js no deja entrar con otro)
 export const baseEnLinea = () => (quiereNuevo() ? BASE_54 : BASE);
+// ¿El motor instalado sabe entrar directo a un minijuego (wp_arranque_mg, desde la v5.10)? El menú no ofrece el modo Minijuegos si no
+export const hayEntradaDirecta = () => fetch(`${baseEnLinea()}wiiparty.js`, { credentials: 'same-origin' }).then(async (r) => r.ok && (await r.text()).includes('wp_arranque_mg')).catch(() => false);
 const hayWasm = (base) => fetch(`${base}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
 // Un motor compilado con SIMD de wasm no se puede ni leer en un navegador viejo (Safari < 16.4). El paquete lo dice en `necesita.json` (lo escribe
 // pipeline/isla/recomp/web/empaquetar.sh); sin ese archivo no se exige nada. Solo lo pide el navegador que no tiene SIMD: a los demás no les cuesta otra descarga.

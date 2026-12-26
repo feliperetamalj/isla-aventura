@@ -24,6 +24,7 @@ test('puestosDe lee el resultado del juego y rechaza lo que no es una clasificac
   // el resultado del juego: puesto por asiento, con empates compartidos
   const j = puestosDe({ orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [5, 5, 0, 9] });
   assert.deepEqual([0, 1, 2, 3].map(j.de), [2, 2, 1, 4]);
+  assert.deepEqual([0, 1, 2, 3].map(puestosDe({ puesto: [2, 1, null, null] }).de), [2, 1, null, null], 'en un duelo, dos miran');
   assert.equal(puestosDe({ puesto: [2, 2, 3, 4] }), null);   // nadie ganó
   assert.equal(puestosDe({ puesto: [1, 2, 5, 4] }), null);
   assert.equal(puestosDe({ puesto: [1, 2, 3] }), null);
@@ -118,4 +119,22 @@ test('ranking: la cuenta que va más abajo del 50.º ve su puesto', (t) => {
   assert.equal(r.top.length, 50);
   assert.equal(r.top.some((f) => f.me), false);
   assert.deepEqual([r.yo.puesto, r.yo.partidas, r.yo.victorias, 'userId' in r.yo], [61, 1, 0, false]);
+});
+
+test('modo Minijuegos: ranking propio, general y por minijuego; no toca el perfil, el logro ni el ranking de Isla Aventura', (t) => {
+  const { db, e } = nueva(t);
+  const dos = [{ userId: 1 }, { userId: 2 }, { cpu: true }, { cpu: true }];
+  e.alTerminar({ id: 's', partida: 1, mg: 441 }, { puesto: [1, 2, 3, 4] }, dos);
+  e.alTerminar({ id: 's', partida: 2, mg: 441 }, { puesto: [2, 1, 3, 4] }, dos);
+  e.alTerminar({ id: 's', partida: 3, mg: 104 }, { puesto: [2, 1, 3, 3] }, dos);
+  const de = (q) => e.rutas[0].handler({ user: { user_id: 1 }, query: new URLSearchParams(q) });
+  const corto = (r) => r.top.map((f) => [f.username, f.victorias, f.partidas]);
+  assert.deepEqual(corto(de({ minijuegos: 'todos' })), [['beto', 2, 3], ['ana', 1, 3]]);
+  assert.deepEqual(corto(de({ minijuegos: '441' })), [['ana', 1, 2], ['beto', 1, 2]]);
+  assert.equal(de({ minijuegos: '104' }).yo.puesto, 2);
+  assert.deepEqual(corto(de({ minijuegos: '102' })), []);
+  assert.throws(() => de({ minijuegos: '201' }), { code: 'minijuego_invalido' });
+  assert.deepEqual(corto(de({})), []);
+  assert.equal(e.resumen(1).partidas, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM records').get().n, 0);
 });

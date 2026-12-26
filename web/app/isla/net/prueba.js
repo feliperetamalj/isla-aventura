@@ -24,7 +24,8 @@ async function conWasm(start) {
   if (q.get('dibujar') === '1') document.body.append(canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }));
   const motor = await crearIsla({ base: '/assets/isla/recomp/', disco: '/assets/isla/disco/', canvas, sonido: null,
     // como shell/play.js: directo al tablero, todas piden lo mismo (aquí con Mii invitados); quien se reincorpora ya lo trae en el estado
-    arranque: start.reanudar ? null : { humanos: start.humanos, nivel: start.nivel ?? 1, mii: [0, 1, 2, 3].map((c) => (c < start.humanos ? 0x10000 + c : 0)), nueva: true },
+    arranque: start.reanudar ? null : { humanos: start.humanos, nivel: start.nivel ?? 1, mii: [0, 1, 2, 3].map((c) => (c < start.humanos ? 0x10000 + c : 0)), nueva: true,
+      ...(start.mg ? { mg: start.mg, solo: start.seed % start.humanos } : {}) },
     env: q.get('remoto') === '1' ? { WP_GX_REMOTO: '1' } : {}, alEvento: (e) => { if (e.tipo === 'error') p.fallas.push(e.error); } });
   p.motor = motor;
   const isla = await islaEnLinea({ isla: motor, ws, start, yo, reanudar: !!start.reanudar, alEvento: (e) => { if (e.tipo === 'escena') p.escena = e.escena; if (e.tipo === 'arranque' && e.estado >= 3) p.fallas.push(`no entró directo al tablero (estado ${e.estado})`); if (e.tipo === 'fin') p.fin = e.enLinea; else p.avisos.push(e.aviso?.tipo ?? e.tipo); } });

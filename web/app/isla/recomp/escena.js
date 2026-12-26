@@ -15,6 +15,17 @@ function roles(tipo, grupos) {
   return null;
 }
 
+// La escena «inst» explica el minijuego o muestra los resultados del que se acaba de jugar. Lo dice el propio juego: al volver de «Practicar» también se
+// viene de mgNNN, pero son instrucciones otra vez.
+// → true = instrucciones, false = resultados, null = aún no se sabe. [Leído y visto en memoria] inst@0x802f8a44: S = ptr(BSS+8), u8(S+0x1c4) = 1 si se entró
+// con la bandera 0x100 (del tablero) o 0x80 (de la práctica) de 0x802f5d4c; se escribe antes de crear la tarea ptr(S+0x1bc).
+export function enInstrucciones(leer) {
+  let p = 0x802f5d9c;
+  for (const d of [0, 0x10, 8]) { p = leer(p, 4) >>> 0; if (!enRam(p, 4)) return null; p += d; }
+  const S = leer(p, 4) >>> 0;
+  return enRam(S, 0x1c8) && enRam(leer(S + 0x1bc, 4) >>> 0, 4) ? leer(S + 0x1c4, 1) !== 0 : null;
+}
+
 export function leerEscena(leer) {
   const u32 = (p) => leer(p, 4) >>> 0;
   const nodo = u32(0x802f5d9c);

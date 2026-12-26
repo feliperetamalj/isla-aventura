@@ -5,7 +5,7 @@
 // sube la pantalla de referencia (la que más lleva sin fallar) por HTTP (/api/isla/instantanea). Corte: 60 s de gracia con el asiento quieto;
 // abandono: la CPU del juego toma el asiento (registro [f, 'cpu']). Pausa (anfitrión o mayoría) y cargas de disco (il.falta): el frente se
 // detiene en un cuadro acordado y sigue con una nueva hora de comienzo. El resultado se escribe solo con consenso.
-// Cliente → servidor: il.create {visibility, motor}, il.join {code, motor}, il.leave, il.list, il.ready {ready}, il.invite {username}, il.ping {rtt},
+// Cliente → servidor: il.create {visibility, motor, modo}, il.join {code, motor}, il.leave, il.list, il.ready {ready}, il.invite {username}, il.ping {rtt}, il.mg {mg} (anfitrión, sala de modo «minijuegos»),
 //   il.start (anfitrión), il.in {partida, d: [[f, hex], …]}, il.h {partida, f, h}, il.snap {partida}, il.pausa {partida, pausa},
 //   il.falta {partida, f}, il.listo {partida}, il.fin {partida, f, r}.
 // Servidor → cliente: il.state {sala}, il.pings, il.salas {salas, mia}, il.left, il.invited, il.start {partida, seed, startsAt, holgura, cada,
@@ -16,12 +16,15 @@ import crypto from 'node:crypto';
 import { uniqueCode, normalizeCode, wsFail } from '../hub.js';
 import { fail, readBody } from '../http.js';
 import { parseMii } from '../auth.js';
-import { crearEstadisticasIsla } from './estadisticas.js';
+import { crearEstadisticasIsla, esMinijuego } from './estadisticas.js';
 import { hexValido, NEUTRO, quieto } from '../../web/app/isla/net/rollback.js';
+import { LISTOS } from '../../web/app/isla/input/tabla.js';
 import { NIVEL_BASE, NIVEL_POR_OMISION } from '../../web/app/isla/shell/arranque.js';
 
 export const VISIBILITIES = ['friends', 'public', 'private'];
 export const MAX_JUGADORES = 4;
+export const MODOS = ['aventura', 'minijuegos'];   // minijuegos: cada partida es un minijuego suelto, elegido en la sala
+const DE_DOS = (n) => n !== null && n < 200;       // 1 contra 1: a lo más dos personas
 export const START_DELAY_MS = 4000;
 export const DT = 1000 / 60;
 export const HOLGURA = 8;            // el frente va HOLGURA cuadros detrás del reloj (~130 ms para que lleguen las entradas)
@@ -33,6 +36,7 @@ export const RECONEXION_MS = 60_000;
 export const SNAP_CADA_MS = 1500;
 export const SUBE_MS = 8000;         // la referencia tiene esto para subir; si no, se le pide a otra
 export const VIVA_MS = 20_000;       // y esto si sigue mandando su atraso: exportar y comprimir en un equipo lento pasa de 8 s, y pedirle a otra es subir dos
+export const FIN_ESPERA_MS = 20_000; // al terminar, lo que se espera a quien está bajando el estado: así alcanza a ver el final
 export const LLEGA_MS = 45_000;      // y esto si ya está llegando: son 20–25 MB, más de 8 s con la subida de un teléfono
 export const SUBIR_CADA = 60 * 60;   // con una sola persona conectada, una instantánea por minuto de juego (vuelta tras recargar sin otra pantalla que la tenga)
 export const SUBIR_CADA_VARIAS = 5 * SUBIR_CADA;   // con más, el estado se le pide a otra: esta solo acota los registros guardados
@@ -65,7 +69,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
   const playerOf = (sala, userId) => sala.players.find((p) => p.userId === userId) ?? null;
   const hostOf = (sala) => sala.players.find((p) => p.userId === sala.hostId) ?? null;
   const stateOf = (sala) => ({
-    code: sala.code, visibility: sala.visibility, status: sala.status, partida: sala.partida, host: hostOf(sala)?.username ?? null, maxJugadores: MAX_JUGADORES, nivel: sala.nivel,
+    code: sala.code, visibility: sala.visibility, status: sala.status, partida: sala.partida, host: hostOf(sala)?.username ?? null, maxJugadores: MAX_JUGADORES, nivel: sala.nivel, modo: sala.modo, mg: sala.mg,
     players: sala.players.slice().sort((a, b) => a.seat - b.seat).map((p) => ({ username: p.username, name: p.name, mii: p.mii, seat: p.seat, ready: p.ready })),
   });
   const sendTo = (p, msg) => { if (p.conn && p.conn.ws?.open !== false) hub.send(p.conn, msg); };
@@ -112,6 +116,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     for (const p of sala.players) if (!p.conn && clock() - p.corteAt > RECONEXION_MS) { leave(p.userId); if (sala.status !== 'playing') return; }
     if (sala.sube && clock() - sala.sube.at > (sala.sube.llega ? LLEGA_MS : clock() - sala.sube.va < 3000 ? VIVA_MS : SUBE_MS)) { sala.sube.fallo.add(sala.sube.s); pedirSubida(sala, sala.sube.fallo); }
   }
+  const latido = (sala) => { avanzar(sala); revisarFin(sala); };   // el final: puede vencer la espera de quien bajaba el estado
   // registro del asiento s: si su cuadro ya está cerrado (o ocupado) va al siguiente libre; el dueño se entera (il.mov)
   function aceptar(sala, s, rec, dueño = null) {
     const regs = sala.regs[s], de = rec[0];
@@ -216,10 +221,12 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     if (sala.status === 'playing' && !sostenida(sala)) seguir(sala, 'pausa');
   }
 
-  // final: vale cuando todas las conectadas (sin esperar estado) mandaron el mismo; se revisa también cuando alguien se corta o se va
+  // final: vale cuando todas las conectadas mandaron el mismo (a quien le tocó bajar el estado se le espera a lo más FIN_ESPERA_MS); se revisa también cuando alguien se corta o se va
   function revisarFin(sala) {
     if (sala.status !== 'playing' || !sala.fines.size) return;
-    const ns = conectados(sala).filter((p) => !sala.esperan.has(p.seat)).map((p) => sala.fines.get(p.seat));
+    for (const s of sala.esperan) sala.bajaban.add(s);
+    const vencio = clock() - (sala.finAt ??= clock()) >= FIN_ESPERA_MS;
+    const ns = conectados(sala).filter((p) => !(vencio && sala.bajaban.has(p.seat))).map((p) => sala.fines.get(p.seat));
     if (ns.length && ns.every((x) => x !== undefined && x === ns[0])) terminar(sala, 'fin', JSON.parse(ns[0]));
   }
   function terminar(sala, motivo, resultado = null) {
@@ -260,9 +267,11 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     disponible();
     const visibility = msg.visibility ?? 'friends';
     if (!VISIBILITIES.includes(visibility)) wsFail('mensaje_invalido', 'visibility debe ser friends, public o private.');
+    const modo = msg.modo ?? 'aventura';
+    if (!MODOS.includes(modo)) wsFail('mensaje_invalido', 'Ese modo no existe.');
     if (!hub.allow(conn, 'il.create', 10, 60_000)) wsFail('demasiados_intentos', 'Espera un poco antes de crear otra sala.');
     leave(conn.userId);
-    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId, nivel: NIVEL_POR_OMISION, motor: motorDe(msg) };
+    const sala = { id: crypto.randomUUID(), code: uniqueCode(byCode), visibility, status: 'lobby', partida: 0, players: [], hostId: conn.userId, nivel: NIVEL_POR_OMISION, motor: motorDe(msg), modo, mg: null };
     const me = profileOf(conn); me.seat = 0;
     sala.players.push(me);
     byCode.set(sala.code, sala); byUser.set(conn.userId, sala);
@@ -307,6 +316,16 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.nivel = msg.nivel;
     pushState(sala);
   });
+  // minijuego de la próxima partida: queda elegido para la siguiente (revancha) hasta que se cambie
+  hub.on('il.mg', (conn, msg = {}) => {
+    const sala = requireSala(conn);
+    if (sala.hostId !== conn.userId) wsFail('solo_anfitrion', 'Solo el anfitrión elige el minijuego.');
+    if (sala.modo !== 'minijuegos' || !esMinijuego(msg.mg)) wsFail('mensaje_invalido', 'Ese minijuego no existe.');
+    if (!LISTOS.has(msg.mg)) wsFail('minijuego_pronto', 'Ese minijuego todavía no está listo.');
+    if (sala.status !== 'lobby') return;
+    sala.mg = msg.mg;
+    pushState(sala);
+  });
   hub.on('il.ping', (conn, msg = {}) => {
     const sala = byUser.get(conn.userId), me = sala && playerOf(sala, conn.userId);
     if (!me || !Number.isInteger(msg.rtt) || msg.rtt < 0 || msg.rtt > 10_000 || !hub.allow(conn, 'il.ping', 4, 1000)) return;
@@ -333,6 +352,8 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     playerOf(sala, conn.userId).ready = true;
     if (!sala.players.every((p) => p.ready)) wsFail('no_listos', 'Faltan jugadores por estar listos.');
     const h = sala.players.length;
+    if (sala.modo === 'minijuegos' && !sala.mg) wsFail('sin_minijuego', 'Elige un minijuego antes de comenzar.');
+    if (DE_DOS(sala.mg) && h > 2) wsFail('muchos_jugadores', 'Ese minijuego es de 1 contra 1: elige otro o deja solo a dos en la sala.');
     sala.status = 'playing';
     sala.partida += 1;
     sala.startsAt = clock() + START_DELAY_MS;
@@ -344,13 +365,13 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     sala.regs = Array.from({ length: h }, () => [[-1, NEUTRO]]);
     sala.ack = Array(h).fill(-1); sala.lead = Array(h).fill(null); sala.tarde = Array(h).fill(null); sala.racha = Array(h).fill(0); sala.limpio = Array(h).fill(0);
     sala.frente = 0; sala.huellas = new Map(); sala.esperan = new Set(); sala.cpu = new Set(); sala.votos = new Set(); sala.pausan = new Set();
-    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.solos = new Map(); sala.avance = 0; sala.va = Array(h).fill(null); sala.van = Array(h).fill(-1); sala.paso = Array(h).fill(null); sala.correAt = -Infinity; sala.freno = { ms: 0, t: 0 }; sala.pausa = null; sala.fines = new Map(); sala.desvios = 0; sala.fin = null;
+    sala.foto = null; sala.sube = null; sala.pidio = new Set(); sala.solos = new Map(); sala.avance = 0; sala.va = Array(h).fill(null); sala.van = Array(h).fill(-1); sala.paso = Array(h).fill(null); sala.correAt = -Infinity; sala.freno = { ms: 0, t: 0 }; sala.pausa = null; sala.fines = new Map(); sala.finAt = null; sala.bajaban = new Set(); sala.desvios = 0; sala.fin = null;
     const seed = crypto.randomInt(1, 2 ** 31);
-    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel, motor: sala.motor,
+    sala.start = { t: 'il.start', partida: sala.partida, seed, startsAt: sala.startsAt, holgura: HOLGURA, cada: HASH_CADA, humanos: h, nivel: sala.nivel, motor: sala.motor, ...(sala.mg ? { mg: sala.mg } : {}),
       asientos: sala.asientos.map(({ userId, ...a }) => a) };
     todos(sala, sala.start);
     pushState(sala);
-    if (tick) { sala.timer = setInterval(() => avanzar(sala), TICK_MS); sala.timer.unref?.(); }
+    if (tick) { sala.timer = setInterval(() => latido(sala), TICK_MS); sala.timer.unref?.(); }
   });
 
   // ---- partida
@@ -495,7 +516,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
         const friend = !!isFriend.get(userId, host.userId);
         if (sala.visibility === 'private' || (sala.visibility === 'friends' && !friend)) continue;
         out.push({ code: sala.code, visibility: sala.visibility, friend, status: sala.status, players: sala.players.length, maxJugadores: MAX_JUGADORES,
-          canPlay: sala.status === 'lobby' && sala.players.length < MAX_JUGADORES, host: { username: host.username, name: host.name, mii: host.mii } });
+          modo: sala.modo, canPlay: sala.status === 'lobby' && sala.players.length < MAX_JUGADORES, host: { username: host.username, name: host.name, mii: host.mii } });
       }
       return out.sort((a, b) => Number(b.friend) - Number(a.friend));
     },
@@ -528,7 +549,7 @@ export function createIslaSalas({ hub, db, clock = () => Date.now(), log = () =>
     },
     // pruebas: la sala y avanzar su frente a mano (sin temporizador)
     sala: (code) => byCode.get(normalizeCode(code)) ?? null,
-    avanzar: (code) => { const s = byCode.get(normalizeCode(code)); if (s?.status === 'playing') avanzar(s); },
+    avanzar: (code) => { const s = byCode.get(normalizeCode(code)); if (s?.status === 'playing') latido(s); },
     roomOf: (userId) => byUser.get(userId)?.code ?? null,
     leave,
     estadisticas,
