@@ -243,6 +243,7 @@ cada)`, exportada en `gx_render_gl.cpp`. El sitio la llama al empezar y en cada 
 - **cada**: cada cuántos retrazados se muestra una imagen nueva (2 = 30 por segundo). La imagen que sobra no se copia al XFB y, si el juego
   borra enseguida toda la zona dibujada, lo que faltaba mandar a la GPU se descarta. Las copias a textura se hacen siempre: no hay fondos
   negros ni caras perdidas, no usa guardar/restaurar y sirve igual en línea. La CPU sigue haciendo el T&L de todos los cuadros.
+  El sitio manda 2 solo si alguien eligió 30 fps (`shell/graficos-isla.js`); el celular que parte en Baja sin elegirla va a 60.
 - La memoria del juego no cambia, así que las huellas son las mismas en todas las calidades.
 - Un motor sin `wp_graficos` usa `WP_SCALE` (1 o 2, fija al empezar) y el panel muestra apagado lo demás, con una nota.
 - Cambio en vivo: lo que el juego copió a textura antes del cambio (p. ej. las caras de los Mii) queda con la resolución anterior hasta que

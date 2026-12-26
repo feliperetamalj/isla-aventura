@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · el estado que recibe una pantalla que entra o se pone al día sale de un punto guardado sin volver a él, y por partes de 4 MB que se
+# piden entre cuadros. Antes quien lo mandaba volvía al último cuadro confirmado, copiaba 88 MB dos veces de una vez y rehacía hasta el presente.
+--- a/engine/include/wp/state.h
++++ b/engine/include/wp/state.h
+@@ -72,15 +72,15 @@
+     }
+ };
+ 
+-// true while export_all serializes: subsystems that keep data outside the snapshot (NAND files) write it whole
+-extern bool g_full;
+-
+ using SaveFunction = void (*)(Writer&);
+ using LoadFunction = void (*)(Reader&);
++// what a point keeps → what another screen needs: subsystems that keep data outside the snapshot (NAND files) add it here
++using FullFunction = void (*)(Reader& saved, Writer&);
+ 
+ // a subsystem's state; register from a static object in its own file
+ struct Subsystem {
+     Subsystem(const char* name, SaveFunction save, LoadFunction load);
++    Subsystem(const char* name, SaveFunction save, LoadFunction load, FullFunction full);
+ };
+ 
+ // start logging and open the first point (returns its id)
+@@ -94,6 +94,10 @@
+ 
+ // the whole state (runtime + MEM1 + MEM2), for a screen that joins or resyncs; importing drops every point (begin() again)
+ void export_all(Cpu& c, std::vector<uint8_t>& out);
++// the same bytes for a kept point and in parts, without going back to it: first the runtime, then the memory from `offset` on (up to 4 MB;
++// empty at the end). The game may run between calls
++void export_point(uint32_t id, std::vector<uint8_t>& out);
++void export_memory(uint32_t id, uint32_t offset, std::vector<uint8_t>& out);
+ void import_all(Cpu& c, const uint8_t* data, size_t size);
+ 
+ // Pages of guest memory written since the last take (isla: the drawing runs in another worker with its own copy of the memory).
+--- a/engine/src/app/wasm_api.cpp
++++ b/engine/src/app/wasm_api.cpp
+@@ -29,6 +29,7 @@
+ uint32_t g_entry = 0;
+ bool g_marking = false;
+ uint8_t* g_exportado = nullptr;
++std::vector<uint8_t> g_parte;
+ }
+ 
+ namespace wp::arranque { void antes_del_cuadro(); }   // arranque directo en Isla Aventura (core/arranque.cpp)
+@@ -118,6 +119,20 @@
+     return static_cast<uint32_t>(buffer.size());
+ }
+ 
++// lo mismo, del punto `id` y por partes, sin volver a él: primero wp_exportar_punto y después wp_exportar_memoria desde 0 hasta que dé 0;
++// cada una deja sus bytes en wp_exportado() y se puede seguir jugando entre medio mientras el punto exista
++EMSCRIPTEN_KEEPALIVE uint32_t wp_exportar_punto(uint32_t id) {
++    wp::state::export_point(id, g_parte);
++    g_exportado = g_parte.data();
++    return static_cast<uint32_t>(g_parte.size());
++}
++
++EMSCRIPTEN_KEEPALIVE uint32_t wp_exportar_memoria(uint32_t id, uint32_t desde) {
++    wp::state::export_memory(id, desde, g_parte);
++    g_exportado = g_parte.data();
++    return static_cast<uint32_t>(g_parte.size());
++}
++
+ EMSCRIPTEN_KEEPALIVE uint8_t* wp_exportado() {
+     return g_exportado;
+ }
+--- a/engine/src/core/determinism.cpp
++++ b/engine/src/core/determinism.cpp
+@@ -39,10 +39,7 @@
+ state::Subsystem g_state("dsp_pages",
+     [](state::Writer& w) {
+         w.value(static_cast<uint32_t>(g_dsp_list.size()));
+-        w.value(state::g_full);
+-        if (state::g_full) {
+-            w.values(g_dsp_list);
+-        }
++        w.value(false);
+     },
+     [](state::Reader& r) {
+         uint32_t count;
+@@ -60,6 +57,15 @@
+             g_dsp_pages[g_dsp_list.back()] = 0;
+             g_dsp_list.pop_back();
+         }
++    },
++    [](state::Reader& r, state::Writer& w) {
++        uint32_t count;
++        bool full;
++        r.value(count);
++        r.value(full);
++        w.value(count);
++        w.value(true);
++        w.values(std::vector<uint32_t>(g_dsp_list.begin(), g_dsp_list.begin() + count));   // the pages marked later are not of that point
+     });
+ #endif
+ 
+--- a/engine/src/core/state.cpp
++++ b/engine/src/core/state.cpp
+@@ -37,6 +37,7 @@
+     const char* name;
+     SaveFunction save;
+     LoadFunction load;
++    FullFunction full;
+ };
+ 
+ std::vector<Entry>& subsystems() {
+@@ -47,13 +48,11 @@
+ struct Point {
+     uint32_t id;
+     std::vector<uint8_t> runtime;
++    std::vector<size_t> ends;   // where each subsystem ends in `runtime`
+     std::vector<std::pair<uint32_t, uint8_t*>> undo;  // pages written after this point, with their contents at the point
+ };
+ 
+ std::deque<Point> g_points;
+-}
+-bool g_full = false;
+-namespace {
+ std::vector<uint8_t*> g_free_pages;
+ uint32_t g_next_id = 1;
+ uint32_t g_epoch = 0;
+@@ -82,14 +81,43 @@
+     point.undo.clear();
+ }
+ 
+-void save_runtime(Cpu& c, std::vector<uint8_t>& out) {
++void save_runtime(Cpu& c, std::vector<uint8_t>& out, std::vector<size_t>& ends) {
+     out.clear();
+     Writer w{out};
+     w.value(c);
+     w.bytes(g_memory + kPhysicalSize, kLockedCacheSize);
+     for (const Entry& entry : subsystems()) {
+         entry.save(w);
++        ends.push_back(out.size());
++    }
++}
++
++// size and contents of the runtime state as another screen loads it
++void write_full(const std::vector<uint8_t>& runtime, const std::vector<size_t>& ends, std::vector<uint8_t>& out) {
++    out.clear();
++    Writer w{out};
++    w.value(uint32_t{0});
++    size_t done = 0;
++    for (size_t i = 0; i < ends.size(); i++) {
++        if (FullFunction full = subsystems()[i].full) {
++            const size_t start = i ? ends[i - 1] : sizeof(Cpu) + kLockedCacheSize;
++            w.bytes(runtime.data() + done, start - done);
++            Reader r{runtime.data() + start, runtime.data() + ends[i]};
++            full(r, w);
++            done = r.p - runtime.data();
++        }
++    }
++    w.bytes(runtime.data() + done, runtime.size() - done);
++    const uint32_t size = static_cast<uint32_t>(out.size() - sizeof(uint32_t));
++    std::memcpy(out.data(), &size, sizeof size);
++}
++
++std::deque<Point>::iterator find_point(uint32_t id) {
++    auto point = std::find_if(g_points.begin(), g_points.end(), [id](const Point& p) { return p.id == id; });
++    if (point == g_points.end()) {
++        fatal_error("snapshot: that point is no longer kept");
+     }
++    return point;
+ }
+ 
+ void load_runtime(Cpu& c, const std::vector<uint8_t>& in) {
+@@ -142,8 +170,10 @@
+     p += size;
+ }
+ 
+-Subsystem::Subsystem(const char* name, SaveFunction save, LoadFunction load) {
+-    subsystems().push_back({name, save, load});
++Subsystem::Subsystem(const char* name, SaveFunction save, LoadFunction load) : Subsystem(name, save, load, nullptr) {}
++
++Subsystem::Subsystem(const char* name, SaveFunction save, LoadFunction load, FullFunction full) {
++    subsystems().push_back({name, save, load, full});
+ }
+ 
+ uint32_t begin(Cpu& c) {
+@@ -166,17 +196,14 @@
+ uint32_t mark(Cpu& c) {
+     Point point;
+     point.id = g_next_id++;
+-    save_runtime(c, point.runtime);
++    save_runtime(c, point.runtime, point.ends);
+     g_points.push_back(std::move(point));
+     next_epoch();
+     return g_points.back().id;
+ }
+ 
+ void rewind(Cpu& c, uint32_t id) {
+-    auto target = std::find_if(g_points.begin(), g_points.end(), [id](const Point& point) { return point.id == id; });
+-    if (target == g_points.end()) {
+-        fatal_error("snapshot: rewind to a point that is no longer kept");
+-    }
++    const auto target = find_point(id);
+     // newest first: each undo list holds the pages as they were at its point
+     for (auto it = g_points.end(); it != target;) {
+         --it;
+@@ -209,21 +236,23 @@
+ // the page log covers them for rollback, an exported state has to carry them too (found with a fresh instance importing a state)
+ constexpr uint32_t kRegisterBlocks[] = {0x0C000000, 0x0D000000, 0x0D800000};
+ constexpr uint32_t kRegisterBlockSize = 0x10000;
++// the memory of an exported state, in order: start and size
++constexpr std::pair<uint32_t, uint32_t> kExported[] = {{0, kMem1Size}, {kMem2Base, kMem2Size}, {kRegisterBlocks[0], kRegisterBlockSize},
++                                                       {kRegisterBlocks[1], kRegisterBlockSize}, {kRegisterBlocks[2], kRegisterBlockSize}};
+ 
+ void export_all(Cpu& c, std::vector<uint8_t>& out) {
+-    std::vector<uint8_t> runtime;
+-    g_full = true;
+-    save_runtime(c, runtime);
+-    g_full = false;
++    std::vector<uint8_t> saved, runtime;
++    std::vector<size_t> ends;
++    save_runtime(c, saved, ends);
++    write_full(saved, ends, runtime);
+     // exact size, and the old buffer goes first: growing by doubling asked for 235 MB at once, and a browser that cannot grow the memory throws
+-    size_t size = sizeof(uint32_t) + runtime.size() + kMem1Size + kMem2Size + std::size(kRegisterBlocks) * kRegisterBlockSize;
++    size_t size = runtime.size() + kMem1Size + kMem2Size + std::size(kRegisterBlocks) * kRegisterBlockSize;
+     if (out.capacity() < size) {
+         out = {};
+         out.reserve(size + (1u << 20));
+     }
+     out.clear();
+     Writer w{out};
+-    w.value(static_cast<uint32_t>(runtime.size()));
+     w.bytes(runtime.data(), runtime.size());
+     w.bytes(g_memory, kMem1Size);
+     w.bytes(g_memory + kMem2Base, kMem2Size);
+@@ -232,6 +261,35 @@
+     }
+ }
+ 
++void export_point(uint32_t id, std::vector<uint8_t>& out) {
++    const auto point = find_point(id);
++    write_full(point->runtime, point->ends, out);
++}
++
++void export_memory(uint32_t id, uint32_t offset, std::vector<uint8_t>& out) {
++    constexpr uint32_t kSlice = 4u << 20;
++    const auto point = find_point(id);
++    out.clear();
++    for (const auto& [start, length] : kExported) {
++        if (offset >= length) {
++            offset -= length;
++            continue;
++        }
++        const uint32_t base = start + offset, size = std::min(length - offset, kSlice);
++        out.assign(g_memory + base, g_memory + base + size);
++        // the pages written since, as rewind() would put them back
++        for (auto it = g_points.end(); it != point;) {
++            --it;
++            for (auto page = it->undo.rbegin(); page != it->undo.rend(); ++page) {
++                if (const uint32_t at = (page->first << kPageShift) - base; at < size) {
++                    std::memcpy(out.data() + at, page->second, kPageSize);
++                }
++            }
++        }
++        return;
++    }
++}
++
+ void import_all(Cpu& c, const uint8_t* data, size_t size) {
+     Reader r{data, data + size};
+     uint32_t n;
+--- a/engine/src/ios/nand.cpp
++++ b/engine/src/ios/nand.cpp
+@@ -125,15 +125,8 @@
+                 g_contents.erase(g_contents.begin());
+             }
+         }
+-        w.value(state::g_full ? uint64_t{0} : g_generation);   // generations are local to each instance: an exported state is the same everywhere
+-        w.value(state::g_full);
+-        if (state::g_full) {
+-            const auto& contents = *g_contents[g_generation];
+-            w.value(static_cast<uint32_t>(contents.size()));
+-            for (const NandEntry& entry : contents) {
+-                w.text(entry.path); w.value(entry.directory); w.values(entry.bytes);
+-            }
+-        }
++        w.value(g_generation);
++        w.value(false);
+         w.value(static_cast<uint32_t>(g_files.size()));
+         for (const auto& [handle, open] : g_files) {
+             w.value(handle); w.text(fs::relative(open.path, g_root).generic_string()); w.value(open.written);   // relative: an imported state opens its own NAND
+@@ -198,6 +191,22 @@
+         }
+         g_files = std::move(kept);
+         r.value(g_next_handle);
++    },
++    [](state::Reader& r, state::Writer& w) {
++        uint64_t generation;
++        bool full;
++        r.value(generation);
++        r.value(full);
++        auto it = g_contents.find(generation);
++        if (it == g_contents.end()) {
++            fatal_error("snapshot: NAND contents of that point are no longer kept");
++        }
++        w.value(uint64_t{0});   // generations are local to each instance: an exported state is the same everywhere
++        w.value(true);
++        w.value(static_cast<uint32_t>(it->second->size()));
++        for (const NandEntry& entry : *it->second) {
++            w.text(entry.path); w.value(entry.directory); w.values(entry.bytes);
++        }
+     });
+ #endif
+ fs::path g_save;

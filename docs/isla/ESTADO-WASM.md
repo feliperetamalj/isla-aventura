@@ -96,7 +96,7 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
 - **NAND (parche 8):** vive en archivos del anfitrión, fuera de la memoria de la Wii. Cada cambio (escribir, crear, crear carpeta,
   borrar, renombrar) sube una generación que nunca se reusa; cada punto guarda su generación y el contenido de la NAND se captura una
   vez por generación (las 64 últimas). Restaurar otra generación reescribe la carpeta y reabre los archivos abiertos en su posición.
-  `wp_exportar` lleva la NAND entera (`state::g_full`); las rutas de los archivos abiertos van relativas a la raíz de la NAND.
+  `wp_exportar` lleva la NAND entera; las rutas de los archivos abiertos van relativas a la raíz de la NAND.
   Parche 9: la generación es local a cada instancia (rehacer un cambio le da otro número), así que en el estado exportado va en 0 y
   quien importa le da una nueva; al importar se vacía el mapa de contenidos para que la NAND importada no sea la que se descarta.
 - **Páginas del DSP (parche 9):** `g_dsp_pages` (páginas que escribe el DSP, fuera de la huella) solo crecía y no iba en el estado: una
@@ -106,6 +106,8 @@ Implementado (bandera `WP_PAGE_LOG`, parche `pipeline/isla/recomp/estado/`), sin
   dos (0x0C000000, 0x0D000000 y 0x0D800000, 64 KB cada uno: FIFO del PI, VI, DSP, DI/SI/EXI/AI, Hollywood, IPC). Sin ellos, una
   instancia nueva que importaba escribía el FIFO de GX en otro lado y divergía en el primer cuadro. El DSP crea su núcleo si la
   instancia aún no lo tenía, y el checksum del microcódigo viaja en el estado (código recompilado + análisis de idle skip).
+- **El mismo estado por partes (parche 31, v5.14):** `wp_exportar_punto(id)` da el runtime de un punto guardado y `wp_exportar_memoria(id, desde)` su memoria de a 4 MB, sin volver a él:
+  copia la memoria de ahora y le pone encima las páginas que el registro guardó desde ese punto. Entre parte y parte el juego puede avanzar o rehacer, mientras el punto siga vivo. Sale byte a byte lo de `wp_exportar`.
 - Límite conocido: las copias del EFB a la RAM dependen de la GPU (ver § 3).
 - Prueba nativa: `WP_ROLLBACK=N:K` (N cuadros, K con un punto por cuadro y la huella de memoria, vuelta al primero, los mismos K: las
   huellas deben coincidir), con tiempos de `mark`/`rewind` y páginas por cuadro.

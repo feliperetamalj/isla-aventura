@@ -87,7 +87,8 @@ export function renderIslaPlay(app, params = {}) {
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
   // la calidad gráfica del aparato (Ajustes y pausa), también con la partida andando
-  offs.push(onGraficos(() => isla?.graficos?.(graficosIsla())?.catch?.(() => {})), () => limitar(null));
+  let cada = graficosIsla().cada;   // cuadros del juego por imagen nueva: 2 con el tope de 30 fps
+  offs.push(onGraficos(() => { const g = graficosIsla(); cada = g.cada; isla?.graficos?.(g)?.catch?.(() => {}); }), () => limitar(null));
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
 
   // ---- guardado por cuenta: se lee al empezar y vuelve al servidor en cada punto de guardado del juego
@@ -293,7 +294,7 @@ export function renderIslaPlay(app, params = {}) {
         if (await isla.cuadro(enLinea ? undefined : dibujar ? { dibujar: true } : { saltar: MODO_SALTAR }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
         cuadro++;
-        if (dibujar) marcar(performance.now() - t0);   // medidor de FPS compartido (Pausa → Gráficos → Avanzado); ?fps=1 es el desglose de Isla
+        if (dibujar && cuadro % cada === 0) marcar(performance.now() - t0);   // medidor de FPS compartido (Pausa → Gráficos → Avanzado); ?fps=1 es el desglose de Isla
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
       }
       const sobra = reloj.soltar();   // el atraso que no se alcanzó a correr se bota (el juego va más lento, no persigue)
