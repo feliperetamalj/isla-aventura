@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crearEstirado } from './estirado.js';
+import { Mezclador } from './mezclador.js';
 
 const TASA = 32000, CUADRO = 534, HZ = 60000 / 1001;
 const tono = (n, desde = 0) => { const p = new Int16Array(2 * n); for (let i = 0; i < n; i++) p[2 * i] = p[2 * i + 1] = Math.round(12000 * Math.sin(2 * Math.PI * 440 * (desde + i) / TASA)); return p; };
@@ -46,4 +47,26 @@ test('con la cola del parlante llena estira menos, y con la cola vacía más', (
   const largo = (cola) => { const { reloj, salida, est } = armar(); salida.estado = { cola, sonando: false }; return correr(est, salida, reloj, 240, HZ / 2).sale.length; };
   const lleno = largo(0.3 * TASA), justo = largo(0.1 * TASA), vacio = largo(0.02 * TASA);
   assert.ok(lleno < justo && justo < vacio, `${lleno} < ${justo} < ${vacio}`);
+});
+
+test('con el mezclador de verdad no se vacía ni bota cola (los cracks del 25-12): casi a 60, con cuadros sueltos de 33 ms y cambiando de ritmo; a 60 parejos pasa intacto', () => {
+  const P = 1000 / HZ;
+  for (const [nombre, dur] of [['60', () => P], ['59,5', () => 1000 / 59.5], ['59', () => 1000 / 59], ['57', () => 1000 / 57], ['uno de 33 ms cada 60', (n) => n % 60 ? P : 33], ['60 ↔ 25', (n, t) => Math.floor(t / 2000) % 2 ? 40 : P]]) {
+    let t = 0, sigue = 0, entero = true, p; const m = new Mezclador(48000), L = new Float32Array(128), R = new Float32Array(128), estado = {};
+    const est = crearEstirado({ estado, alimentar(s, n, tasa) { m.push(s, n, tasa); Object.assign(estado, { cola: m.size, sonando: m.primed, objetivo: m.stats.objetivo }); entero &&= s === p; } }, { ahora: () => t });
+    for (let n = 0; t < 40000; n++) { t += dur(n, t); for (; sigue < t; sigue += 128 / 48) m.fill(L, R, 128); p = tono(CUADRO, n * CUADRO); est.cuadro([p], TASA); if (t < 3000) m.stats.faltan = m.stats.recortes = 0; }
+    assert.ok(m.stats.faltan <= (nombre === '60 ↔ 25' ? 2 : 0) && !m.stats.recortes, `${nombre}: ${m.stats.faltan} vacíos, ${m.stats.recortes} recortes`);
+    if (nombre === '60') assert.ok(entero);
+  }
+});
+
+test('si el aviso del parlante tarda 3 cuadros (WebKit), al volver de 25 a 60 tampoco se pasa de largo ni bota cola', () => {
+  let t = 0, sigue = 0; const m = new Mezclador(48000), L = new Float32Array(128), R = new Float32Array(128), estado = { recibidos: 0 }, avisos = [];
+  const est = crearEstirado({ estado, alimentar(s, n, tasa) { m.push(s, n, tasa); avisos.push({ en: t + 50, cola: m.size, sonando: m.primed }); } }, { ahora: () => t });
+  for (let n = 0; t < 40000; n++) {
+    t += Math.floor(t / 2000) % 2 ? 40 : 1000 / HZ; for (; sigue < t; sigue += 128 / 48) m.fill(L, R, 128);
+    while (avisos[0]?.en <= t) { const a = avisos.shift(); Object.assign(estado, { cola: a.cola, sonando: a.sonando, objetivo: m.stats.objetivo }); estado.recibidos++; }
+    est.cuadro([tono(CUADRO, n * CUADRO)], TASA);
+  }
+  assert.ok(m.stats.recortes <= 2, `${m.stats.recortes} recortes`);
 });

@@ -1,15 +1,17 @@
 // Salida de audio de Isla Aventura: el DSP recompilado del juego (wiiparty-recomp, engine/src/audio) entrega S16 estéreo a 32 o 48 kHz; este
 // módulo es el `Mixer` del engine (audio.cpp) portado tal cual: cola → remuestreo con el mismo núcleo (16 tomas, 512 fases, corte 0,95,
 // ventana Blackman) hasta la tasa del dispositivo, latencia objetivo 60 ms, tope 200 ms, corrección de tasa ±0,5 % según el nivel de la
-// cola, y fundido de 4 ms al quedarse sin datos o recuperarse. Se usa dentro de un AudioWorklet (al final se registra el procesador) y en
+// cola, y fundido de 4 ms al recuperarse o al botar cola. Se usa dentro de un AudioWorklet (al final se registra el procesador) y en
 // Node para las pruebas (`Mezclador` exportado). Sin dependencias: el worklet carga este archivo solo.
 //   const m = new Mezclador(sampleRate); m.push(int16Entrelazado, cuadros, tasaFuente); m.fill(izq, der, n);
 // Diferencias con el nativo: el altavoz del Wii Remote (push_speaker) no se mezcla; la web no lo usa. Y la cola objetivo empieza en 60 ms
 // como el nativo, pero sube 20 ms cada vez que se queda sin datos (tope 160 ms): en un celular el sonido llega en ráfagas de 2–4 cuadros
-// cuando el juego salta el dibujo (shell/play.js) y una cola de 60 ms se cortaba entre ráfaga y ráfaga (isla-iphone 23-12).
+// cuando el juego salta el dibujo (shell/play.js) y una cola de 60 ms se cortaba entre ráfaga y ráfaga (isla-iphone 23-12). Sin datos no hay
+// hueco: se repite el último trocito (repite), porque cada hueco se oía como un crack (Felipe 25-12).
 const OBJETIVO_MAX = 0.16, OBJETIVO_PASO = 0.02;
 const TAPS = 16, PHASES = 512, CUTOFF = 0.95, PI = Math.PI;
 const TARGET = 0.06, MAX_LATENCY = 0.2, MAX_CORRECTION = 0.005, FADE_SECONDS = 0.004;
+const TAPA = 0.15, PARECIDO = 0.004, VUELTA = [0.008, 0.03];   // s: ver repite()
 const f = Math.fround;
 
 let kernel = null;
@@ -41,16 +43,30 @@ export class Mezclador {
     this.cap = 1 << 16;                          // cuadros (≥ 0,2 s a 48 kHz con holgura)
     this.qL = new Float32Array(this.cap); this.qR = new Float32Array(this.cap);
     this.head = 0; this.size = 0;
-    this.position = 0; this.gain = 0; this.primed = false;
+    this.position = 0; this.gain = 0; this.primed = false; this.bota = false;
+    this.repetido = false;                       // lo que suena es un trozo ya tocado (repite)
     this.histL = new Float32Array(TAPS); this.histR = new Float32Array(TAPS);
     this.objetivo = TARGET;                      // s; sube con cada corte (arriba)
     this.stats = { faltan: 0, recortes: 0, min: Infinity, max: 0, objetivo: TARGET * 1000 };
     this.k = nucleo();
   }
 
+  // Se acabó la cola: en vez de un hueco, vuelve a tocar el último trocito (8–30 ms, el largo cuya onda mejor calza con lo recién tocado). Termina justo
+  // donde terminaba la cola, así que lo que llegue después sigue sin costura; si no llega nada, se apaga en 150 ms.
+  repite() {
+    const W = Math.round(PARECIDO * this.sourceRate), c = this.cap - 1, q = this.qL, z = this.qR, fin = this.head + this.cap;
+    let mejor = Infinity, p = 0;
+    for (let d = Math.round(VUELTA[0] * this.sourceRate), h = Math.round(VUELTA[1] * this.sourceRate); d <= h; d++) {
+      let e = 0;
+      for (let i = 1; i <= W && e < mejor; i++) { const a = (fin - i) & c, b = (fin - i - d) & c, x = q[a] - q[b], y = z[a] - z[b]; e += x * x + y * y; }
+      if (e < mejor) { mejor = e; p = d; }
+    }
+    this.head = (fin - p) & c; this.size = p; this.repetido = true;
+  }
+
   // frames: Int16Array entrelazado L,R (count cuadros) a `rate`
   push(frames, count, rate) {
-    this.sourceRate = rate;
+    this.sourceRate = rate; if (count) this.repetido = false;
     for (let i = 0; i < count; i++) {
       if (this.size === this.cap) { this.head = (this.head + 1) % this.cap; this.size--; }   // desborde: lo más viejo
       const at = (this.head + this.size) % this.cap;
@@ -63,16 +79,12 @@ export class Mezclador {
     const src = this.sourceRate, st = this.stats;
     const limit = Math.trunc(Math.max(MAX_LATENCY, this.objetivo + 0.1) * src), target = Math.trunc(this.objetivo * src);
     st.min = Math.min(st.min, this.size); st.max = Math.max(st.max, this.size);
-    if (this.size > limit) {
-      const drop = this.size - target;
-      this.head = (this.head + drop) % this.cap; this.size -= drop;
-      this.gain = 0; st.recortes++;
-    }
+    if (this.size > limit) this.bota = true;
     if (!this.primed && this.size >= target) this.primed = true;
     const error = (this.size - target) / target;
     const correction = Math.min(MAX_CORRECTION, Math.max(-MAX_CORRECTION, error * MAX_CORRECTION));
     const step = (src / this.deviceRate) * (1 + correction);
-    const fade = f(1 / (FADE_SECONDS * this.deviceRate));
+    const fade = f(1 / (FADE_SECONDS * this.deviceRate)), apaga = f(1 / (TAPA * this.deviceRate));
     const hL = this.histL, hR = this.histR, k = this.k;
     for (let i = 0; i < n; i++) {
       if (this.primed) {
@@ -80,17 +92,20 @@ export class Mezclador {
         while (this.position >= 1) {
           this.position -= 1;
           hL.copyWithin(0, 1); hR.copyWithin(0, 1);
-          if (this.size > 0) {
-            hL[TAPS - 1] = this.qL[this.head]; hR[TAPS - 1] = this.qR[this.head];
-            this.head = (this.head + 1) % this.cap; this.size--;
-          } else {
-            st.faltan++; this.primed = false;
-            this.objetivo = Math.min(OBJETIVO_MAX, this.objetivo + OBJETIVO_PASO);
-            st.objetivo = Math.round(this.objetivo * 1000);
+          if (!this.size) {
+            if (!this.repetido) { st.faltan++; this.objetivo = Math.min(OBJETIVO_MAX, this.objetivo + OBJETIVO_PASO); st.objetivo = Math.round(this.objetivo * 1000); }
+            this.repite();
           }
+          hL[TAPS - 1] = this.qL[this.head]; hR[TAPS - 1] = this.qR[this.head];
+          this.head = (this.head + 1) % this.cap; this.size--;
         }
       }
-      this.gain = this.primed ? Math.min(1, f(this.gain + fade)) : Math.max(0, f(this.gain - fade));
+      if (this.bota && !this.gain) {   // ya en silencio: se bota lo que sobra y vuelve a subir
+        const drop = Math.max(0, this.size - target);
+        this.head = (this.head + drop) % this.cap; this.size -= drop; this.bota = false; st.recortes++;
+      }
+      this.gain = this.primed && !this.bota && !this.repetido ? Math.min(1, f(this.gain + fade)) : Math.max(0, f(this.gain - (this.repetido ? apaga : fade)));
+      if (this.repetido && !this.gain) { this.primed = this.repetido = false; this.head = (this.head + this.size) % this.cap; this.size = 0; }
       const w = Math.trunc(this.position * PHASES) * TAPS;
       let l = 0, r = 0;
       for (let t = 0; t < TAPS; t++) { l = f(l + f(hL[t] * k[w + t])); r = f(r + f(hR[t] * k[w + t])); }
@@ -112,7 +127,7 @@ if (typeof AudioWorkletGlobalScope !== 'undefined' || typeof registerProcessor =
       this.port.onmessage = (e) => {
         const d = e.data;
         if (d.tipo === 'pcm') { this.m.push(d.pcm, d.cuadros, d.tasa); this.port.postMessage({ tipo: 'cola', cola: this.m.size, sonando: this.m.primed }); }
-        else if (d.tipo === 'vaciar') { this.m.size = 0; this.m.head = 0; this.m.primed = false; }
+        else if (d.tipo === 'vaciar') { this.m.size = 0; this.m.head = 0; this.m.primed = this.m.repetido = false; }
       };
     }
     process(_in, out) {

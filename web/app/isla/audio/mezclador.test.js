@@ -26,14 +26,22 @@ test('continua (DC) → continua: las 513 fases del núcleo suman 1', () => {
   for (let k = 0; k < 100; k++) { m.push(dc, P, 32000); m.fill(L, R, F); ultimo = L[F - 1]; }
   assert.ok(Math.abs(ultimo - 0.5) < 1e-4, String(ultimo));
 });
-test('sin datos: la salida cae a 0 en ~4 ms y vuelve a subir cuando llegan', () => {
-  const m = new Mezclador(48000), L = new Float32Array(480), R = new Float32Array(480);
-  for (let k = 0; k < 30; k++) { m.push(seno(320, 32000, 440, 12000, k * 320), 320, 32000); m.fill(L, R, 480); }
-  m.size = 0;                                  // el emulador se atrasó
-  m.fill(L, R, 480); m.fill(L, R, 480);
-  assert.ok(Math.abs(L[479]) === 0 && m.stats.faltan >= 1);
-  for (let k = 0; k < 30; k++) { m.push(seno(320, 32000, 440, 12000, k * 320), 320, 32000); m.fill(L, R, 480); }
-  assert.ok(Math.max(...L) > 0.3);
+// paso más grande entre dos muestras seguidas de `ms` de salida (en trozos de 10 ms); `antes` = la última muestra de lo anterior
+const salto = (m, ms, antes) => { const L = new Float32Array(480), R = new Float32Array(480); let max = 0; for (let k = 0; k < ms / 10; k++) { m.fill(L, R, 480); for (const v of L) { max = Math.max(max, Math.abs(v - antes)); antes = v; } } return { max, antes, L }; };
+const PASO = 2 * Math.PI * 440 / 48000 * 12000 / 32768 * 1.3;   // el paso normal del tono, con holgura
+test('si se acaban los datos no hay hueco: repite el último trocito, sin saltos, y sigue sin costura cuando llegan; si no llega nada, se apaga', () => {
+  const m = new Mezclador(48000); let antes = 0, k = 0; const llega = (n) => { for (let i = 0; i < n; i++) m.push(seno(320, 32000, 440, 12000, 320 * k++), 320, 32000); };
+  for (let i = 0; i < 30; i++) { llega(1); antes = salto(m, 10, antes).antes; }
+  const s = m.size / 32, falta = salto(m, 10 * Math.ceil(s / 10) + 60, antes);   // se vacía y faltan 60 ms más
+  assert.ok(falta.max < PASO, `salto ${falta.max}`); assert.ok(Math.max(...falta.L) > 0.15, 'sigue sonando'); assert.equal(m.stats.faltan, 1);
+  llega(6); const vuelve = salto(m, 50, falta.antes);
+  assert.ok(vuelve.max < PASO, `salto al volver ${vuelve.max}`); assert.ok(Math.max(...vuelve.L) > 0.3);
+  assert.ok(Math.abs(salto(m, 300, vuelve.antes).L[479]) === 0, 'sin nada nuevo se apaga'); assert.equal(m.primed, false);
+});
+test('al botar cola de sobra baja y sube en 4 ms: sin salto', () => {
+  const m = new Mezclador(48000); let k = 0; const llega = (n) => { for (let i = 0; i < n; i++) m.push(seno(320, 32000, 440, 12000, 320 * k++), 320, 32000); };
+  llega(10); const { antes } = salto(m, 50, 0); llega(30);
+  const s = salto(m, 50, antes); assert.equal(m.stats.recortes, 1); assert.ok(s.max < 1.5 * PASO, `salto ${s.max}`);
 });
 test('exceso de cola (> 200 ms): recorta a 60 ms y cuenta el recorte', () => {
   const m = new Mezclador(48000), L = new Float32Array(480), R = new Float32Array(480);
