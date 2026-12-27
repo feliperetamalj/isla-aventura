@@ -184,6 +184,8 @@ const casos = [
   { nombre: 'si ninguna alcanza 60 cuadros por segundo, la partida va al ritmo de ellas', semilla: 29, ms: 60, jitter: 20, lentas: { 0: 20, 1: 22, 2: 20, 3: 20 }, rondas: 8, maxS: 400, atrasoMax: 9, corre: true },
   { nombre: 'una pantalla con cuadros de 10 ms y tirones de 150: sigue mostrando casi 60 por segundo', semilla: 47, lentas: { 0: 4, 1: 10, 2: 4, 3: 4 }, trabas: { 1: [400, 150] }, dibuja: 4, rondas: 4, fluida: 50 },
   { nombre: 'una pantalla con cuadros de 14 ms: no alcanza los 60, pero muestra los que hace', semilla: 47, lentas: { 0: 4, 1: 14, 2: 4, 3: 4 }, trabas: { 1: [400, 150] }, dibuja: 4, rondas: 4, fluida: 40 },
+  { nombre: 'dos pantallas con cuadros de 17 ms: muestran los que hacen, sin saltar de a 3', n: 2, semilla: 47, lentas: { 0: 17, 1: 17 }, dibuja: 5, rondas: 4, fluida: 42 },
+  { nombre: 'dos pantallas de 15 ms con tirones de 1,4 s (entrar al tablero): espera a que la partida frene en vez de correr', n: 2, semilla: 47, lentas: { 0: 15, 1: 15 }, trabas: { 0: [300, 1400], 1: [300, 1400] }, dibuja: 5, rondas: 4, fluida: 29 },
   { nombre: 'dos pantallas a 12 cuadros por segundo con el reloj 8 % rápido y casi sin tocar el control: la partida no retrocede', n: 2, semilla: 3, ms: 60, jitter: 20, deriva: 0.08, quietas: { 0: 20, 1: 600 }, lentas: { 0: 70, 1: 85 }, pesa: 8000, rondas: 8, maxS: 600, sinFin: true, sinRetroceso: true },
   { nombre: 'dos pantallas con la red dentro del trabajador (puente del wasm), corte y pausa', semilla: 17, ms: 80, jitter: 20, puente: [1, 2], corte: [6000, 3000], pausa: [12000, 3000] },
 ];
