@@ -227,8 +227,8 @@ mismo equipo, 40 ± 10 ms, `?fps=1`): WebKit mostraba 55 por segundo en local y 
   Por eso en los minijuegos sigue en 14 y sin la espera de abajo: ahí van las cifras de antes (36).
   Un tirón (al entrar al tablero, ~25 cuadros seguidos de 25 a 173 ms) la deja más atrás que eso: si venía al día, igual va de a 1 hasta 2,5 s
   (`PACIENCIA_MS`), lo que tarda el servidor en frenar. Si pasado ese rato sigue más atrás, corre como antes. En sala de 2 (Chrome y WebKit), primeros
-  12 s del tablero, un par con la misma semilla: 25 → 44 y 18 → 32 imágenes por segundo; el juego avanza 41 → 43 y 40 → 43. En el resto del tablero
-  el juego avanza a ~50 en vez de ~55: es el freno.
+  12 s del tablero, dos pares: Chrome 25 → 44 y 36 → 45 imágenes por segundo, WebKit 18 → 32 y 31 → 34. El precio: en el tablero el juego avanza a
+  47–50 cuadros por segundo en vez de 54–55 (mediana): es el freno.
 
 La página da un paso por refresco. El refresco que se pierde mientras corre un paso lento se recupera en el siguiente (antes se botaba); dos pasos en
 el mismo refresco dibujan dos veces y se ve uno: de 60 a 31–34 por segundo en la simulación del bucle.

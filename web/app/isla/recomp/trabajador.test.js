@@ -199,3 +199,21 @@ test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro esp
   globalThis.elegido = 101; await cuadro(); globalThis.elegido = 100; await cuadro();   // en el tablero, las listas de siempre
   assert.equal(pedidas.at(-1), 'nadie');
 });
+
+test('al entrar a un minijuego suelto se vuelve a pedir el código del menú para salir', async (t) => {
+  const antes = globalThis.fetch, pedidas = [];
+  t.after(() => { globalThis.fetch = antes; delete globalThis.retorno; });
+  globalThis.fetch = async (url) => {
+    pedidas.push(url.split('/').at(-1));
+    return { ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer };
+  };
+  const base = motor(`_wp_arranque() {}, _wp_arranque_estado: () => 1, _wp_arranque_mg() { globalThis.retorno = this.wpRel; },
+    FS: { mkdir() {}, stat() { throw 0; }, createLazyFile: () => ({ contents: { chunks: [] }, stream_ops: {} }) }`) + '/';
+  await globalThis.onmessage({ data: { id: 15, tipo: 'iniciar', base, disco: '', lista: {}, rels: ['menu', 'mg900'], arranque: { ...pedido, mg: 900 } } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.ok(globalThis.retorno('menu') instanceof WebAssembly.Module);
+  assert.deepEqual(pedidas, ['menu.wasm', 'mg900.wasm']);
+  globalThis.retorno('mg900');
+  assert.deepEqual(pedidas, ['menu.wasm', 'mg900.wasm', 'menu.wasm']);
+});

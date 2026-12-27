@@ -16,7 +16,7 @@
 # El sonido (wp_sound.brsar, 59 MB) se lee por grupos: el registro no dice de dónde, pero el par (cabecera, datos) es único en la tabla de grupos
 # del archivo. Con --disco cada grupo entra a la lista como los trozos de 1 MB que toca: «ruta#n».
 # Salida (JSON, FUERA de git, junto al disco en assets/isla/disco/precarga.json): {"<rel>": [rutas en orden de lectura]}.
-# El tablero lleva toda su carpeta y cada minijuego su video, miniatura y controles, salgan o no en los registros (con --manifiesto): lo que faltaba se
+# Con --manifiesto se incluye la carpeta del tablero o minijuego y su video, miniatura y controles, aunque falten variantes en los registros. Lo que faltaba se
 # leía síncrono a mitad de la partida. --tarde: lecturas síncronas vistas en salas de verdad (206 en el registro del servidor), una por línea: «<rel> <ruta>».
 # --arranque: la primera partida, de iniciar al tablero. El registro (scripts/e2e-isla-recomp.mjs con ISLA_LISTA) trae las lecturas y «cuadro n» al
 # terminar cada uno; sale la clave «arranque»: las rutas en orden y, tras cada tanda, el cuadro que la lee (0 = al iniciar). El último número es el
@@ -107,14 +107,20 @@ def main():
         with open(nombre, errors='replace') as f:
             for linea in f:
                 if (m := MOD.search(linea)):
-                    if ronda is not None and not (MG.match(rel) and m.group(1) == 'inst'):
+                    siguiente = m.group(1)
+                    if antes and siguiente == '(none)':   # se descargó el anterior, falta el aviso del REL leído
+                        continue
+                    # Varios minijuegos comparten código. El REL leído identifica los archivos de la escena elegida.
+                    if antes and MG.match(antes[0]) and MG.match(siguiente):
+                        siguiente = antes[0]
+                    if ronda is not None and not (MG.match(rel) and siguiente == 'inst'):
                         if TABLERO in ronda:
                             rondas.append(ronda)
                         ronda = None
                     volvio = volvio or MG.match(rel or '')
-                    if rel == 'inst' and MG.match(m.group(1)):
-                        instrucciones.setdefault(m.group(1), []).append(actual)
-                    rel = m.group(1)
+                    if rel == 'inst' and MG.match(siguiente):
+                        instrucciones.setdefault(siguiente, []).append(actual)
+                    rel = siguiente
                     actual = antes[1] if antes and antes[0] == rel else {}
                     antes = None
                     cargas.setdefault(rel, []).append(actual)
@@ -158,7 +164,7 @@ def main():
             elegidas = propias + [r for r in elegidas if r not in propias]   # se leen primero
         if rel == 'mr001' and vueltas:
             elegidas += [r for r in comunes(vueltas, o.minimo) if r not in elegidas]
-        if rel == 'mr001':
+        if rel == 'mr001' or MG.match(rel):
             elegidas += sorted(r for r in validas or () if r.startswith(f'files/{rel}/') and r not in elegidas)
         elegidas += [r for k, r in tarde if k == rel and r not in elegidas]
         if elegidas:

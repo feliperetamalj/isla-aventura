@@ -353,6 +353,7 @@ const acciones = {
     M.wpRel = (rel) => {
       const m = modulos.get(rel), w = m?.wasm;
       if (w) env.WP_REL_RETENER?.split(',').includes(rel) ? modulos.delete(rel) : modulos.set(rel, { url: m.url });
+      if (arranque?.mg && rel.startsWith('mg')) pedirModulo('menu');   // al salir del minijuego suelto se vuelve al menú, que ya se descargó
       return w;
     };
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
