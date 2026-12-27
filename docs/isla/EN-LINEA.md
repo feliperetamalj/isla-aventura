@@ -220,10 +220,11 @@ mismo equipo, 40 ± 10 ms, `?fps=1`): WebKit mostraba 55 por segundo en local y 
   otra vez y no salía. De a 3 por paso como máximo sigue mostrando; de a 2, a 60 Hz, no
   alcanzaba si el cuadro pasa de ~6 ms (el paso ocupa dos refrescos y en ellos vencen dos cuadros).
 - **Un equipo que no alcanza.** Si cada cuadro del juego cuesta más de 10,5 ms, de a 3 tampoco se pone al día y solo se pierde imagen: va de a 1 hasta
-  los 20 cuadros de atraso. Desde los 12 el servidor frena la partida a su ritmo. Con 14 (hasta el 27-12) el freno la dejaba justo en el límite y
+  los 20 cuadros de atraso en el tablero y hasta los 14 en los minijuegos. Desde los 12 el servidor frena la partida a su ritmo. Con 14 (hasta el 27-12) el freno la dejaba justo en el límite y
   seguía saltando de a 3. Red virtual, 40 ± 10 ms, 5 ms para mostrar, cuadros mostrados por segundo con 14 → 20 (en paréntesis, los que avanza el
   juego): las dos a 17 ms 36 → 45 (48 → 46) · una a 18 ms y otra a 4: la lenta 25–28 → 37–42, la rápida 48 → 45 (48 → 45). Con 24 o 30 se ve
   apenas mejor y la lenta queda 23 cuadros atrás en vez de 20 (con 14, 14): su propio toque se ve ese tanto después.
+  Por eso en los minijuegos sigue en 14 y sin la espera de abajo: ahí van las cifras de antes (36).
   Un tirón (al entrar al tablero, ~25 cuadros seguidos de 25 a 173 ms) la deja más atrás que eso: si venía al día, igual va de a 1 hasta 2,5 s
   (`PACIENCIA_MS`), lo que tarda el servidor en frenar. Si pasado ese rato sigue más atrás, corre como antes. En sala de 2 (Chrome y WebKit), primeros
   12 s del tablero, un par con la misma semilla: 25 → 44 y 18 → 32 imágenes por segundo; el juego avanza 41 → 43 y 40 → 43. En el resto del tablero

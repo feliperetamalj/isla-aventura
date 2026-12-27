@@ -10,8 +10,9 @@ import { comprimir, comprimirYSubir, descomprimir } from './gzip.js';
 export const RETRASO = 2;     // cuadros entre capturar la entrada propia y aplicarla (mínimo; sube con la latencia, ver `ajustarRetraso`)
 export const RETRASO_MAX = { minijuego: 12, tablero: 20 };   // 200 ms en los minijuegos; en el tablero (por turnos) se puede esperar más
 const LEJOS = 30;             // cuadros de atraso hasta los que se pone al día de a 3 por paso como máximo, sin dejar de dibujar
-const CARO_MS = 10.5, AGUANTA = 20;   // con cuadros más caros no hay cómo ponerse al día: hasta AGUANTA va de a 1 (desde 12 el servidor frena la partida)
-const PACIENCIA_MS = 2500;    // y tras un tirón que la deja más atrás, este rato también de a 1: lo que tarda el servidor en frenar
+const CARO_MS = 10.5;         // con cuadros más caros no hay cómo ponerse al día: hasta AGUANTA va de a 1 (desde 12 el servidor frena la partida)
+const AGUANTA = { minijuego: 14, tablero: 20 };   // más atrás, el toque propio se ve más tarde: solo en el tablero (por turnos)
+const PACIENCIA_MS = 2500;    // y en el tablero, tras un tirón que la deja más atrás, este rato también de a 1: lo que tarda el servidor en frenar
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
 const SUAVE_MS = 1000;        // en cuánto se descuenta un freno (il.sigue suave); el mismo de server/isla/salas.js
@@ -128,9 +129,9 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
     // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, de a 3 como máximo: hacerlos todos en un paso
     // y mostrar el último alarga el paso, que la deja atrás otra vez (mg441 en WebKit: 49 cuadros por segundo hechos y 7 mostrados)
-    const debe = P + 1 - rb.cuadro, caro = msCuadro > CARO_MS, limite = caro ? AGUANTA : 3;
+    const debe = P + 1 - rb.cuadro, caro = msCuadro > CARO_MS, limite = caro ? AGUANTA[modo ?? 'tablero'] : 3;
     lejosAt = debe > limite ? Math.min(lejosAt, now()) : Infinity;
-    const deAUno = debe <= limite || (caro && alDia && now() - lejosAt < PACIENCIA_MS);
+    const deAUno = debe <= limite || (caro && alDia && modo !== 'minijuego' && now() - lejosAt < PACIENCIA_MS);
     const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : deAUno ? 1 : debe > LEJOS ? debe - 2 : Math.min(3, debe - 2)), rb.cuadro + tope);
     if (hasta - rb.cuadro > 1) dbg.saltos++;
     const t0 = now();
