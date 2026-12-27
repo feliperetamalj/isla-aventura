@@ -467,6 +467,23 @@ De «Jugar» al tablero sin nada guardado, WebKit de escritorio sin imagen, HTTP
 
 Lecturas con el juego detenido: de 10–16 a 0. Bajados hasta el tablero: de 84,9 a 65,7 MB. Con 8 Mbps el motor avisaba a los ~60 s, justo en el plazo de `play.js`; ahora, a los ~10 s.
 
+## Medir en WebKit de Linux: sin Playwright (27-12)
+Playwright vigila cada pedido de red desde el hilo de la página. La precarga hace 50–90 pedidos seguidos al cambiar de escena, y eso detiene la página en el banco, no en el juego.
+Mismo WebKit y misma versión, mg101 entero sin dibujo, ABBA; pausas de la página de más de 25 ms desde el cuadro 185 (sin contar una de control de 60 ms, vista en las 4 pasadas):
+
+| | pasada 1 | pasada 2 |
+|---|---|---|
+| con Playwright | 113, 84, 48, 220 y 199 ms | 107, 93, 45, 207 y 165 ms |
+| suelto | 29 y 25 ms | ninguna |
+
+- Para medir tiempos, abrir ese WebKit suelto: `pw_run.sh --headless <dirección>` (carpeta `webkit-*` de Playwright). La página corre la prueba y manda el resultado al servidor con un POST.
+- Lo medido antes en WebKit con Playwright vale para el motor (ms dentro del trabajador) y las huellas; los golpes de página al cambiar de escena salen inflados. En Chromium no apareció.
+
+### Mapa de los 57 minijuegos en WebKit (v5.16, sin dibujo; van 21)
+- Jugando: p50 3,8–8,3 ms y p99 5,7–12,6 ms por cuadro. De 86 179 cuadros, 17 pasan de 16,7 ms y ninguno de 33. Huellas iguales a Node, 0 lecturas síncronas.
+- Al entrar al minijuego: el cuadro más caro del motor es de 29–77 ms (mg401 77, mg400 59).
+- Cargar el tablero (cuadros 265–329): WebKit 842 ms la primera vez y 599–654 repetida; Chromium 1049 y 680–774. Lo que se va es código que corre por primera vez; el resto está muy repartido.
+
 ## Pendiente
 - Felipe: Isla en el iPhone 17 Pro Max con `?fps=1` tras publicar el arreglo del dibujo (`webgl-rapido.js` + `WP_GPU_TL=0`).
 - Publicar la v4 (isla-opus) y medir memoria y FPS de una partida completa en Safari del iPhone (Felipe, `?fps=1`).
