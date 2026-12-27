@@ -239,8 +239,8 @@ export function renderIslaPlay(app, params = {}) {
   // Un cuadro saltado que copia el EFB a una textura (fondos, render a textura) se rehace dibujando en el trabajador (isla.cuadro({saltar})): no se pierde la escena.
   const SALTAR = ['1', 'exacto'].includes(new URLSearchParams(location.search).get('saltar'));   // apagado por omisión hasta pasar el e2e con paradas: ?saltar=1 (piso) o ?saltar=exacto
   const MODO_SALTAR = new URLSearchParams(location.search).get('saltar') === 'exacto' ? 'exacto' : 'piso';   // ?saltar=exacto: rehace con cualquier copia
-  // en línea un paso por refresco (la red decide si hace más de un cuadro: dos pasos dibujarían dos veces y se vería uno); el refresco perdido por un paso lento se recupera en el siguiente
-  const reloj = crearReloj({ iman: imanDeRitmo, max: enLinea ? 1 : SALTAR ? 4 : 2 });
+  // en línea un paso por refresco (la red decide si hace más de un cuadro: dos pasos dibujarían dos veces y se vería uno); el refresco que llegó durante un paso lento se atiende apenas termina
+  const reloj = crearReloj({ iman: imanDeRitmo, max: enLinea ? 1 : SALTAR ? 4 : 2, seguir: enLinea });
   let ultimoFps = performance.now(), ocupado = false, factorUsado = 0;
   const ms = [];   // ?fps=1: milisegundos que tarda el motor en cada cuadro
   const R = { ticks: 0, ocupados: 0, recup: 0, perdido: 0, saltados: 0 };   // ?fps=1: rAF por segundo, rAF con un cuadro aún en vuelo, rAF que corrieron >1 cuadro, ms botados por el tope de 250
@@ -293,14 +293,13 @@ export function renderIslaPlay(app, params = {}) {
         if (fps && !dibujar) R.saltados++;
         if (await isla.cuadro(enLinea ? undefined : dibujar ? { dibujar: true } : { saltar: MODO_SALTAR }) === false) { cargando.hidden = false; reloj.vaciar(); break; }
         cargando.hidden = true;
-        cuadro++;
+        canvas.dataset.cuadro = ++cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
         if (dibujar && cuadro % cada === 0) marcar(performance.now() - t0);   // medidor de FPS compartido (Pausa → Gráficos → Avanzado); ?fps=1 es el desglose de Isla
         if (fps) { ms.push(performance.now() - t0); const ahora = performance.now(); if (ahora - ultimoFps > 1000) letrero(ahora); }
       }
       const sobra = reloj.soltar();   // el atraso que no se alcanzó a correr se bota (el juego va más lento, no persigue)
       if (fps) R.perdido += sobra;
     } catch (e) { fallo(e); } finally { ocupado = false; }
-    canvas.dataset.cuadro = cuadro;   // lo miran las pruebas: el bucle corre y se detiene con la pausa
   };
 
   // el motor falló (al arrancar o en pleno juego): se detiene todo y la pantalla dice por qué; nunca pantalla negra

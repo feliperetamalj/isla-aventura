@@ -356,6 +356,58 @@ Tres juegos en el mismo proceso, con las mismas entradas y por turnos: local, co
   16 cargados en la otra pantalla en plena partida: 197 huellas iguales, 0 distintas.
 - Guardar y volver no pesan. Lo que queda es cuántos cuadros se rehacen por cada uno que se muestra: cada uno cuesta casi un cuadro entero.
 
+## El bucle que esperaba de más (26-12)
+`play.js` corría como máximo 2 cuadros por refresco (1 en línea) y siempre esperaba al siguiente, aunque mientras corría un cuadro ya hubiera llegado otro refresco. Un cuadro
+apenas más largo que 16,7 ms perdía casi un refresco entero. **Solo en línea** (`seguir` de `crearReloj`, `shell/motor.js`), los refrescos que llegan durante un cuadro también cuentan: nunca hay más de `max` por refresco,
+pero el siguiente empieza apenas termina el anterior. En local sigue como estaba (ver abajo). El atraso que sobra de un paso se sigue botando. Cambia cuándo se pide cada cuadro, no lo que hace.
+
+Cuadros por segundo del bucle, simulado con el `crearReloj` real (±20 % por cuadro), antes → ahora:
+
+| ms por cuadro | local, 60 Hz | en línea, 60 Hz | local, 120 Hz | en línea, 120 Hz |
+|---|---|---|---|---|
+| 14 | 59,9 → 60 | 58,9 → 60 | 59,9 → 60 | 59,4 → 60 |
+| 16 | 51,6 → 60 | 43,3 → 60 | 55,1 → 59,9 | 50,3 → 59,9 |
+| 17 | 46,3 → 58,6 | 38,4 → 58,5 | 52,1 → 58,2 | 47,0 → 58,2 |
+| 20 | 40,1 → 50 | 31,4 → 50 | 45,4 → 50 | 41,2 → 50 |
+| 24 | 36,1 → 41,7 | 30,0 → 41,7 | 38,3 → 41,7 | 35,4 → 41,7 |
+
+- **En línea, medido por isla-red** (mg446, una pantalla, mediana / 10 % más lento): WebKit 54/30 y 51/27 → 57/37, 58/34 y 55/38 FPS; Chrome en la RTX a 120 Hz queda a la par (60/57, 60/52 y 59/53 → 60/50, 60/56 y 60/57). 0 desvíos.
+  Red virtual con cuatro personas y tirones de 150 ms: la pantalla lenta pasa de 24–30 a 59–60 cuadros por segundo (con 14 ms por cuadro, de 24 a 44–48). Los rehechos suben casi siempre unas centésimas por cuadro; en dos casos de quince, +0,25 y +0,28. Falta verlo en un iPhone de verdad.
+- **En local no se usa.** Medido por isla-x86-astra en el tablero (Chrome, ABBA, misma huella): a 60 Hz simulados en la RTX suben los pasos por segundo (58,5/58,3 → 58,7/60) pero no las imágenes distintas (56,8/57,5 → 54,8/56,3), y en la Radeon a 120 Hz no hay diferencia clara (57,9/59,7 → 59,7/59,7).
+- Pista que lo delató: en la Radeon integrada el hilo del juego pasaba 16–28 % del tiempo sin hacer nada con el juego bajo 60 (traza de isla-x86-astra).
+- La prueba vieja simulaba el bucle sin los refrescos que llegan a mitad de tanda: por eso no lo veía, y por eso daba a «saltar dibujo» 60 cuadros por segundo que el bucle real no alcanza (da ~43 con dibujos de 30 ms).
+
+## Lo que compila Chrome al empezar (26-12, v5.14, Chromium en el Asus)
+Los primeros segundos del tablero cuestan ~46 % más que los mismos cuadros con el código ya optimizado (4205 contra 2886 ms). Tres visitas con el mismo perfil, por HTTP local y con los encabezados del sitio:
+
+| | 1.ª | 2.ª | 3.ª |
+|---|---|---|---|
+| Hasta el tablero (ms) | 3302 | 2306 | — |
+| Tiempo del juego hasta ahí (ms) | 1802 | 1019 | 1074 |
+| Primeros 280 cuadros del tablero sobre 16,7 ms | 90 | 31 | 25 |
+
+- El módulo principal ya queda guardado compilado entre visitas con `private, no-cache` y 304: no hay que cambiar el servidor. Con un certificado de prueba Chrome no usa su caché: esta prueba solo vale por `http://127.0.0.1`.
+- Los REL no: se compilan desde bytes en cada visita (`new WebAssembly.Module`), y la caché de código solo existe para lo compilado con `compileStreaming`.
+- **Descartado: compilar los REL con `compileStreaming`.** Tres visitas con y tres sin, una tanda de cada una: en la 2.ª y la 3.ª, tablero a los 2407 y 2396 ms contra 2731 y 2288, y 59–103 cuadros lentos de los primeros 280 contra 41–50.
+  Las compilaciones optimizadas casi no bajan (260 → 231 y 225). Misma huella. No paga el código de más en `trabajador.js`.
+
+## El bajón al salir de posiciones (26-12, v5.14, Node del Asus)
+Al volver al tablero hay una ráfaga de 10 cuadros con 230–249 ms de trabajo (4048–4057 de la partida de prueba). No es Chrome compilando ni el enlace del REL: es el juego armando la escena.
+Descomprimir LZ 63–69 ms, modelos de nw4r::g3d ~70, disco 15–17, DSP 9–14. El parche 0032 (v5.15) hace nativo el descompresor: la ráfaga baja 9,4 % (24 pares alternados en Node, gana 19, misma huella).
+
+## Los cambios de hilo no pesan: los infla el perfilador (26-12, v5.14)
+El perfil de V8 en la Radeon carga ~6 % del hilo del juego a `unwind_to` y `long_jump`. Son los cambios de hilo del juego: dos tercios, interrupciones que despiertan otro hilo; el resto, sus corrutinas. ~77 por cuadro, y cada uno lanza una excepción de wasm.
+Sin perfilador, µs por salto según cuántas funciones cruza (microprueba, mediana de 9):
+
+| Funciones | 2 | 10 | 30 | 60 |
+|---|---|---|---|---|
+| Node | 0,24 | 0,25 | 0,44 | 0,71 |
+| Chrome de Windows | 0,17 | 0,14 | 0,23 | 0,41 |
+| WebKit de Linux | 0,85 | 1,45 | 3,35 | 5,80 |
+
+- En Chrome son ~20 µs por cuadro. **Descartado** apilar los saltos (seguir encima de la pila vieja y lanzar solo uno de cada 8): misma huella, sin ganancia en Node (0,3 % más lento por par, gana 8 de 16).
+- En WebKit apilar solo ahorra la parte fija, ~50 µs por cuadro: la pila se recorre igual al cerrar el cuadro.
+
 ## Red del disco
 El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
 - **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.

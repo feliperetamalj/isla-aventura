@@ -119,22 +119,18 @@ test('ritmo: los intervalos del rAF se ajustan al múltiplo de 1/120 s si están
 
 // simula el bucle de play.js con un reloj virtual: rAF cada `raf` ms; cada cuadro del juego tarda `dur` ms (el rAF sigue llegando mientras espera)
 function simular({ raf, dur, seg = 5, max = 2, durSin = null }) {
-  const r = crearReloj({ paso: PASO_MS, max, iman: imanDeRitmo });
-  let ahora = 0, ocupadoHasta = -1, cuadros = 0, rafs = 0, maxPorRaf = 0, botado = 0, dibujados = 0;
-  for (let t = 0; t < seg * 1000; t += raf) {
-    ahora = t; rafs++;
-    const ocupado = t < ocupadoHasta;
-    botado += r.marca(t);
-    if (ocupado) continue;   // el rAF sigue llegando (y acumulando) mientras espera un cuadro
+  const r = crearReloj({ paso: PASO_MS, max, iman: imanDeRitmo, seguir: max === 1 }), fin = seg * 1000;
+  let ahora = 0, cuadros = 0, rafs = 0, deEste = 0, maxPorRaf = 0, botado = 0, dibujados = 0;
+  const llegan = () => { for (; rafs * raf <= ahora; rafs++) { botado += r.marca(rafs * raf); deEste = 0; } };
+  while (ahora < fin) {
+    ahora = Math.max(ahora, rafs * raf); llegan();
     r.empezar();
-    let n = 0, fin = t;
-    while (r.tomar()) {   // los cuadros de este rAF corren uno tras otro: dur cada uno (durSin los que no se dibujan: saltar dibujo)
+    while (ahora < fin && r.tomar()) {   // uno tras otro: dur cada uno (durSin los que no se dibujan: saltar dibujo)
       const dibuja = durSin === null || !r.otro();
-      n++; cuadros++; fin += dibuja ? dur : durSin; if (dibuja) dibujados++;
+      cuadros++; maxPorRaf = Math.max(maxPorRaf, ++deEste); if (dibuja) dibujados++;
+      ahora += dibuja ? dur : durSin; llegan();
     }
     botado += r.soltar();
-    maxPorRaf = Math.max(maxPorRaf, n);
-    if (n) ocupadoHasta = fin;
   }
   return { fps: cuadros / seg, dib: dibujados / seg, maxPorRaf, botado, rafs, acum: r.acum };
 }
@@ -145,19 +141,24 @@ test('reloj: a 60 Hz con cuadros rápidos corre 60 cuadros por segundo, uno por 
   assert.equal(r.maxPorRaf, 1);
 });
 
-test('reloj: si el cuadro tarda 25 ms el bucle NO se cuelga: va a ~35 cuadros/s y nunca corre más de 2 por rAF', () => {
+test('reloj: si el cuadro tarda más de un paso el bucle no se cuelga: en local nunca corre más de 2 por rAF y en línea da los cuadros que el equipo alcanza', () => {
   for (const dur of [20, 25, 30, 40]) {
     const r = simular({ raf: PASO_MS, dur });
     assert.ok(r.fps > 1000 / dur * 0.7 && r.fps <= 60, `${dur} ms: ${r.fps} fps`);
     assert.ok(r.maxPorRaf <= 2, `${dur} ms: máx por rAF ${r.maxPorRaf}`);
     assert.ok(r.acum <= 250, 'el atraso no pasa del tope');
   }
+  for (const raf of [PASO_MS, PASO_MS / 2]) for (const dur of [15, 17, 20, 25, 30, 40]) {
+    const r = simular({ raf, dur, max: 1 }), ideal = Math.min(60, 1000 / dur);
+    assert.ok(r.fps > ideal * 0.95 && r.fps <= ideal + 0.5, `en línea, rAF ${raf.toFixed(1)}, ${dur} ms: ${r.fps} de ${ideal.toFixed(1)}`);
+    assert.equal(r.maxPorRaf, 1);
+  }
 });
 
-test('reloj: saltar dibujo (iPhone): con el dibujo lento y los cuadros sin dibujar baratos el juego sigue a ~60 cuadros/s', () => {
+test('reloj: saltar dibujo (?saltar=1): con el dibujo lento y los cuadros sin dibujar baratos el juego va más rápido que dibujando todos', () => {
   for (const [raf, dur] of [[PASO_MS, 30], [PASO_MS, 45], [PASO_MS / 2, 30], [2 * PASO_MS, 25]]) {   // 60, 120 y 30 Hz (bajo consumo)
-    const r = simular({ raf, dur, durSin: 3, max: 4 });
-    assert.ok(r.fps > 56, `rAF ${raf.toFixed(1)} ms, dibujo ${dur} ms: ${r.fps} cuadros/s`);
+    const r = simular({ raf, dur, durSin: 3, max: 4 }), todos = simular({ raf, dur }).fps;
+    assert.ok(r.fps > todos * 1.25, `rAF ${raf.toFixed(1)} ms, dibujo ${dur} ms: ${r.fps} contra ${todos} cuadros/s`);
     assert.ok(r.dib < r.fps && r.dib > 10, `se dibujan ${r.dib}/s`);
     assert.ok(r.maxPorRaf <= 4);
   }
@@ -186,10 +187,11 @@ test('reloj: el imán ajusta los intervalos y el refresco que se perdió mientra
   r.empezar(); assert.equal(r.tomar(), true);
   r.marca(33); r.marca(50);   // el cuadro tardó más de un refresco
   r.empezar(); assert.equal(r.tomar() && r.tomar(), true); assert.equal(r.tomar(), false);
-  const l = crearReloj({ iman: imanDeRitmo, max: 1 });
+  const l = crearReloj({ iman: imanDeRitmo, max: 1, seguir: true });
   l.arrancar(0); l.marca(17); l.marca(33);
   l.empezar(); assert.equal(l.tomar(), true); assert.equal(l.tomar(), false); l.soltar();
   l.empezar(); assert.equal(l.tomar(), true, 'el que faltaba, en el refresco siguiente');
+  l.marca(50); assert.equal(l.tomar(), true, 'llegó otro refresco mientras corría: se sigue sin esperar al próximo'); assert.equal(l.tomar(), false);
 });
 
 test('hayEntradaDirecta: solo con un motor que trae wp_arranque_mg; sin motor o sin red, no', async () => {

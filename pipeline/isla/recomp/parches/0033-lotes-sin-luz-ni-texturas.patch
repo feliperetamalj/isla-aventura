@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · GX: proyecta y descarta primero; si el lote entero iba a quedar sin índices, no calcula su luz ni sus texturas. Mismo dibujo. De isla-x86-astra.
+--- a/engine/src/gpu/gx.cpp
++++ b/engine/src/gpu/gx.cpp
+@@ -822,7 +822,8 @@
+     }
+ };
+ 
+-void prepare_batch(const Layout& layout, const uint8_t* data, uint32_t count, ScreenVertex* screen, uint8_t* valid) {
++template<class Visible>
++void prepare_batch(const Layout& layout, const uint8_t* data, uint32_t count, ScreenVertex* screen, uint8_t* valid, Visible visible) {
+     const uint32_t size = layout.size;
+     const uint8_t* stream = data;
+     const uint8_t* position_matrix = nullptr;
+@@ -857,6 +858,32 @@
+                     [&](uint32_t) { return kShiftScale[layout.position.shift]; });
+         stream += element_size(layout.position);
+     }
++    float* eye = room(g_batch.eye, count * size_t{3});
++    const uint32_t default_matrix = g_xf[0x1018] & 0x3F;
++    const ProjectionState projection = g_projection;
++    Matrix matrix;
++    matrix.load(default_matrix * 4);
++    for (uint32_t i = 0; i < count; i++) {
++        if (position_matrix) {
++            matrix.load(position_matrix[i] * 4);
++        }
++        const float x = position[i * 3], y = position[i * 3 + 1], z = position[i * 3 + 2];
++        const float* m = matrix.m;
++        const float out[3] = {m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]};
++        eye[i * 3] = out[0];
++        eye[i * 3 + 1] = out[1];
++        eye[i * 3 + 2] = out[2];
++        float transformed[4];
++        valid[i] = project(projection, out, transformed);
++        screen[i].x = transformed[0];
++        screen[i].y = transformed[1];
++        screen[i].z = transformed[2];
++        screen[i].w = transformed[3];
++    }
++
++    // Sin índices no se envía nada al dibujante. Omitir la luz y las texturas del lote entero.
++    if (!visible()) return;
++
+     float* normal = room(g_batch.normal, count * size_t{3});
+     if (lit || (sources & 2)) {
+         if (layout.normal.mode != kNone) {
+@@ -908,29 +935,6 @@
+         stream += element_size(element);
+     }
+ 
+-    float* eye = room(g_batch.eye, count * size_t{3});
+-    const uint32_t default_matrix = g_xf[0x1018] & 0x3F;
+-    const ProjectionState projection = g_projection;
+-    Matrix matrix;
+-    matrix.load(default_matrix * 4);
+-    for (uint32_t i = 0; i < count; i++) {
+-        if (position_matrix) {
+-            matrix.load(position_matrix[i] * 4);
+-        }
+-        const float x = position[i * 3], y = position[i * 3 + 1], z = position[i * 3 + 2];
+-        const float* m = matrix.m;
+-        const float out[3] = {m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]};
+-        eye[i * 3] = out[0];
+-        eye[i * 3 + 1] = out[1];
+-        eye[i * 3 + 2] = out[2];
+-        float transformed[4];
+-        valid[i] = project(projection, out, transformed);
+-        screen[i].x = transformed[0];
+-        screen[i].y = transformed[1];
+-        screen[i].z = transformed[2];
+-        screen[i].w = transformed[3];
+-    }
+-
+     float* lit_normal = nullptr;
+     if (lit) {
+         lit_normal = room(g_batch.lit_normal, count * size_t{3});
+@@ -1533,27 +1537,30 @@
+         if (index.size() < static_cast<size_t>(count) * 3) {
+             index.resize(static_cast<size_t>(count) * 3);
+         }
+-        prepare_batch(layout, data, count, screen.data(), valid.data());
+         uint32_t used = 0;
+-        uint32_t* out = index.data();
+-        auto tri = [&](uint32_t a, uint32_t b, uint32_t c) {
+-            if (!valid[a] || !valid[b] || !valid[c] || culled(screen[a], screen[b], screen[c])) {
+-                return;
+-            }
+-            out[used++] = a;
+-            out[used++] = b;
+-            out[used++] = c;
++        const auto visible = [&]() {
++            uint32_t* out = index.data();
++            auto tri = [&](uint32_t a, uint32_t b, uint32_t c) {
++                if (!valid[a] || !valid[b] || !valid[c] || culled(screen[a], screen[b], screen[c])) {
++                    return;
++                }
++                out[used++] = a;
++                out[used++] = b;
++                out[used++] = c;
++            };
++            uint32_t primitive = (command >> 3) & 7;
++            if (primitive <= 1) {
++                for (uint32_t i = 0; i + 3 < count; i += 4) { tri(i, i + 1, i + 2); tri(i, i + 2, i + 3); }
++            } else if (primitive == 2) {
++                for (uint32_t i = 0; i + 2 < count; i += 3) tri(i, i + 1, i + 2);
++            } else if (primitive == 3) {
++                for (uint32_t i = 0; i + 2 < count; i++) (i & 1) ? tri(i + 1, i, i + 2) : tri(i, i + 1, i + 2);
++            } else {
++                for (uint32_t i = 1; i + 1 < count; i++) tri(0, i, i + 1);
++            }
++            return used != 0;
+         };
+-        uint32_t primitive = (command >> 3) & 7;
+-        if (primitive <= 1) {
+-            for (uint32_t i = 0; i + 3 < count; i += 4) { tri(i, i + 1, i + 2); tri(i, i + 2, i + 3); }
+-        } else if (primitive == 2) {
+-            for (uint32_t i = 0; i + 2 < count; i += 3) tri(i, i + 1, i + 2);
+-        } else if (primitive == 3) {
+-            for (uint32_t i = 0; i + 2 < count; i++) (i & 1) ? tri(i + 1, i, i + 2) : tri(i, i + 1, i + 2);
+-        } else {
+-            for (uint32_t i = 1; i + 1 < count; i++) tri(0, i, i + 1);
+-        }
++        prepare_batch(layout, data, count, screen.data(), valid.data(), visible);
+         if (used) {
+             render::draw_indexed(screen.data(), count, index.data(), used);
+         }

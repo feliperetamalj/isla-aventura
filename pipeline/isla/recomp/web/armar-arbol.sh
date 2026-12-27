@@ -23,6 +23,7 @@
 #   VERSION=5.13: la 5.12 + lecturas completas del disco y registros de IPC (0029) + huella de la red por páginas (0030). Mismas huellas en el registro;
 #   el número de wp_huella cambia. Mismo código traducido: los REL no cambian.
 #   VERSION=5.14: la 5.13 + el estado de un punto por partes (0031, wp_exportar_punto y wp_exportar_memoria). Mismas huellas y mismo estado exportado.
+#   VERSION=5.15: la 5.14 + descompresor del SDK nativo (0032) + los lotes sin índices no calculan luz ni texturas (0033). Mismas huellas y misma imagen. Cambia una función del DOL: volver a traducirlo (recompiler/recomp.py); los REL no.
 # Después: traducir.sh <destino> (o enlazar build/wiiparty/generated de un árbol ya traducido con el parche 1) y compilar-web.sh.
 # La 5.4 cambia el traductor (audio/0004): necesita su propio build/wiiparty/{generated,symbols} (copia, no enlace) y volver a correr
 # recompiler/recomp.py y recomp_rel.py --all en el árbol: por el 0015 cambia la firma de todas las funciones, también en los REL.
@@ -30,7 +31,7 @@
 set -euo pipefail
 REPO=${1:-$(cd "$(dirname "$0")/../../../.." && pwd)}; P=$REPO/pipeline/isla/recomp
 DEST=${2:-$HOME/isla-recomp-build/web}; VERSION=${VERSION:-5.3}
-case $VERSION in 5.3|5.4|5.5|5.6|5.7|5.8|5.9|5.10|5.11|5.12|5.13|5.14) ;; *) echo "VERSION=$VERSION: solo 5.3 a 5.14"; exit 2;; esac
+case $VERSION in 5.3|5.4|5.5|5.6|5.7|5.8|5.9|5.10|5.11|5.12|5.13|5.14|5.15) ;; *) echo "VERSION=$VERSION: solo 5.3 a 5.15"; exit 2;; esac
 PARCHES=(
   parches/0001-emscripten-headless.patch parches/0002-tiempos-por-cuadro.patch parches/0003-null-render-load-tlut.patch
   parches/0004-sin-discord-wasm.patch parches/0005-solo-algunos-rel.patch parches/0006-un-binario-por-rel.patch
@@ -94,6 +95,9 @@ else
     parches/0030-huella-por-paginas.patch)                                                       # isla-iphone (motor)
 (( ${VERSION#5.} < 14 )) || PARCHES+=(
     parches/0031-exportar-por-partes.patch)                                                      # isla-iphone (motor)
+(( ${VERSION#5.} < 15 )) || PARCHES+=(
+    parches/0032-descompresor-nativo.patch                                                       # isla-iphone (motor y traductor del DOL)
+    parches/0033-lotes-sin-luz-ni-texturas.patch)                                                # isla-x86-astra (motor)
 fi
 [ -e "$DEST" ] && { echo "ya existe $DEST"; exit 2; }
 git clone -q "${RECOMP_ORIGEN:-$HOME/wiiparty-recomp}" "$DEST"

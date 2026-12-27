@@ -48,26 +48,32 @@ export const imanDeRitmo = (d) => { const r = Math.round(d / V_RITMO) * V_RITMO;
 // El reloj del bucle (isla-opus 13:58): paso fijo de 1/60 s sobre el rAF. Si el juego tarda más de un paso por cuadro, el `while` de tick() no salía nunca (el tiempo
 // seguía acumulándose mientras esperaba cada cuadro: la entrada usaba una hora vieja y el contador de cuadros no avanzaba). Ahora por rAF se corren como máximo `max`
 // cuadros y el atraso que queda se bota en vez de perseguirlo: el juego va más lento (~40 cuadros/s con 25 ms por cuadro), no se cuelga. `iman` = imanDeRitmo en local.
+// `seguir` (en línea, isla-iphone 26-12): los refrescos que llegan mientras corre un cuadro también cuentan. Sin eso el bucle espera siempre al siguiente, y con
+// cuadros de 17 ms en una pantalla de 60 Hz va a 38 por segundo, no a 58. En local no: medido, no mostró más imágenes.
 export const PASO_MS = 1000 / 60;
-export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => d } = {}) {
-  let acum = 0, antes = null, hechos = 0;
+export function crearReloj({ paso = PASO_MS, tope = 250, max = 2, iman = (d) => d, seguir = false } = {}) {
+  let acum = 0, antes = null, hechos = 0, botado = 0, llego = false;   // llego: hubo otro rAF desde empezar()
   return {
     /** Un rAF a la hora t. → ms botados por el tope. `congelado`: pausa o sin motor. */
     marca(t, { congelado = false } = {}) {
       const d = antes === null ? 0 : Math.max(0, t - antes);
-      antes = t;
+      antes = t; llego = true;
       if (congelado) { acum = 0; return 0; }
       const suma = acum + iman(d);
       acum = Math.min(suma, tope);
       return suma - acum;
     },
-    empezar() { hechos = 0; },
+    empezar() { hechos = 0; llego = false; },
     /** ¿toca correr un cuadro ahora? (consume un paso; con tope por rAF) */
-    tomar() { if (acum < paso || hechos >= max) return false; acum -= paso; hechos++; return true; },
+    tomar() {
+      if (acum < paso) return false;
+      if (hechos >= max) { if (!seguir || !llego) return false; botado += Math.max(0, acum - paso); acum = Math.min(acum, paso); hechos = 0; llego = false; }
+      acum -= paso; hechos++; return true;
+    },
     /** ¿viene otro cuadro en este mismo rAF? (el que corre ahora no se dibuja: nadie lo vería) */
     otro() { return acum >= paso && hechos < max; },
-    /** tras correr: el atraso que sobra de un paso se bota. → ms botados */
-    soltar() { const sobra = Math.max(0, acum - paso); acum -= sobra; return sobra; },
+    /** tras correr: el atraso que sobra de un paso se bota. → ms botados desde la vez anterior */
+    soltar() { const sobra = Math.max(0, acum - paso); acum -= sobra; const b = botado + sobra; botado = 0; return b; },
     vaciar() { acum = 0; },
     arrancar(t) { antes = t; acum = 0; },
     get acum() { return acum; },

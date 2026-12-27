@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · el descompresor del SDK (CXUncompressLZ) adelanta los trozos que caben antes del próximo sondeo que dispara: mismos bytes, registros, páginas anotadas y tiempo virtual, un sondeo por byte como antes. Requiere el 0027 (ganchos de game.toml).
+--- a/games/wiiparty/game.toml
++++ b/games/wiiparty/game.toml
+@@ -13,6 +13,8 @@
+ # Funciones del motor que adelantan un bucle del juego: se llaman al llegar a esa instrucción y el código traducido sigue desde ahí.
+ [versions.f8f46694f942ded88fa6952ca5f93701100d304d63407978d4c700c1bdceab6c.native]
+ 0x80162330 = "axfx_reverb"
++0x80169fa0 = "lz_items"
++0x8016a048 = "lz_copy"
+ 
+ [versions.9c5d9bb7dc58cf07dd7fb677ddf2527563a5b0f79130245b4d3bdf51d7225ba6]
+ analysis = "analysis/SUPJ01"
+--- a/engine/CMakeLists.txt
++++ b/engine/CMakeLists.txt
+@@ -46,6 +46,7 @@
+     src/core/determinism.cpp
+     src/core/state.cpp
+     src/core/arranque.cpp
++    src/core/lz.cpp
+     src/platform/png.cpp
+     src/platform/save_backup.cpp
+     src/platform/screenshot.cpp
+--- a/engine/include/wp/hle.h
++++ b/engine/include/wp/hle.h
+@@ -9,5 +9,7 @@
+ HleFunction find_replacement(const char* name);
+ 
+ void axfx_reverb(Cpu& c) noexcept;
++void lz_items(Cpu& c) noexcept;
++void lz_copy(Cpu& c) noexcept;
+ 
+ }
+--- /dev/null
++++ b/engine/src/core/lz.cpp
+@@ -0,0 +1,104 @@
++// CXUncompressLZ (SDK): casi toda carga del juego pasa por aquí. Traducido, cada byte copiado paga un sondeo, el registro de páginas y dos
++// direcciones; aquí se adelantan los trozos enteros que caben antes del próximo sondeo que dispara, y el código traducido sigue desde ahí.
++#include "wp/hle.h"
++
++#include <algorithm>
++
++namespace wp {
++namespace {
++
++// Los tramos que se escriben o copian son RAM corrida (ni registros ni caché bloqueada).
++bool plain(uint32_t first, uint32_t last) {
++    return first <= last && !slow_address(last) && ((first ^ last) >> 28) == 0;
++}
++
++// Copia hacia adelante de a un byte, como el juego: con distancia corta el tramo se repite a sí mismo.
++void copy(uint32_t to, uint32_t distance, uint32_t size) {
++    for (uint32_t page = to & ~0xFFFu; page < to + size; page += 0x1000u) {
++        if (WP_SLOW_WRITE(page, 1)) {
++            wr8(page, rd8(page));
++        }
++    }
++    uint8_t* p = host(to);
++    const uint8_t* from = host(to - distance);
++    if (distance >= 8) {
++        for (; size >= 8; size -= 8, p += 8, from += 8) {
++            std::memcpy(p, from, 8);
++        }
++    }
++    while (size-- != 0) {
++        *p++ = *from++;
++    }
++}
++
++}
++
++// Al principio de cada elemento (0x80169fa0). Siempre deja al menos uno al código traducido, que rehace r3 y cr0.
++void lz_items(Cpu& c) noexcept {
++    uint32_t from = c.r[8], to = c.r[4], left = c.r[9], flags = c.r[10], items = c.ctr, polls = g_poll_counter;
++    if (!plain(to, to + left)) {
++        return;
++    }
++    for (;;) {
++        uint32_t size = 1;
++        if ((flags & 0x80) == 0) {
++            if (left <= 1 || polls <= 1) {
++                break;
++            }
++            wr8(to, rd8(from++));
++        } else {
++            uint32_t at = from;
++            const uint32_t first = rd8(at);
++            size = first >> 4;
++            if (c.r[7] == 0) {
++                size += 3;
++            } else if (size == 1) {
++                size = ((first & 0xF) << 12 | rd8(at + 1) << 4 | rd8(at + 2) >> 4) + 0x111;
++                at += 2;
++            } else if (size == 0) {
++                size = ((first & 0xF) << 4 | rd8(at + 1) >> 4) + 0x11;
++                at += 1;
++            } else {
++                size += 1;
++            }
++            const uint32_t distance = ((rd8(at) & 0xF) << 8 | rd8(at + 1)) + 1;
++            if (size >= left || size >= polls || !plain(to - distance, to)) {
++                break;
++            }
++            copy(to, distance, size);
++            from = at + 2;
++            c.r[5] = distance;
++            c.r[6] = first;
++            c.r[11] = 0;
++            c.xer_ca = 1;
++        }
++        to += size;
++        left -= size;
++        polls -= size;
++        flags <<= 1;
++        if (--items == 0) {
++            flags = rd8(from++);
++            items = c.r[0];
++        }
++    }
++    c.r[8] = from;
++    c.r[4] = to;
++    c.r[9] = left;
++    c.r[10] = flags;
++    c.ctr = items;
++    g_poll_counter = polls;
++}
++
++// Al principio de la copia (0x8016a048): los tramos largos, que no caben enteros entre dos sondeos.
++void lz_copy(Cpu& c) noexcept {
++    const uint32_t size = std::min(c.r[11], g_poll_counter) - 1;
++    if (c.r[11] == 0 || size == 0 || !plain(c.r[4] - c.r[5], c.r[4] + size)) {
++        return;
++    }
++    copy(c.r[4], c.r[5], size);
++    c.r[4] += size;
++    c.r[11] -= size;
++    g_poll_counter -= size;
++}
++
++}
