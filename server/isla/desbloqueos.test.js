@@ -90,7 +90,7 @@ describe('desbloqueos: por la API', () => {
     assert.deepEqual((await logrosIsla()).filter((id) => id !== 'isla.platino'), ['isla.cazatramposos', 'isla.equilibrio', 'isla.experto', 'isla.maestro']);
   });
 
-  test('10 y 25 minijuegos distintos, terminar una en línea y, con los siete, el platino', async () => {
+  test('10 y 25 minijuegos distintos, terminar una en línea y, con todos los demás, el platino', async () => {
     const beto = await t.player('betoisla', 2), mios = async () => (await beto.get('/api/logros/betoisla/isla')).json.logros.filter((l) => l.fecha).map((l) => l.id).sort();
     let base = 0;
     const tras = async (...g) => { const r = await beto.post('/api/isla/guardado', { base: base++, datos: guardado(...g).toString('base64') }); assert.equal(r.status, 200, r.text); return mios(); };
@@ -103,8 +103,14 @@ describe('desbloqueos: por la API', () => {
     assert.equal(todos.includes('isla.platino'), false, 'falta la partida en línea');
     const e = crearEstadisticasIsla({ db: t.db }), sala = { id: 's', partida: 1, asientos: [{ userId: beto.user.id }, { cpu: true }, { cpu: true }, { cpu: true }], cpu: new Set([0]) };
     e.abandono(sala, 0); e.alTerminar(sala, { puesto: [1, 2, 3, 4] }, sala.asientos);
-    assert.deepEqual(await mios(), todos, 'abandonar no es terminar');
+    const conDerrota = [...todos, 'isla.primera'].sort();   // la partida abandonada se jugó, pero no se terminó
+    assert.deepEqual(await mios(), conDerrota, 'abandonar no es terminar');
     e.alTerminar({ ...sala, partida: 2, cpu: new Set() }, { puesto: [4, 1, 2, 3] }, sala.asientos);
-    assert.deepEqual(await mios(), [...todos, 'isla.en_linea', 'isla.platino'].sort(), 'terminar 4.º sí cuenta');
+    assert.deepEqual(await mios(), [...conDerrota, 'isla.en_linea'].sort(), 'terminar 4.º sí cuenta');
+    // lo que falta: ganar partidas (también en línea) y minijuegos sueltos → platino
+    for (let i = 0; i < 10; i++) e.registrar(beto.user.id, { id: `g${i}`, puesto: 1, jugadores: 1, modo: i ? 'local' : 'enlinea' });
+    for (let i = 0; i < 10; i++) e.registrar(beto.user.id, { id: `m${i}`, puesto: 1, jugadores: 1, modo: 'local', minijuego: 400 + i });
+    t.app.logros.revisar(beto.user.id);
+    assert.equal((await mios()).includes('isla.platino'), true);
   });
 });
