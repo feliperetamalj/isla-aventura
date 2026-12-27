@@ -1,0 +1,36 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+SPDX-License-Identifier: GPL-3.0-only
+
+Aplicar sobre 0034 y volver a compilar dsp.cpp. Solo cambia el motor.
+
+El clic fuerte ocasional: con el reloj virtual, los primeros bloques de un
+búfer de la DMA de audio vencían cuando el DSP todavía lo estaba
+escribiendo, y al parlante salían 8 muestras de dos búferes atrás. Ahora el
+búfer se entrega entero cuando termina (3 ms después). El juego ve las
+mismas interrupciones y la misma RAM, y el estado guardado no cambia.
+
+diff --git a/engine/src/audio/dsp.cpp b/engine/src/audio/dsp.cpp
+--- a/engine/src/audio/dsp.cpp
++++ b/engine/src/audio/dsp.cpp
+@@ -597,10 +597,19 @@
+                 return;
+             }
+             g_audio_dma.next_block += block;
+-            source = g_audio_dma.current;
+-            note_block_played(source & kMem1Mask);
+             g_audio_dma.remaining--;
+             g_audio_dma.current += 32;
++            if (g_audio_dma.remaining > 0) {
++                continue;
++            }
++            // El búfer se entrega entero al terminar: con los saltos del reloj virtual el DSP puede seguir escribiéndolo cuando vencen
++            // sus primeros bloques, y salían 8 muestras de dos búferes atrás (un clic). El juego ve las mismas interrupciones y RAM.
++            source = g_audio_dma.current - 32 * (g_audio_dma.control & 0x7FFF);
++            for (; source != g_audio_dma.current; source += 32) {
++                note_block_played(source & kMem1Mask);
++                push_block(source, true, rate);
++            }
++            continue;
+         }
+         push_block(source, enabled, rate);
+     }
