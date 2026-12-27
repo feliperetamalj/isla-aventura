@@ -432,8 +432,12 @@ detenido: leer el archivo a la memoria del módulo (hasta 7,5 MB por carga, sin 
 | WebKit de Linux, sin dibujo, 1396 (entra a instrucciones) | 85 y 75 | 26 y 26 |
 | WebKit de Linux, sin dibujo, 1650 (entra a mg441) | 65 y 58 | 28 y 28 |
 | WebKit de Linux, sin dibujo, 288 (entra al tablero) | 51 y 46 | 50 y 51 |
+| Chrome con la RTX, dibujando, 1396 | 50, 51, 49, 52 | 32, 31, 33, 30 |
+| Chrome con la RTX, dibujando, 1650 | 69, 69, 74, 69 | 57, 52, 54, 54 |
+| Chrome con la RTX, dibujando, 288 | 79–96 | 84–93 |
 
 - En Node, 12 pares alternados y sin el módulo compilado antes: −25 % entrando a instrucciones (gana 12 de 12) y −20 % entrando a mg441 (11 de 12). La memoria del módulo queda en 512 MB; antes crecía a 611–709.
+- Chrome a solas, 4 pares en orden ABBA, 1700 cuadros: los que pasan de 33 ms bajan de 6–7 a 4–5 por pasada; la media por cuadro no cambia (11,2 ms en las dos).
 - El 288 es trabajo del juego muy repartido: no hay un punto grande que recortar.
 - Compilar antes el módulo **sin** el 0034 no se notaba (sección anterior): lo caro era enlazar y copiar, no solo compilar.
 
