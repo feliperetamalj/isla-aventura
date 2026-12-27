@@ -114,7 +114,7 @@ function traer(url, desde, hasta) {
 // «ruta#n» es solo ese trozo: el sonido de cada escena está en un archivo de 59 MB.
 // El REL del disco se lee en cada entrada a la escena; su wasm (rel/*.wasm) solo la primera vez: se pide apenas se sabe qué escena viene.
 let precarga = null;
-const modulos = new Map();    // REL → { url, bytes } de su wasm, mientras el juego no lo haya leído
+const modulos = new Map();    // REL → { url, bytes, wasm (compilado) } de su wasm, mientras el juego no lo haya leído
 const delDisco = new Map();   // ruta del disco → { c, url, tamano }
 const listos = new Map();     // dirección del trozo → bytes traídos antes de que el juego los pidiera
 let listosBytes = 0;
@@ -172,9 +172,11 @@ function pedir(a, n) {
   const url = direccion(a, n), desde = n * TROZO, hasta = Math.min(desde + TROZO, a.tamano);
   if (!a.c.chunks[n]) traerAntes(url, a.tamano > TROZO && `bytes=${desde}-${hasta - 1}`, (b) => { if (b.length === hasta - desde && !a.c.chunks[n]) guardar(url, b); }, hasta - desde);
 }
+// estos minijuegos traen el mismo código que otro REL: hay un solo wasm, con el nombre del primero
+const MISMO_CODIGO = { mg408: 'mg215', mg411: 'mg110', mg417: 'mg111', mg418: 'mg103' };
 function pedirModulo(rel) {
-  const m = modulos.get(rel);
-  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; }, TROZO);
+  const m = modulos.get(MISMO_CODIGO[rel] ?? rel);
+  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; WebAssembly.compile(b).then((w) => { m.wasm = w; }, () => {}); }, TROZO);
 }
 const precargar = (rel) => precarga?.[rel]?.forEach(precargarUno);
 function precargarUno(entrada) {
@@ -347,6 +349,12 @@ const acciones = {
     const crear = (await import(base + 'wiiparty.js')).default;
     M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
     if (diag) contarMotor();
+    // el motor (v5.16) toma de aquí el REL ya compilado: ni lo lee ni lo compila con el juego detenido. El que no se retiene se podrá pedir otra vez
+    M.wpRel = (rel) => {
+      const m = modulos.get(rel), w = m?.wasm;
+      if (w) env.WP_REL_RETENER?.split(',').includes(rel) ? modulos.delete(rel) : modulos.set(rel, { url: m.url });
+      return w;
+    };
     // un motor anterior al arranque directo mostraría el título y el menú de Wii Party: error con «Volver», nunca el título
     if (arranque && !(M._wp_arranque && M._wp_arranque_estado && (!arranque.mg || M._wp_arranque_mg))) throw new Error('versión del juego desactualizada, recarga la página');
     // manifiesto: lista de rutas o {ruta: bytes}

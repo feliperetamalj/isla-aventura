@@ -144,6 +144,28 @@ test('el código de la escena que viene se pide junto con su lista, y leerlo no 
   assert.equal(leer(D, 4, MB + 10)[0], 0);
 });
 
+test('el motor recibe el REL ya compilado: el que se descarga se vuelve a pedir y el que se retiene no; uno dañado sale del archivo', async (t) => {
+  const antes = globalThis.fetch, pedidas = [];
+  t.after(() => { globalThis.fetch = antes; });
+  globalThis.fetch = async (url) => { const n = url.split('/').at(-1); pedidas.push(n); return { ok: true, arrayBuffer: async () => new Uint8Array([0, 97, 115, 109, n === 'mg447.wasm' ? 9 : 1, 0, 0, 0]).buffer }; };
+  globalThis.elegido = 0;
+  await globalThis.onmessage({ data: { id: 13, tipo: 'iniciar', disco: '', rels: ['inst', 'mg446', 'mg447', 'mg215'], lista: {}, env: { WP_REL_RETENER: 'mr001,inst' },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => (globalThis.motor = { ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_cuadro() {},
+      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: () => ({ contents: { chunks: [], setDataGetter() {} }, stream_ops: {} }) } }); //r`)}/` } });
+  const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  const elegir = async (mg) => { globalThis.elegido = mg; await globalThis.onmessage({ data: { id: 14, tipo: 'cuadro' } }); await new Promise((ok) => setTimeout(ok, 20)); };
+  const { wpRel } = globalThis.motor;
+  assert.equal(wpRel('mg446'), undefined);   // sin pedir: el motor lo lee del archivo
+  await elegir(446);
+  assert.deepEqual(pedidas, ['inst.wasm', 'mg446.wasm']);
+  for (const n of ['inst', 'mg446']) { assert.ok(wpRel(n) instanceof WebAssembly.Module); assert.equal(wpRel(n), undefined); }   // se entrega una vez: nadie más lo guarda
+  await elegir(447); assert.equal(wpRel('mg447'), undefined);
+  await elegir(446);
+  assert.deepEqual(pedidas.slice(2), ['mg447.wasm', 'mg446.wasm']);
+  assert.ok(wpRel('mg446') instanceof WebAssembly.Module);
+  await elegir(408); assert.ok(wpRel('mg215') instanceof WebAssembly.Module);   // comparten el código
+});
+
 test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro espera lo suyo y no se detiene en ninguna lectura', async (t) => {
   const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, enCurso = [], pedidas = [];
   t.after(() => Object.assign(globalThis, antes));
