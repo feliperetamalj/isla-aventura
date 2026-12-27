@@ -53,6 +53,12 @@ misma interfaz que el wasm), `server/isla/red.test.js` (prueba de punta a punta 
   contesta `il.solo` y nadie sube nada: sigue con lo que tiene. Una versión vieja de la pantalla no manda `il.va` y cuenta como al día.
   Ese atraso sale del reloj de la pantalla: el servidor lo compara con el que calcula con su propia hora y el cuadro `c`, y usa el menor (con un
   reloj 8 % rápido la hora se corría de más, el frente se detenía y la partida retrocedía).
+- **Carga tapada**: el juego parte en negro y sin sonido hasta que la escena está lista (`simwasm.tapado()`). Esos cuadros se corren con todos los
+  mandos quietos en todas las pantallas, así que no dependen de nadie: van a toda velocidad, sin esperar su hora, y la pantalla de carga sigue
+  puesta hasta la hora del primer cuadro destapado (`rb.quietos`). Un relevo por la CPU anterior a ese cuadro se aplica en él, y los estados que se
+  suben son del último tapado en adelante. Las entradas viajan igual durante la carga, aunque ahí no cuenten: así el retardo ya está ajustado al
+  destaparse. Si antes de esa hora sobran más de 2 s, además **calienta**: corre los 12 cuadros siguientes sin dibujo ni sonido y vuelve
+  (la primera vez que se corren cuestan el doble). Al rehacer desde el comienzo vale lo mismo.
 - **Cargas de disco**: si el juego pide un archivo que la pantalla no tiene, no simula ese cuadro y manda `il.falta`; el servidor
   detiene el frente en frente + 20 (`il.pausa {f, motivo: 'falta:s'}`) y, cuando llega `il.listo`, sigue con una nueva hora de
   comienzo (`il.sigue {startsAt}`: el cuadro de la pausa cae 3 s después).

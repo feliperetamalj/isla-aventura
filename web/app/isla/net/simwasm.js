@@ -120,6 +120,7 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
       if (tapado) { const a = arranque(); tapado = a === 1 || (a === 2 && !/^(mr001|inst)$/.test(leerEscena((d, n) => M._wp_leer(d, n))?.escena)); }
       if (!rehecho && !tapado) pcm.push(...trozos);   // lo de un cuadro rehecho ya sonó (o no tiene que sonar)
     },
+    tapado: () => tapado,
     perdio: () => perdio,   // el último cuadro corrió sin dibujar y se perdió una copia de una sola vez
     alDia,
     sonido() { const p = pcm; pcm = []; return p; },

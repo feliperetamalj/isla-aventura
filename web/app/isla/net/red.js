@@ -13,6 +13,7 @@ const LEJOS = 30;             // cuadros de atraso hasta los que se pone al día
 const CARO_MS = 10.5;         // con cuadros más caros no hay cómo ponerse al día: hasta AGUANTA va de a 1 (desde 12 el servidor frena la partida)
 const AGUANTA = { minijuego: 14, tablero: 20 };   // más atrás, el toque propio se ve más tarde: solo en el tablero (por turnos)
 const PACIENCIA_MS = 2500;    // y en el tablero, tras un tirón que la deja más atrás, este rato también de a 1: lo que tarda el servidor en frenar
+const CALIENTA = 12, SOBRAN = 120;   // al destaparse el juego, si faltan más de SOBRAN cuadros para su hora: los que corre para calentar
 const MARGEN = 2;             // cuadros de margen con que el registro propio más tardío debe llegar antes del frente del servidor
 const DT = 1000 / 60;
 const SUAVE_MS = 1000;        // en cuánto se descuenta un freno (il.sigue suave); el mismo de server/isla/salas.js
@@ -88,6 +89,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
   // retardo de entrada: sube si los registros ajenos llegan tarde (p75) y baja si llegan antes; al subir R, el registro más tardío llega
   // antes y la calibración atrasa la pantalla. Lo que se rehace le quita cuadros a la pantalla (EN-LINEA § Costo): casi nada
   let modo = null, msCuadro = 0;   // lo que cuesta un cuadro del juego en esta pantalla (media de ~30 pasos)
+  let media = rb.quietos ? 1 : 30;   // los de la carga no cuentan (son baratos: tardaba 1,5 s en saberse cara) y el primero que sigue vale entero
   function ajustarRetraso() {
     modo = sim.tablero?.() ? 'tablero' : 'minijuego';
     if (tardanzas.length >= 20) {
@@ -101,15 +103,18 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     if (R !== dbg.retraso) { ajuste -= (R - dbg.retraso) * DT; dbg.retraso = R; }
   }
 
+  let frio = rb.quietos > 0;
   let lejosAt = Infinity;   // desde cuándo va más atrás de lo que aguanta
   function avanzar(quieto = false) {
     if (esperando || cargando || cerrada) return;
     let P = presente();
     if (pausa) P = Math.min(P, pausa.f - 1);
-    if (P < 0) return;
-    // entrada propia: a lo más un registro por cuadro, en P + R, solo si cambió
+    const tapado = rb.cuadro < rb.quietos;   // la carga del juego: no espera la hora de la partida (rollback.js)
+    if (P < 0 && !tapado) return;
+    // entrada propia: a lo más un registro por cuadro, en P + R, solo si cambió. También durante la carga, aunque ahí no cuente: así el retardo ya
+    // está ajustado al destaparse (si no, lo ajeno llega tarde a los primeros cuadros, los más caros, y hay que rehacerlos)
     const fObj = P + R;
-    if (yo < n && !soyCpu && ws.state === 'open' && fObj > ultimoF) {
+    if (yo < n && !soyCpu && ws.state === 'open' && fObj > ultimoF && P >= 0) {
       const h = quieto ? quietoDe(ultimo ?? NEUTRO) : hex(cuantiza ? cuantizar(entrada(fObj).slice()) : entrada(fObj));
       if (h !== ultimo) {
         const rec = [fObj, h]; rec.o = fObj;
@@ -118,13 +123,14 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       }
     }
     if (cola.length) { send({ t: 'il.in', partida: partidaId, d: cola.splice(0, 8) }); dbg.enviados++; }
+    if (frio && !tapado) { frio = false; if (rb.quietos - P > SOBRAN) rb.calentar(CALIENTA); }
     // muy atrás: se pide el estado, salvo si se está poniendo al día con el que acaba de llegar o de subir (no hay uno más nuevo)
     const atraso = P - rb.cuadro;
-    if (alDia && atraso > ATRASO_MAX) { pedirSnap(atraso); return; }
+    if (alDia && !tapado && atraso > ATRASO_MAX) { pedirSnap(atraso); return; }
     // no alcanza los 60 por segundo: si en REVISA_MS no bajó el atraso a la mitad, pide uno nuevo (antes quedaba atrás sin límite)
     if (alDia) revisa = null; else if (!revisa) revisa = { t: now(), atraso };
     else if (now() - revisa.t > REVISA_MS) { const mejora = atraso <= Math.max(ATRASO_MAX, revisa.atraso / 2); revisa = { t: now(), atraso }; if (!mejora) pedirSnap(atraso); }
-    if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso), c: rb.cuadro }); }
+    if (ws.state === 'open' && now() - vaAt >= VA_MS) { vaAt = now(); send({ t: 'il.va', partida: partidaId, atraso: pausa ? 0 : Math.max(0, atraso), c: Math.max(0, Math.min(rb.cuadro, P)) }); }
     const antes = [rb.cuadro, rb.stats.cuadrosRehechos];
     // ritmo: Safari redondea el reloj a 1 ms y el cuadro presente avanza 0 o 2 a destiempo (isla-opus56 23-12). Con un cuadro de holgura
     // la pantalla muestra exactamente uno nuevo por paso mientras vaya de 1 a 3 cuadros atrás; más atrás, de a 3 como máximo: hacerlos todos en un paso
@@ -132,13 +138,13 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     const debe = P + 1 - rb.cuadro, caro = msCuadro > CARO_MS, limite = caro ? AGUANTA[modo ?? 'tablero'] : 3;
     lejosAt = debe > limite ? Math.min(lejosAt, now()) : Infinity;
     const deAUno = debe <= limite || (caro && alDia && modo !== 'minijuego' && now() - lejosAt < PACIENCIA_MS);
-    const hasta = Math.min(rb.cuadro + (debe <= 0 ? 0 : deAUno ? 1 : debe > LEJOS ? debe - 2 : Math.min(3, debe - 2)), rb.cuadro + tope);
-    if (hasta - rb.cuadro > 1) dbg.saltos++;
+    const hasta = Math.min(rb.cuadro + (tapado ? tope : debe <= 0 ? 0 : deAUno ? 1 : debe > LEJOS ? debe - 2 : Math.min(3, debe - 2)), rb.cuadro + tope);
+    if (hasta - rb.cuadro > 1 && !tapado) dbg.saltos++;
     const t0 = now();
     const r = rb.avanzar(hasta);
     if ((pausa ? P : presente()) - rb.cuadro <= PASOS_MAX) alDia = true;   // con la hora de después: rehacer lo exportado puede tardar segundos
     const hechos = rb.cuadro - antes[0] + rb.stats.cuadrosRehechos - antes[1], ms = now() - t0;
-    if (hechos > 0) msCuadro += (ms / hechos - msCuadro) / 30;
+    if (hechos > 0 && !tapado) { msCuadro += (ms / hechos - msCuadro) / media; media = 30; }
     if (hechos > 0) tope = ms > 0 ? Math.max(2, Math.min(PASOS_MAX, Math.floor((PASO_MS * hechos) / ms))) : PASOS_MAX;
     // costo por modo: [cuadros nuevos, cuadros rehechos] (docs/isla/EN-LINEA.md § Costo)
     const c = (dbg.costo[modo ?? 'tablero'] ??= [0, 0]); c[0] += rb.cuadro - antes[0]; c[1] += rb.stats.cuadrosRehechos - antes[1];
@@ -153,11 +159,27 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       porComparar.splice(i, 1);
       const h = rb.huella(f);
       if (pendientes.some((x) => x <= f) || h === undefined) continue;
-      send({ t: 'il.h', partida: partidaId, f, h }); dbg.huellas++; ultimoFinal = f;
+      send({ t: 'il.h', partida: partidaId, f, h }); dbg.huellas++; if (f + 1 >= rb.quietos) ultimoFinal = f;
       // final: el resultado guardado con esta huella avalada (el de un cuadro predicho podía cambiar con un rollback; isla-re-astra 23-12)
       const res = rb.fin(f);
       if (res && !finDicho) { finDicho = true; send({ t: 'il.fin', partida: partidaId, f, r: res }); }
     }
+    if (debeSubir) subirUltimo();
+  }
+  // il.sube: el último cuadro avalado; durante la carga todavía no hay (y el de un cuadro tapado no sirve): queda debiendo
+  let debeSubir = false;
+  function subirUltimo() {
+    if (cargando || armando) return;
+    if (ultimoFinal < 0) { debeSubir = true; return; }
+    debeSubir = false;
+    const f = ultimoFinal, it = rb.partes(f);
+    if (it) { alDia = false; dbg.subidas++; armando = { f, it, partes: [], copias: sim.conCopias?.([]) }; return; }   // las copias de la pantalla, ahora: después cambian
+    const b = rb.exportar(f);   // motor anterior a v5.14
+    // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
+    // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
+    if (!b) return;
+    alDia = false; dbg.subidas++;
+    subir(f, Promise.resolve(sim.conCopias ? sim.conCopias(b) : b));
   }
   // el estado que pidió il.sube: una parte por paso, para no detener el juego
   let armando = null;
@@ -195,7 +217,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     // la hora de comienzo y la pausa vigentes (un il.sigue pudo perderse en un corte)
     if (m.startsAt != null) { startsAt = m.startsAt; pausa = m.pausa != null ? { f: m.pausa } : null; }
     dbg.snaps++; esperando = false; soloAtraso = false; alDia = false; revisa = null; faltaDicha = false; porComparar.length = 0; altos.length = 0; bajos.length = 0; ignorar = 2; finDicho = false;
-    ultimoFinal = m.f;
+    ultimoFinal = m.f; debeSubir = false;
     for (const [s, r] of m.regs) if (s === yo) ultimoF = Math.max(ultimoF, r[0]);   // lo propio que el servidor ya tiene (p. ej. de antes de recargar)
     for (const fn of enEspera.splice(0)) fn();
     emit('estado', m);
@@ -203,7 +225,8 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
 
   const offs = [
     // la tardanza va contra la hora de la partida: contra el cuadro propio, la pantalla atrasada los veía llegar temprano, bajaba R y al ponerse al día rehacía
-    ws.on('il.in', enOrden((m) => { if (m.s !== yo) for (const rec of m.d) { tardanzas.push((pausa ? rb.cuadro : Math.max(rb.cuadro, presente() - 2)) - rec[0]); if (tardanzas.length > 600) tardanzas.shift(); rb.registro(m.s, rec); } })),
+    // (y la que ya cargó va adelantada a la hora)
+    ws.on('il.in', enOrden((m) => { if (m.s !== yo) for (const rec of m.d) { const P = presente(); tardanzas.push((pausa ? rb.cuadro : Math.max(Math.min(rb.cuadro, P + 1), P - 2)) - rec[0]); if (tardanzas.length > 600) tardanzas.shift(); rb.registro(m.s, rec); } })),
     // el siguiente registro propio va después del cuadro final de este (si no, cada uno corrido choca con el que sigue, en cascada)
     ws.on('il.mov', enOrden((m) => { if (rb.mover(yo, m.de, m.a)) dbg.movidos++; ultimoF = Math.max(ultimoF, m.a); })),
     ws.on('il.cf', enOrden((m) => {
@@ -215,17 +238,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
       if (porComparar.length > POR_COMPARAR) porComparar.shift();
     })),
     ws.on('il.desvio', (m) => { if (m.partida === partidaId) { dbg.desvios++; soloAtraso = false; dbg.desvio = { f: m.f, cuadro: rb.cuadro }; emit('aviso', { tipo: 'desvio', f: m.f }); } }),
-    ws.on('il.sube', (m) => {
-      if (m.partida !== partidaId || ultimoFinal < 0 || cargando || armando) return;
-      const f = ultimoFinal, it = rb.partes(f);
-      if (it) { alDia = false; dbg.subidas++; armando = { f, it, partes: [], copias: sim.conCopias?.([]) }; return; }   // las copias de la pantalla, ahora: después cambian
-      const b = rb.exportar(f);   // motor anterior a v5.14
-      // exportar y rehacer hasta el presente puede atrasarla más de ATRASO_MAX: ya tiene el estado, se pone al día sola. Si pide otro, para a
-      // la que lo sube, que se atrasa y pide a su vez (juego real, 24-12: dos pantallas pasándoselo)
-      if (!b) return;
-      alDia = false; dbg.subidas++;
-      subir(f, Promise.resolve(sim.conCopias ? sim.conCopias(b) : b));
-    }),
+    ws.on('il.sube', (m) => { if (m.partida === partidaId) subirUltimo(); }),
     ws.on('il.snap', (m) => { if (m.partida === partidaId) cargar(m); }),
     ws.on('il.solo', (m) => { if (m.partida === partidaId && soloAtraso && !cargando) { soloAtraso = false; alDia = false; } }),   // nadie va más adelante: sigue con lo que tiene
     ws.on('il.pausa', enOrden((m) => {
@@ -254,6 +267,7 @@ export function crearRedIsla({ ws, start, yo = 0, sim, entrada, reanudar = false
     on(t, fn) { if (!handlers.has(t)) handlers.set(t, []); handlers.get(t).push(fn); },
     paso() { avanzar(); armar(); ultimoPaso = now(); },   // al terminar: un paso lento no es una pantalla dormida (el temporizador mandaba la entrada quieta)
     get enPausa() { return pausa; },
+    get tapada() { return rb.cuadro <= rb.quietos; },   // cargando, o ya cargado y esperando la hora: nada que mostrar todavía
     // pausa entre turnos (el anfitrión decide solo; los demás votan). La pantalla decide si el juego está entre turnos
     pausa(quiere = true) { send({ t: 'il.pausa', partida: partidaId, pausa: quiere }); },
     atraso: () => Math.max(0, presente() + 1 - rb.cuadro),

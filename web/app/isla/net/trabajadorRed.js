@@ -22,7 +22,7 @@ export function accionesRed(crearSim, { transporte, entrar, ahora = () => perfor
     const pcm = sim?.sonido?.() ?? [];
     const a = sim?.arranque?.() ?? 0;
     if (a !== arranque) eventos.push({ tipo: 'arranque', estado: arranque = a });
-    return { salida: salida.splice(0), eventos: eventos.splice(0), pcm, tasa: sim?.tasa?.(), cuadro: red?.rb.cuadro ?? 0, transferir: pcm.map((p) => p.buffer) };
+    return { salida: salida.splice(0), eventos: eventos.splice(0), pcm, tasa: sim?.tasa?.(), cuadro: red?.rb.cuadro ?? 0, tapada: red?.tapada, transferir: pcm.map((p) => p.buffer) };
   };
   return {
     get red() { return red; },   // pruebas

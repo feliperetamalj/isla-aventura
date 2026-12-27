@@ -160,3 +160,27 @@ test('exportar por partes entre cuadro y cuadro, con retrocesos: el mismo estado
   rb.reiniciar(-1, sim.exportar(), []);
   assert.deepEqual(corta.next(), { value: false, done: true });
 });
+
+test('carga tapada: lo que llegue de esos cuadros no cambia nada, se detiene al destaparse y calentar deja el mismo estado sin sonar', () => {
+  const correr = (llega, calienta) => {
+    const sim = simComoWasm({ semilla: 5, humanos: 2 }), cuadro = sim.cuadro, sonados = [];
+    let corridos = 0;
+    sim.tapado = () => corridos < 50;
+    sim.cuadro = (e, rehecho) => { if (!rehecho) sonados.push(sim.cuadroActual); corridos++; cuadro(e); };
+    const rb = crearRollbackIsla({ sim, humanos: 2 });
+    if (llega === 'antes') rb.registro(0, [20, A(0)]);
+    rb.avanzar(30);
+    if (llega === 'tarde') rb.registro(0, [20, A(0)]);
+    rb.avanzar(200);
+    assert.equal(rb.cuadro, 50); assert.equal(rb.quietos, 50);
+    if (calienta) { rb.calentar(12); assert.equal(rb.cuadro, 50); assert.equal(sim.cuadroActual, 50); }
+    const alDestapar = sim.huella();
+    rb.avanzar(60); rb.registro(0, [52, A(0)]); rb.avanzar(120);
+    assert.deepEqual(sonados, Array.from({ length: 120 }, (_, c) => c));
+    return [alDestapar, sim.huella(), rb.huella(89)];
+  };
+  const bien = correr('antes', false);
+  assert.deepEqual(correr('tarde', false), bien);
+  assert.deepEqual(correr('tarde', true), bien);
+  assert.equal(correr(null, false)[0], bien[0], 'tapado, todos quietos');
+});

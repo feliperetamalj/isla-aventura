@@ -506,7 +506,7 @@ acciones['red.paso'] = (d) => {
   const r = pasoRed(d);
   if (diag) { diag.nuevos += Math.max(0, r.cuadro - cuadroRed); cuadroRed = r.cuadro; }
   escenaRed ??= M._wp_leer ? vigilarEscena((a, n) => M._wp_leer(a, n)) : () => [];
-  r.eventos.push(...escenaRed());
+  if (!r.tapada) r.eventos.push(...escenaRed());   // cargó antes de su hora: la pantalla de carga sigue puesta hasta que toque
   adelantar();
   return r;
 };

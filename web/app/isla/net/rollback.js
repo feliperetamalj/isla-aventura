@@ -41,20 +41,25 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
   // último cuadro dibujado. El dibujo de un cuadro del juego puede empezar en un cuadro de vídeo y terminar en el siguiente: el c sale entero
   // solo si el c−1 también se dibujó (si no, el cartel sobre fondo negro)
   let dibujado = -1;
+  // mientras el juego carga tapado (sim.tapado: negro y sin sonido hasta que la escena está lista) nadie manda: todos los mandos quietos, así que
+  // esos cuadros son iguales en todas las pantallas y no hay que esperar a nadie para correrlos. quietos = el primero que ya no (Infinity: no se sabe)
+  let quietos = sim.tapado?.() ? Infinity : 0;
   const stats = { rollbacks: 0, cuadrosRehechos: 0, maxProfundidad: 0, fondos: 0 };
 
   function vigente(s, c) { const r = regs[s]; for (let i = r.length - 1; i >= 0; i--) if (r[i][0] <= c) return r[i]; return r[0]; }
   const paquete = (h) => { let b = cache.get(h); if (!b) { b = bytes(h); if (cache.size > 4096) cache.clear(); cache.set(h, b); } return b; };
-  const ensuciar = (c) => { c = Math.max(c, piso); if (c < f) sucio = sucio === null ? c : Math.min(sucio, c); };
+  const ensuciar = (c) => { c = Math.max(c, piso, quietos); if (c < f) sucio = sucio === null ? c : Math.min(sucio, c); };
   // dibuja = los dos últimos cuadros de este paso (los anteriores, nuevos o rehechos, no se dibujan; los nuevos sí suenan)
   function simular(c, dibuja = false, rehecho = c < frente, mirar = true) {
     if (c % cadaSnap === 0) snaps.set(c, sim.guardar());
     const ents = [];
     for (let s = 0; s < N; s++) {
       const r = vigente(s, c);
-      if (r[1] === 'cpu') { if (r[0] === c) sim.cpu(s); ents.push(null); } else ents.push(paquete(r[1]));
+      if (c < quietos && s < humanos) ents.push(paquete(NEUTRO));
+      else if (r[1] === 'cpu') { if (r[0] >= 0 && Math.max(r[0], quietos) === c) sim.cpu(s); ents.push(null); } else ents.push(paquete(r[1]));
     }
     sim.cuadro(ents, rehecho, dibuja);
+    if (quietos === Infinity && !sim.tapado()) quietos = c + 1;
     if (dibuja) dibujado = c;
     // con cada huella, el resultado de ese cuadro (se recalcula al rehacer): la red manda el de un cuadro avalado, nunca uno predicho
     if ((c + 1) % cadaHash === 0) { hashes.set(c, sim.huella()); fines.set(c, sim.fin?.() ?? null); }
@@ -106,6 +111,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
   return {
     sim, stats,
     get cuadro() { return f; },   // próximo cuadro a simular
+    get quietos() { return quietos; },
     registro(s, rec) {
       const r = regs[s];
       let i = r.length;
@@ -124,18 +130,26 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
       ensuciar(de);
       return true;
     },
-    // simula hasta `hasta` (exclusivo), corrigiendo antes; para antes de un cuadro si el simulador espera un archivo (devuelve 'falta')
+    // simula hasta `hasta` (exclusivo; tapado, a lo más hasta destaparse), corrigiendo antes; para antes de un cuadro si el simulador espera un archivo (devuelve 'falta')
     avanzar(hasta) {
       // alDia: el segundo trabajador no va atrás con el dibujo; si va, este paso no se dibuja. El que sigue, si trae un solo cuadro, necesita
       // también el anterior dibujado: se rehace
-      const nuevos = hasta - f, ver = sim.alDia?.() ?? true;
+      const nuevos = hasta - f, ver = sim.alDia?.() ?? true, tapado = f < quietos;
       if (ver && nuevos === 1 && dibujado !== f - 1) ensuciar(f - 1);
       const r = corregir(ver ? nuevos : 0);
       if (r === 'viejo' || r === 'falta') return r;
-      for (; f < hasta; f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f, ver && f >= hasta - 2); }
+      for (; f < hasta && !(tapado && f >= quietos); f++) { if (sim.falta?.()) { frente = Math.max(frente, f); return snaps.has(f) ? 'falta' : quedarEn(f); } simular(f, ver && f >= hasta - 2); }
       frente = Math.max(frente, f);
       podar();
       return r;
+    },
+    // corre los n cuadros que vienen sin dibujar ni sonar y vuelve: la primera vez que se corren cuestan mucho más (el navegador recién compila ese
+    // código y llegan sus archivos). No cambia nada de lo que sigue
+    calentar(n) {
+      const p = sim.guardar();
+      for (let c = f; c < f + n && !sim.falta?.(); c++) simular(c, false, true, false);
+      sim.restaurar(p);
+      soltarDespues(f); snaps.set(f, p);
     },
     huella: (c) => (sucio !== null && sucio <= c ? undefined : hashes.get(c)),
     fin: (c) => (sucio !== null && sucio <= c ? undefined : fines.get(c)),
@@ -159,6 +173,7 @@ export function crearRollbackIsla({ sim, humanos, cadaSnap = 5, maxAtras = 180, 
     // los propios posteriores al acuse (ack) siguen en camino y se conservan
     reiniciar(c, estado, regsServidor, yo = -1, ack = null) {
       sim.importar(estado);
+      if (c >= 0) quietos = 0;   // los estados que se suben son de después de destaparse
       const propios = yo >= 0 ? regs[yo] : [];
       for (let k = 0; k < N; k++) regs[k] = [];
       for (const [k, rec] of regsServidor) regs[k]?.push(rec);
