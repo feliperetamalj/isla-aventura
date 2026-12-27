@@ -438,6 +438,8 @@ detenido: leer el archivo a la memoria del módulo (hasta 7,5 MB por carga, sin 
 
 - En Node, 12 pares alternados y sin el módulo compilado antes: −25 % entrando a instrucciones (gana 12 de 12) y −20 % entrando a mg441 (11 de 12). La memoria del módulo queda en 512 MB; antes crecía a 611–709.
 - Chrome a solas, 4 pares en orden ABBA, 1700 cuadros: los que pasan de 33 ms bajan de 6–7 a 4–5 por pasada; la media por cuadro no cambia (11,2 ms en las dos).
+- Costo parejo por cuadro, a solas, misma semilla y huella, sin dibujo ni red (mediana v5.15 → v5.16): tablero en Chromium 8,7 y 9,4 → 8,9 y 9,3 ms; tablero en WebKit 8,9 → 8,2 (un par);
+  mg441 en WebKit 5,6 → 5,5 (dos pares); mg446 en WebKit 7,4 y 5,6 → 6,7 y 5,7. Dos corridas de la misma versión difieren hasta 9 %: no se ve diferencia. El tablero en línea se mide aparte, en sala.
 - El 288 es trabajo del juego muy repartido: no hay un punto grande que recortar.
 - Compilar antes el módulo **sin** el 0034 no se notaba (sección anterior): lo caro era enlazar y copiar, no solo compilar.
 
