@@ -60,6 +60,17 @@ test('con el mezclador de verdad no se vacía ni bota cola (los cracks del 25-12
   }
 });
 
+test('en línea: tras un tirón de 150 ms el juego se pone al día al doble de velocidad y no se bota sonido (antes, un recorte por tirón)', () => {
+  const P = 1000 / HZ; let t = 0, sigue = 0; const m = new Mezclador(48000), L = new Float32Array(128), R = new Float32Array(128), estado = {};
+  const est = crearEstirado({ estado, alimentar(s, n, tasa) { m.push(s, n, tasa); Object.assign(estado, { cola: m.size, sonando: m.primed, objetivo: m.stats.objetivo }); } }, { ahora: () => t });
+  for (let n = 0, tiron = 2000; t < 60000; n++) {
+    if (t > tiron) { t += 150; tiron += 2000; } else t += Math.max(P / 2, n * P - t);
+    for (; sigue < t; sigue += 128 / 48) m.fill(L, R, 128);
+    est.cuadro([tono(CUADRO, n * CUADRO)], TASA);
+  }
+  assert.ok(m.stats.recortes <= 2, `${m.stats.recortes} recortes en 29 tirones`);
+});
+
 test('si el aviso del parlante tarda 3 cuadros (WebKit), al volver de 25 a 60 tampoco se pasa de largo ni bota cola', () => {
   let t = 0, sigue = 0; const m = new Mezclador(48000), L = new Float32Array(128), R = new Float32Array(128), estado = { recibidos: 0 }, avisos = [];
   const est = crearEstirado({ estado, alimentar(s, n, tasa) { m.push(s, n, tasa); avisos.push({ en: t + 50, cola: m.size, sonando: m.primed }); } }, { ahora: () => t });
