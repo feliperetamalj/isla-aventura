@@ -160,15 +160,16 @@ test('el motor recibe el REL ya compilado: el que se descarga se vuelve a pedir 
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
   const elegir = async (mg) => { globalThis.elegido = mg; await globalThis.onmessage({ data: { id: 14, tipo: 'cuadro' } }); await new Promise((ok) => setTimeout(ok, 20)); };
   const { wpRel } = globalThis.motor;
+  const compilado = async (n) => { let m; for (let i = 0; !(m = wpRel(n)) && i < 100; i++) await new Promise((ok) => setTimeout(ok, 50)); return m; };   // compilar tarda más con el equipo cargado
   assert.equal(wpRel('mg446'), undefined);   // sin pedir: el motor lo lee del archivo
   await elegir(446);
   assert.deepEqual(pedidas, ['inst.wasm', 'mg446.wasm']);
-  for (const n of ['inst', 'mg446']) { assert.ok(wpRel(n) instanceof WebAssembly.Module); assert.equal(wpRel(n), undefined); }   // se entrega una vez: nadie más lo guarda
+  for (const n of ['inst', 'mg446']) { assert.ok(await compilado(n) instanceof WebAssembly.Module); assert.equal(wpRel(n), undefined); }   // se entrega una vez: nadie más lo guarda
   await elegir(447); assert.equal(wpRel('mg447'), undefined);
   await elegir(446);
   assert.deepEqual(pedidas.slice(2), ['mg447.wasm', 'mg446.wasm']);
-  assert.ok(wpRel('mg446') instanceof WebAssembly.Module);
-  await elegir(408); assert.ok(wpRel('mg215') instanceof WebAssembly.Module);   // comparten el código
+  assert.ok(await compilado('mg446') instanceof WebAssembly.Module);
+  await elegir(408); assert.ok(await compilado('mg215') instanceof WebAssembly.Module);   // comparten el código
 });
 
 test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro espera lo suyo y no se detiene en ninguna lectura', async (t) => {

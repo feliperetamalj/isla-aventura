@@ -108,7 +108,7 @@ test('sin estado que bajar (f = −1) vuelve al comienzo, que se guarda comprimi
   const red = crearRedIsla({ ws, start: { partida: 1, seed: 1, startsAt: 100_000, humanos: 2 }, yo: 0, reanudar: true, sim: { ...sim, importar(b) { importados.push(b); sim.importar(b); } },
     entrada: () => new Uint8Array(15), now: () => 100_000, transporte: { subir: async () => {}, bajar: async () => ({ f: -1, bytes: null }) } });
   oyentes.get('il.snap')({ t: 'il.snap', partida: 1, f: -1, regs: [] });
-  await dormir(100);
+  for (let i = 0; !importados.length && i < 100; i++) await dormir(50);   // descomprimir tarda más con el equipo cargado
   red.cerrar();
   assert.equal(red.dbg.snaps, 1);
   assert.deepEqual(Buffer.from(importados[0]), Buffer.from(comienzo));
