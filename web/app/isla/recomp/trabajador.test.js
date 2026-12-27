@@ -53,24 +53,29 @@ test('un mensaje que llega con un cuadro a medias espera a que termine (WebKit, 
   assert.deepEqual(globalThis.visto, ['entra', 'sale', 'graficos 2']);
 });
 
-test('cada entrada a una escena precarga su lista, también lo que la caché suelta entre medio', async (t) => {
+test('el relleno de otro REL no inicia su precarga, la entrada real sí, incluso al volver', async (t) => {
   const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, sincronas = [];
   t.after(() => Object.assign(globalThis, antes));
-  globalThis.XMLHttpRequest = class { open(_, url) { this.url = url; } setRequestHeader() {} send() { sincronas.push(this.url); this.status = 206; this.response = new ArrayBuffer(4); } };
-  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) });
-  const discos = globalThis.discos = {}, leer = (r) => discos[r].getter(0), soltar = (r) => { delete discos[r].chunks[0]; };
+  globalThis.XMLHttpRequest = class { open(_, url) { this.url = url; } setRequestHeader() {} send() { sincronas.push(this.url); this.status = 206; this.response = new ArrayBuffer(64); } };
+  const pedidas = [];
+  globalThis.fetch = async (url) => { pedidas.push(url); return { ok: true, arrayBuffer: async () => new ArrayBuffer(64) }; };
+  const discos = globalThis.discos = {}, soltar = (r) => { delete discos[r].contents.chunks[0]; };
+  const leer = (r, n = 32, pos = 0) => discos[r].stream_ops.read(null, new Uint8Array(n), 0, n, pos);
   const A = 'files/rel/mg400.rel.lz', B = 'files/rel/mr001.rel.lz', C = 'files/dado';
-  await globalThis.onmessage({ data: { id: 5, tipo: 'iniciar', disco: '', rels: [], lista: { [A]: 4, [B]: 4, [C]: 4 }, precargas: { mg400: [B, C] },
-    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
-      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //`)}` } });
+  await globalThis.onmessage({ data: { id: 5, tipo: 'iniciar', disco: '', rels: [], lista: { [A]: 64, [B]: 64, [C]: 64 }, precargas: { mg400: [B, C] },
+    base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => (discos[(d + '/' + n).slice(6)] = {
+      contents: { chunks: [], get length() { return this._length; }, get chunkSize() { return this._chunkSize; } }, stream_ops: {} }) } }); //`)}` } });
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
+  assert.equal(leer(A, 12), 12);   // relleno del archivo anterior, aún no se entra al minijuego
+  assert.equal(leer(A, 32, 12), 32);   // la lectura anticipada continúa dentro del archivo
+  assert.deepEqual(pedidas, []);
   leer(B);   // el tablero ya se leyó: está en memoria cuando empieza el minijuego
   for (let ronda = 0; ronda < 2; ronda++) {
     leer(A); await new Promise((ok) => setTimeout(ok));
     soltar(B); leer(B); leer(C);
     soltar(A); soltar(C);
   }
-  assert.deepEqual(sincronas, [B, A, A]);
+  assert.deepEqual(sincronas, [A, B, A]);
 });
 
 test('la música pide el trozo que sigue mientras suena el actual, y al final vuelve a pedir el primero', async (t) => {
@@ -170,15 +175,15 @@ test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro esp
   const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, enCurso = [], pedidas = [];
   t.after(() => Object.assign(globalThis, antes));
   globalThis.XMLHttpRequest = class { open(_, url) { assert.fail(`detuvo el juego por ${url}`); } };
-  globalThis.fetch = (url) => { pedidas.push(url.split('/').at(-1)); return new Promise((ok) => enCurso.push(() => ok({ ok: true, arrayBuffer: async () => new ArrayBuffer(4) }))); };
+  globalThis.fetch = (url) => { pedidas.push(url.split('/').at(-1)); return new Promise((ok) => enCurso.push(() => ok({ ok: true, arrayBuffer: async () => new ArrayBuffer(32) }))); };
   const llega = async (n) => { enCurso.splice(0, n).forEach((f) => f()); await new Promise((ok) => setTimeout(ok, 5)); };
   const discos = globalThis.discos = {}, T = 'files/rel/mr001.rel.lz', corridos = globalThis.corridos = [];
   globalThis.elegido = 0;
   const base = `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => (corridos.push('iniciar'), 0), _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_audio_leer: () => 0,
       _wp_arranque() {}, _wp_arranque_estado: () => 1, _wp_cuadro: () => corridos.push('cuadro'),
-      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
-      contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //g`)}/`;
-  const listo = globalThis.onmessage({ data: { id: 11, tipo: 'iniciar', disco: '', rels: ['boot', 'mr001'], arranque: pedido, base, lista: { 'sys/a': 4, 'files/b': 4, 'files/nadie': 4, [T]: 4, 'files/c': 4 },
+      _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => (discos[(d + '/' + n).slice(6)] = {
+      contents: { chunks: [], get length() { return this._length; }, get chunkSize() { return this._chunkSize; } }, stream_ops: {} }) } }); //g`)}/`;
+  const listo = globalThis.onmessage({ data: { id: 11, tipo: 'iniciar', disco: '', rels: ['boot', 'mr001'], arranque: pedido, base, lista: { 'sys/a': 32, 'files/b': 32, 'files/nadie': 32, [T]: 32, 'files/c': 32 },
     precargas: { arranque: ['sys/a', 0, 'files/b', 'rel/boot', 2, 3], mr001: [T, 'files/c'], mg100: ['files/nadie'] } } });
   await llega(0);
   assert.deepEqual(pedidas, ['a', 'b', 'boot.wasm', 'mr001.wasm', 'mr001.rel.lz', 'c']);
@@ -194,7 +199,7 @@ test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro esp
   assert.equal(corridos.length, 3);
   await llega(9); await tercero;
   assert.equal(corridos.length, 4);
-  for (const f of ['sys/a', 'files/b', T, 'files/c']) assert.equal(discos[f].getter(0).length, 4);
+  for (const f of ['sys/a', 'files/b', T, 'files/c']) assert.equal(discos[f].stream_ops.read(null, new Uint8Array(32), 0, 32, 0), 32);
   assert.equal(pedidas.length, 6);
   globalThis.elegido = 101; await cuadro(); globalThis.elegido = 100; await cuadro();   // en el tablero, las listas de siempre
   assert.equal(pedidas.at(-1), 'nadie');

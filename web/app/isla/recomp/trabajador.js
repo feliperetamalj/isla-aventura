@@ -218,9 +218,15 @@ function tomar(clave) {
 function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
   const nodo = M.FS.createLazyFile(carpeta(ruta), ruta.split('/').pop(), url, true, false), c = nodo.contents;
   acotar(c);
+  const rel = /^disc\/files\/rel\/(\w+)\.rel\.lz$/.exec(ruta)?.[1];
   // Emscripten copia estos archivos byte por byte con get(): en WebKit, ~50 ms por MB con el juego detenido. De a trozos llega lo mismo.
   nodo.stream_ops.read = (_, destino, a, largo, pos) => {
     const fin = Math.min(c.length, pos + largo), T = c.chunkSize;
+    // Menos de 32 bytes al comienzo de otro REL son relleno del archivo anterior (precarga.py).
+    if (rel && pos === 0 && fin >= 32) {
+      if (rel === guiado) { guiado = null; etapas.length = 0; despachar(); }
+      if (!guiado) precargar(rel);
+    }
     for (let p = pos; p < fin;) {
       const n = Math.floor(p / T), parte = c.getter(n).subarray(p - n * T, fin - n * T);
       if (!parte.length) return p - pos;   // archivo más corto que lo que dice el manifiesto
@@ -241,10 +247,7 @@ function perezoso(ruta, url, { tamano = null, entero = false } = {}) {
   } else if (tamano !== null) {
     Object.assign(c, { _length: tamano, _chunkSize: TROZO, lengthKnown: true });
     const a = { c, url, tamano }, musica = tamano > TROZO && ruta.startsWith('disc/files/sound/stream/');
-    const rel = /^disc\/files\/rel\/(\w+)\.rel\.lz$/.exec(ruta)?.[1];
     c.setDataGetter((n) => {
-      if (rel && rel === guiado) { guiado = null; etapas.length = 0; despachar(); }
-      if (rel && n === 0 && !guiado) precargar(rel);   // empieza su escena
       // la música suena mientras se juega y vuelve a empezar: el trozo que sigue se pide con este, o su lectura detiene el juego y corta el sonido
       if (musica) pedir(a, (n + 1) % Math.ceil(tamano / TROZO));
       return (c.chunks[n] ??= tomar(direccion(a, n)) || traer(direccion(a, n), n * TROZO, Math.min((n + 1) * TROZO, tamano) - 1));
