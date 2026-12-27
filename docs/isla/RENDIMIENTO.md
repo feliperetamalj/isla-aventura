@@ -420,6 +420,23 @@ Compilar antes el módulo del minijuego quita 4–12 ms de un cuadro de 50–80 
 Partida local en WebKit con la precarga activa, sin dibujo (4958 cuadros, una pasada): 0 lecturas síncronas del disco (eran 120, ~310 ms); los dos cuadros
 peores bajan de ~150 y 122 ms a 73 y 68. Desde el tablero, 31 de 4636 cuadros pasan de 16 ms, casi todos al cambiar de escena.
 
+## El tirón al cambiar de escena (27-12, v5.16)
+
+Con el disco ya precargado, los peores cuadros de una partida son los que cargan el código (REL) de la escena. `dlopen` de Emscripten hacía ahí, con el juego
+detenido: leer el archivo a la memoria del módulo (hasta 7,5 MB por carga, sin soltarla nunca), copiarlo a JS, compilarlo y enlazar 2.000–3.000 nombres.
+- **Parche 0034**: cada REL exporta solo su descriptor y se enlaza por dentro (`SIDE_MODULE=2`, `-Bsymbolic`); el motor lo enlaza sin pasar por su memoria.
+- **`trabajador.js`** compila el REL sin detener el juego apenas llega de la red y se lo entrega al motor (`Module.wpRel`). Con un motor anterior no cambia nada.
+
+| ms del cuadro | v5.15 | v5.16 |
+|---|---|---|
+| WebKit de Linux, sin dibujo, 1396 (entra a instrucciones) | 85 y 75 | 26 y 26 |
+| WebKit de Linux, sin dibujo, 1650 (entra a mg441) | 65 y 58 | 28 y 28 |
+| WebKit de Linux, sin dibujo, 288 (entra al tablero) | 51 y 46 | 50 y 51 |
+
+- En Node, 12 pares alternados y sin el módulo compilado antes: −25 % entrando a instrucciones (gana 12 de 12) y −20 % entrando a mg441 (11 de 12). La memoria del módulo queda en 512 MB; antes crecía a 611–709.
+- El 288 es trabajo del juego muy repartido: no hay un punto grande que recortar.
+- Compilar antes el módulo **sin** el 0034 no se notaba (sección anterior): lo caro era enlazar y copiar, no solo compilar.
+
 ## Red del disco
 El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
 - **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.

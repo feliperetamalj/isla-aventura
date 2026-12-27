@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# isla-aventura · cargar un REL cuesta menos: cada uno exporta solo su descriptor (enlaces locales, sin tabla de ~2.000 nombres por carga), el motor lo enlaza sin copiarlo a la memoria del módulo (Emscripten nunca la soltaba) y, si la página ya lo compiló (Module.wpRel), sin compilarlo con el juego detenido. Mismo código traducido y mismas huellas: los REL se vuelven a enlazar, no a compilar.
+diff --git a/engine/src/core/modules.cpp b/engine/src/core/modules.cpp
+index 3bd82a6..6405dd2 100644
+--- a/engine/src/core/modules.cpp
++++ b/engine/src/core/modules.cpp
+@@ -103,6 +103,18 @@ EM_JS(void, wp_soltar_rel_js, (void* manija, int desde, int hasta), {
+     for (const [h, d] of Object.entries(LDSO.loadedLibsByHandle)) if (d === dso) delete LDSO.loadedLibsByHandle[h];
+     if (LDSO.loadedLibsByName[r] === dso) delete LDSO.loadedLibsByName[r];
+ });
++// isla-rend (0034): dlopen lee el archivo a la memoria del módulo (y nunca la suelta: hasta 7 MB por carga) y de ahí lo copia a JS. Se enlaza aquí,
++// con el módulo que la página ya haya compilado (Module.wpRel) o desde los bytes del archivo, y dlopen recibe un nombre que no está en el
++// disco: encuentra el REL listo en preloadedWasm
++EM_JS(int, wp_enlazar_rel, (const char* archivo, const char* nombre), {
++    const n = UTF8ToString(nombre);
++    try {
++        const m = Module.wpRel?.(n.split('#')[0]) ?? new WebAssembly.Module(FS.readFile(UTF8ToString(archivo)));
++        preloadedWasm[n] = loadWebAssemblyModule(m, { global: false, nodelete: false, loadAsync: false }, n, {}, 0);
++        return 1;
++    } catch (e) { err(`${n}: ${e}`); return 0; }
++});
++EM_JS(void, wp_rel_enlazado, (const char* nombre), { delete preloadedWasm[UTF8ToString(nombre)]; });   // si queda ahí, su instancia no se puede recoger
+ #endif
+ 
+ // isla: un binario por REL. g_module_table es un índice liviano (sin funciones); el código se carga al enlazarlo el juego.
+@@ -123,13 +135,12 @@ const ModuleDescriptor* load_module(const ModuleDescriptor& index) {
+     const char* folder = std::getenv("WP_REL_DIR");
+     std::string path = std::string(folder ? folder : "rel") + "/";
+ #ifdef __EMSCRIPTEN__
+-    for (int i = 0; i < g_generation[index.name]; i++) {
+-        path += "./";
+-    }
+     path += std::string(index.name) + ".wasm";
++    std::string name = std::string(index.name) + "#" + std::to_string(g_generation[index.name]);
+     int table_from = wp_tabla_largo();
+-    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++    void* handle = wp_enlazar_rel(path.c_str(), name.c_str()) ? dlopen(name.c_str(), RTLD_NOW | RTLD_LOCAL) : nullptr;
+     int table_to = wp_tabla_largo();
++    wp_rel_enlazado(name.c_str());
+ #else
+     path += std::string(index.name) + ".so";
+     int table_from = 0, table_to = 0;
+diff --git a/games/wiiparty/CMakeLists.txt b/games/wiiparty/CMakeLists.txt
+index f42664e..b1fef04 100644
+--- a/games/wiiparty/CMakeLists.txt
++++ b/games/wiiparty/CMakeLists.txt
+@@ -114,7 +114,9 @@ if(WP_DYNAMIC_MODULES)
+         if(EMSCRIPTEN)
+             set_target_properties(rel_${WP_MODULE} PROPERTIES SUFFIX ".wasm")
+             target_compile_options(rel_${WP_MODULE} PRIVATE -sSIDE_MODULE=1)
+-            target_link_options(rel_${WP_MODULE} PRIVATE -sSIDE_MODULE=1)
++            # isla: un REL solo entrega su descriptor. Exportarlo todo enlazaba ~2.000 funciones por nombre en cada carga, con el juego detenido
++            string(LENGTH "g_descriptor_${WP_MODULE}" WP_LEN)
++            target_link_options(rel_${WP_MODULE} PRIVATE -sSIDE_MODULE=2 -Wl,-Bsymbolic -sEXPORTED_FUNCTIONS=__ZN2wp${WP_LEN}g_descriptor_${WP_MODULE}E)
+         else()
+             set_target_properties(rel_${WP_MODULE} PROPERTIES SUFFIX ".so")
+         endif()
