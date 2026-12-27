@@ -130,6 +130,7 @@ export async function crearIsla({
       if (salida && sonar) estirado.cuadro(r.pcm, r.tasa);
       if (diagnostico) D.audio += performance.now() - t;
       if (r.guardado && alGuardar) alGuardar(new Uint8Array(r.guardado));
+      for (const ev of r.eventos) if (ev.tipo === 'fundido') estirado?.colchon(ev.apaga);
       for (const ev of r.eventos) alEvento(ev);   // {tipo:'nueva'} y {tipo:'fin', puesto} de la partida local (eventos.js)
       return { ms: r.ms, png: r.png };
     },

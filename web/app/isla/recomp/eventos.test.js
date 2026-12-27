@@ -16,6 +16,7 @@ function memoria() {
   fichas.forEach((f, i) => { w32(L + 4 * i, f); w32(f + 0x2dc, i); w8(f + 0x326, i === ganador ? 1 : 0); w32(G + 0x1f4 + 4 * i, distancia[i]); });
   const leer = (p, n) => (m.get(p) ?? 0) | 0;
   leer.poner = (estado, ronda) => { w32(T + 0x1bc, estado); w32(T + 0x1ec, ronda); };
+  leer.fundido = (activo, sentido) => { w8(0x802f5ef4, activo); w32(0x802f5ee0, sentido); };
   leer.nombre = (s) => { w8(N + 4, s.length); [...s].forEach((c, i) => w8(N + 5 + i, c.charCodeAt(0))); };
   return leer;
 }
@@ -39,6 +40,15 @@ test('otra partida en la misma pantalla vuelve a contar', () => {
     avisos.push(...vigilar().map((e) => e.tipo));
   }
   assert.deepEqual(avisos, ['escena', 'nueva', 'fin', 'nueva', 'fin']);
+});
+
+test('avisa una vez cuando la imagen empieza a apagarse y otra cuando vuelve', () => {
+  const leer = memoria(), vigilar = vigilarPartida(leer), avisos = [];
+  for (const [activo, sentido] of [[0, 0], [1, 0], [1, 0], [0, 0], [1, 1], [1, 1], [0, 1], [1, 0]]) {
+    leer.fundido(activo, sentido);
+    avisos.push(...vigilar().filter((e) => e.tipo === 'fundido').map((e) => e.apaga));
+  }
+  assert.deepEqual(avisos, [true, false, true]);
 });
 
 test('fuera del tablero no avisa', () => {

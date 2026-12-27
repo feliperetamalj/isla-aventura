@@ -81,3 +81,39 @@ test('si el aviso del parlante tarda 3 cuadros (WebKit), al volver de 25 a 60 ta
   }
   assert.ok(m.stats.recortes <= 2, `${m.stats.recortes} recortes`);
 });
+
+// un fundido a negro del juego (18 cuadros de música que se apaga y 4 de negro), `carga` y 300 cuadros más → lo que le pasó al mezclador
+function fundido({ pide, carga = [45, 45, 45], P = 1000 / HZ, vuelve = true }) {
+  let t = 0, sigue = 0, mayor = 0, mudo = 0; const m = new Mezclador(48000), L = new Float32Array(128), R = new Float32Array(128), estado = {}, N = 200;
+  const est = crearEstirado({ estado, alimentar(s, n, tasa) { m.push(s, n, tasa); Object.assign(estado, { cola: m.size, sonando: m.primed, objetivo: m.stats.objetivo }); } }, { ahora: () => t });
+  for (let n = 0; n < N + 22 + carga.length + 300; n++) {
+    if (n === N) { m.stats.faltan = 0; if (pide) est.colchon(true); }
+    if (n === N + 22 + carga.length && pide && vuelve) est.colchon(false);
+    t += carga[n - N - 22] ?? P; for (; sigue < t; sigue += 128 / 48) { m.fill(L, R, 128); if (n >= N && (m.repetido || !m.primed)) mudo += 128 / 48; }
+    est.cuadro([tono(CUADRO, n * CUADRO)], TASA); mayor = Math.max(mayor, m.size / TASA);
+  }
+  return { mudo, faltan: m.stats.faltan, recortes: m.stats.recortes, mayor, cola: m.size / TASA };
+}
+
+test('la carga tras un fundido a negro (tres cuadros seguidos de 45 ms) no vacía la cola si se pidió el colchón al empezar a apagarse', () => {
+  assert.ok(fundido({ pide: false }).faltan > 0, 'sin colchón se corta');
+  const r = fundido({ pide: true });
+  assert.equal(r.faltan, 0); assert.equal(r.recortes, 0);
+});
+
+test('con el juego lento el colchón nunca deja más rato sin sonido nuevo', () => {
+  for (const P of [18, 22, 28, 33]) { const [sin, con] = [false, true].map((pide) => fundido({ pide, P, carga: [90, 90, 90] }).mudo); assert.ok(con <= sin, `${P} ms por cuadro: ${sin} → ${con}`); }
+});
+
+test('el colchón tiene tope y vence solo: la cola no crece sin fin si la imagen nunca vuelve', () => {
+  const r = fundido({ pide: true, carga: [], vuelve: false });
+  assert.ok(r.mayor < 0.06 + 0.09 + 0.04 + 0.02, `llegó a ${r.mayor} s`); assert.equal(r.recortes, 0);
+  assert.ok(r.cola < 0.06 + 0.04 + 0.02, `quedó en ${r.cola} s`);
+});
+
+test('con el colchón pedido, una cola muy pasada se acorta igual', () => {
+  const estado = { cola: 0.4 * TASA, sonando: true, objetivo: 60 }; let t = 0, salio = 0;
+  const est = crearEstirado({ estado, alimentar(s, n) { salio += n; } }, { ahora: () => t });
+  est.colchon(true); for (let n = 0; n < 60; n++) { t += 1000 / HZ; est.cuadro([tono(CUADRO, n * CUADRO)], TASA); }
+  assert.ok(salio < 60 * CUADRO * 0.8, `salieron ${salio} de ${60 * CUADRO}`);
+});
