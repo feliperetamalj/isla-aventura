@@ -31,7 +31,7 @@ export async function crearSalida({ contexto, destino = null, url = new URL('./m
       nodo.port.postMessage({ tipo: 'pcm', pcm: copia, cuadros, tasa }, [copia.buffer]);
     },
     vaciar() { nodo.port.postMessage({ tipo: 'vaciar' }); },
-    cerrar() { try { nodo.disconnect(); } catch { /* ya cerrado */ } },
+    cerrar() { nodo.port.postMessage({ tipo: 'vaciar' }); setTimeout(() => nodo.disconnect(), 50); },   // baja en 4 ms y después se corta
   };
   nodo.port.onmessage = (e) => { if (e.data.tipo === 'cola') salida.estado.recibidos++; else if (e.data.tipo === 'estado') salida.estado.huecos += e.data.faltan; if (e.data.tipo === 'estado' || e.data.tipo === 'cola') Object.assign(salida.estado, e.data); };
   return salida;

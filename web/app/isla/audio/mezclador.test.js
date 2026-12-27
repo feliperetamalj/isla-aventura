@@ -52,8 +52,10 @@ test('exceso de cola (> 200 ms): recorta a 60 ms y cuenta el recorte', () => {
 });
 test('desborde del anillo: descarta lo más viejo sin romperse', () => {
   const m = new Mezclador(48000);
-  m.push(seno(70000, 32000, 440), 70000, 32000);
-  assert.equal(m.size, 1 << 16);
+  const x = seno(70000, 32000, 440);
+  m.push(x, 70000, 32000);
+  assert.ok(m.size >= 1 << 15 && m.size <= 1 << 16);
+  assert.equal(m.qL[(m.head + m.size - 1) & (m.cap - 1)], x[2 * 69999] / 32768);
 });
 
 test('cola adaptativa: cada corte sube la cola objetivo 20 ms hasta 160 ms; sin cortes queda en 60 ms', () => {

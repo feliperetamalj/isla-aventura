@@ -20,7 +20,7 @@ export function crearEstirado(salida, { ahora = () => performance.now() } = {}) 
     reiniciar,
     cuadro(pcms, tasa) {
       const t = ahora(), e = salida.estado;
-      if (t - antes > PAUSA_MS) reiniciar();
+      if (t - antes > PAUSA_MS) ritmo.reiniciar();   // lo que guardaba el estirador sale antes de lo nuevo: botarlo era un salto en la onda
       let r = ritmo.cuadro();
       if (e?.cola >= 0) {
         // lo que queda en la cola del parlante justo antes de este envío, contra la cola objetivo del mezclador (s). Su aviso puede tardar varios

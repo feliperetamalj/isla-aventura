@@ -11,7 +11,7 @@
 const OBJETIVO_MAX = 0.16, OBJETIVO_PASO = 0.02;
 const TAPS = 16, PHASES = 512, CUTOFF = 0.95, PI = Math.PI;
 const TARGET = 0.06, MAX_LATENCY = 0.2, MAX_CORRECTION = 0.005, FADE_SECONDS = 0.004;
-const TAPA = 0.15, PARECIDO = 0.004, VUELTA = [0.008, 0.03];   // s: ver repite()
+const TAPA = 0.15, PARECIDO = 0.004, VUELTA = [0.008, 0.03], COSTURA = 0.002;   // s: ver repite()
 const f = Math.fround;
 
 let kernel = null;
@@ -44,7 +44,7 @@ export class Mezclador {
     this.qL = new Float32Array(this.cap); this.qR = new Float32Array(this.cap);
     this.head = 0; this.size = 0;
     this.position = 0; this.gain = 0; this.primed = false; this.bota = false;
-    this.repetido = false;                       // lo que suena es un trozo ya tocado (repite)
+    this.repetido = false; this.vuelta = 0;      // lo que suena es un trozo ya tocado (repite) y su largo
     this.histL = new Float32Array(TAPS); this.histR = new Float32Array(TAPS);
     this.objetivo = TARGET;                      // s; sube con cada corte (arriba)
     this.stats = { faltan: 0, recortes: 0, min: Infinity, max: 0, objetivo: TARGET * 1000 };
@@ -52,23 +52,35 @@ export class Mezclador {
   }
 
   // Se acabó la cola: en vez de un hueco, vuelve a tocar el último trocito (8–30 ms, el largo cuya onda mejor calza con lo recién tocado). Termina justo
-  // donde terminaba la cola, así que lo que llegue después sigue sin costura; si no llega nada, se apaga en 150 ms.
+  // donde terminaba la cola, así que lo que llegue después sigue sin costura; si no llega nada, se apaga en 150 ms. Con un golpe o ruido ningún largo
+  // calza: la diferencia en la costura se reparte en 2 ms, que si no cada vuelta era un clic tan fuerte como el sonido (isla-red 27-12).
   repite() {
-    const W = Math.round(PARECIDO * this.sourceRate), c = this.cap - 1, q = this.qL, z = this.qR, fin = this.head + this.cap;
+    const c = this.cap - 1, q = this.qL, z = this.qR, fin = this.head + this.cap;
+    if (this.repetido) { this.head = (fin - this.vuelta) & c; this.size = this.vuelta; return; }
+    const W = Math.round(PARECIDO * this.sourceRate), V = Math.round(COSTURA * this.sourceRate);
     let mejor = Infinity, p = 0;
     for (let d = Math.round(VUELTA[0] * this.sourceRate), h = Math.round(VUELTA[1] * this.sourceRate); d <= h; d++) {
       let e = 0;
       for (let i = 1; i <= W && e < mejor; i++) { const a = (fin - i) & c, b = (fin - i - d) & c, x = q[a] - q[b], y = z[a] - z[b]; e += x * x + y * y; }
       if (e < mejor) { mejor = e; p = d; }
     }
-    this.head = (fin - p) & c; this.size = p; this.repetido = true;
+    const dL = q[(fin - 1) & c] - q[(fin - p - 1) & c], dR = z[(fin - 1) & c] - z[(fin - p - 1) & c];
+    for (let i = 0; i < V; i++) { q[(fin - p + i) & c] += dL * (1 - i / V); z[(fin - p + i) & c] += dR * (1 - i / V); }
+    this.head = (fin - p) & c; this.size = this.vuelta = p; this.repetido = true;
+  }
+
+  // Cola llena (nadie la saca: el contexto está suspendido): se bota la mitad más vieja, menos sus primeros 5 ms, para que fill baje sobre lo que seguía
+  desborda() {
+    const c = this.cap - 1, D = this.cap >> 1;
+    for (let i = Math.round(0.005 * this.sourceRate) - 1; i >= 0; i--) { const a = (this.head + i) & c, b = (a + D) & c; this.qL[b] = this.qL[a]; this.qR[b] = this.qR[a]; }
+    this.head = (this.head + D) & c; this.size -= D;
   }
 
   // frames: Int16Array entrelazado L,R (count cuadros) a `rate`
   push(frames, count, rate) {
     this.sourceRate = rate; if (count) this.repetido = false;
     for (let i = 0; i < count; i++) {
-      if (this.size === this.cap) { this.head = (this.head + 1) % this.cap; this.size--; }   // desborde: lo más viejo
+      if (this.size === this.cap) this.desborda();
       const at = (this.head + this.size) % this.cap;
       this.qL[at] = frames[2 * i] / 32768; this.qR[at] = frames[2 * i + 1] / 32768;
       this.size++;
@@ -80,7 +92,7 @@ export class Mezclador {
     const limit = Math.trunc(Math.max(MAX_LATENCY, this.objetivo + 0.1) * src), target = Math.trunc(this.objetivo * src);
     st.min = Math.min(st.min, this.size); st.max = Math.max(st.max, this.size);
     if (this.size > limit) this.bota = true;
-    if (!this.primed && this.size >= target) this.primed = true;
+    if (!this.primed && !this.gain && this.size >= target) this.primed = true;   // tras vaciar, primero termina de bajar lo que sonaba
     const error = (this.size - target) / target;
     const correction = Math.min(MAX_CORRECTION, Math.max(-MAX_CORRECTION, error * MAX_CORRECTION));
     const step = (src / this.deviceRate) * (1 + correction);

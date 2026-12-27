@@ -6,24 +6,33 @@ import { Mezclador } from './mezclador.js';
 
 // s: lo programado por adelantado · bajo MINIMO se programa aunque la cola esté vacía (el Mezclador repite el último trocito) · cola objetivo que
 // queda además en el Mezclador (sube sola con cada hueco) · menos de MARGEN por delante es tarde para tocar lo ya programado (a eso y a lo de arriba
-// se suma el bloque del parlante, baseLatency) · CRUCE: de la tapa a lo nuevo
+// se suma lo que el parlante pide de una vez: baseLatency y la ráfaga medida) · CRUCE: de la tapa a lo nuevo
 const BLOQUE = 512, ADELANTO = 0.09, MINIMO = 0.03, COLA = 0.03, MARGEN = 0.005, INICIO = 0.01, CRUCE = 0.004, TIC_MS = 10;
 // la tapa: por si la página se detiene más que lo programado, detrás de lo último siempre queda en bucle su trocito final (8–30 ms, el largo cuya
 // onda mejor calza, como Mezclador.repite) que se apaga en TAPA; si lo siguiente llega a tiempo, se quita sin que alcance a sonar
-const TAPA = 0.15, PARECIDO = 0.004, VUELTA = [0.008, 0.03];
+const TAPA = 0.15, PARECIDO = 0.004, VUELTA = [0.008, 0.03], COSTURA = 0.002, RAFAGA_MAX = 0.04;
 
-export function crearSalidaNodos({ contexto, destino = null }) {
-  const R = contexto.sampleRate, B = contexto.baseLatency || 0, m = new Mezclador(R), bus = contexto.createGain();
+export function crearSalidaNodos({ contexto, destino = null, reloj = () => performance.now() }) {
+  const R = contexto.sampleRate, m = new Mezclador(R), bus = contexto.createGain();
   m.objetivo = COLA;
   bus.connect(destino ?? contexto.destination);
   let fin = 0, desde = 0, min = Infinity, max = 0, tapa = null;   // fin: hasta qué muestra del contexto hay sonido programado
+  let B = contexto.baseLatency || 0, rafaga = 0, bajo = Infinity, alto = -Infinity;
   const N = Math.ceil((PARECIDO + VUELTA[1]) * R), ult = [new Float32Array(N + BLOQUE), new Float32Array(N + BLOQUE)];   // lo último que salió
   const estado = { faltan: 0, recortes: 0, min: 0, max: 0, recibidos: 0, huecos: 0 };
   const ahora = () => Math.round(contexto.currentTime * R);
   const total = () => m.size + Math.max(0, fin - ahora()) * m.sourceRate / R;   // en cuadros del juego, como la cola del worklet
 
+  // Con audífonos Bluetooth u otro aparato el parlante pide muchas muestras de una vez y baseLatency no lo dice: el reloj del contexto salta contra el
+  // de la página. Lo programado a menos de un salto empezaba tarde, encimado y cortando la tapa en seco
+  function medir() {
+    const d = contexto.currentTime - reloj() / 1000;
+    bajo = Math.min(bajo, d); alto = Math.max(alto, d);
+    B = (contexto.baseLatency || 0) + Math.min(RAFAGA_MAX, Math.max(rafaga, alto - bajo));
+  }
+
   function tapar() {
-    const W = Math.round(PARECIDO * R), [x, y] = ult, n = x.length;
+    const W = Math.round(PARECIDO * R), V = Math.round(COSTURA * R), [x, y] = ult, n = x.length;
     let mejor = Infinity, p = 0;
     for (let d = Math.round(VUELTA[0] * R), h = Math.round(VUELTA[1] * R); d <= h; d++) {
       let e = 0;
@@ -31,7 +40,8 @@ export function crearSalidaNodos({ contexto, destino = null }) {
       if (e < mejor) { mejor = e; p = d; }
     }
     const trozo = contexto.createBuffer(2, p, R), nodo = contexto.createBufferSource(), vol = contexto.createGain();
-    ult.forEach((u, c) => trozo.getChannelData(c).set(u.subarray(n - p)));
+    // la diferencia en la costura se reparte en 2 ms, como en Mezclador.repite
+    ult.forEach((u, c) => { const t = trozo.getChannelData(c), d = u[n - 1] - u[n - p - 1]; t.set(u.subarray(n - p)); for (let i = 0; i < V; i++) t[i] += d * (1 - i / V); });
     nodo.buffer = trozo; nodo.loop = true; nodo.connect(vol); vol.connect(bus);
     vol.gain.setValueAtTime(1, fin / R); vol.gain.linearRampToValueAtTime(0, fin / R + TAPA);
     nodo.start(fin / R); nodo.stop(fin / R + TAPA);
@@ -45,6 +55,7 @@ export function crearSalidaNodos({ contexto, destino = null }) {
   }
 
   function bombear() {
+    medir();
     const t = ahora(), src = m.sourceRate, objetivo = ADELANTO + m.objetivo;
     if (m.primed) { min = Math.min(min, total()); max = Math.max(max, total()); } else if (m.size < objetivo * src) return;
     if (fin < t + (MARGEN + B) * R) {   // empieza, o la página se detuvo más que lo programado
@@ -69,10 +80,10 @@ export function crearSalidaNodos({ contexto, destino = null }) {
       const s = m.stats;
       Object.assign(estado, { faltan: s.faltan, recortes: s.recortes, min: Number.isFinite(min) ? min : 0, max, objetivo: Math.round(objetivo * 1000) });
       estado.huecos += s.faltan;
-      s.faltan = s.recortes = max = 0; min = Infinity; desde = t;
+      s.faltan = s.recortes = max = 0; min = Infinity; desde = t; rafaga = alto - bajo; bajo = Infinity; alto = -Infinity;
     }
   }
-  const reloj = setInterval(bombear, TIC_MS);
+  const tic = setInterval(bombear, TIC_MS);
   return {
     nodo: bus,
     estado,
@@ -82,6 +93,6 @@ export function crearSalidaNodos({ contexto, destino = null }) {
       estado.recibidos++; estado.cola = total(); estado.sonando = m.primed; estado.objetivo ??= Math.round((ADELANTO + COLA) * 1000);
     },
     vaciar() { m.size = 0; m.head = 0; m.primed = m.repetido = false; },
-    cerrar() { clearInterval(reloj); bus.disconnect(); },
+    cerrar() { clearInterval(tic); bus.gain.setTargetAtTime(0, contexto.currentTime, 0.005); setTimeout(() => bus.disconnect(), 50); },   // baja antes de cortar
   };
 }

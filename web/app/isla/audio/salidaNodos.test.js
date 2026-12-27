@@ -9,7 +9,7 @@ function armar(t) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const sale = new Float32Array(R * 6), veces = new Uint8Array(R * 6), nodos = [];
   const contexto = { sampleRate: R, currentTime: 0, destination: {},
-    createGain: () => { const ev = []; return { connect() {}, disconnect() {}, ev, gain: { setValueAtTime: (v, t) => ev.push([t, v]), linearRampToValueAtTime: (v, t) => ev.push([t, v]) } }; },
+    createGain: () => { const ev = []; return { connect() {}, disconnect() {}, ev, gain: { setValueAtTime: (v, t) => ev.push([t, v]), linearRampToValueAtTime: (v, t) => ev.push([t, v]), setTargetAtTime() {} } }; },
     createBuffer: (_c, n) => { const d = [new Float32Array(n), new Float32Array(n)]; return { getChannelData: (c) => d[c] }; },
     createBufferSource: () => { const n = { connect(g) { n.g = g; }, hasta: Infinity, stop(s = contexto.currentTime) { n.hasta = s; }, start(s) {
       assert.ok(Math.abs(s * R - Math.round(s * R)) < 1e-6); assert.ok(s >= contexto.currentTime, 'nunca se programa en el pasado'); n.desde = s; nodos.push(n);
@@ -19,7 +19,7 @@ function armar(t) {
     const x = buffer.getChannelData(0), i0 = Math.round(desde * R), i1 = Math.min(sale.length, Math.round(hasta * R), loop ? Infinity : i0 + x.length), ev = [...g.ev].sort((a, b) => a[0] - b[0]);
     for (let i = i0; i < i1; i++) { let v = 1; const t = i / R, k = ev.findLastIndex((e) => e[0] <= t); if (k >= 0) { const p = ev[k], q = ev[k + 1]; v = q ? p[1] + (q[1] - p[1]) * (t - p[0]) / (q[0] - p[0]) : p[1]; } sale[i] += v * x[(i - i0) % x.length]; if (!loop) veces[i]++; }
   } };
-  const salida = crearSalidaNodos({ contexto });
+  const salida = crearSalidaNodos({ contexto, reloj: () => contexto.currentTime * 1000 });
   t.after(() => salida.cerrar());
   let k = 0;
   // corre `s` segundos en pasos de 1 ms; da(ms) dice si en ese momento llega un cuadro del juego; `traba` detiene la página (ni tics ni cuadros)
