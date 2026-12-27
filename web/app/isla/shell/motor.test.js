@@ -37,7 +37,7 @@ test('navegador sin SIMD: si el paquete lo exige, se avisa sin bajar el motor; s
     WebAssembly.validate = () => false;
     sitio(['simd']);
     await assert.rejects(crearMotor(opciones), viejo);
-    assert.deepEqual(pedidos, ['wiiparty.wasm', 'necesita.json'].map((f) => (NUEVO_POR_OMISION ? BASE_54 : BASE) + f), 'solo el HEAD del motor y la marca');
+    assert.deepEqual(pedidos, ['wiiparty.wasm?version', 'necesita.json'].map((f) => (NUEVO_POR_OMISION ? BASE_54 : BASE) + f), 'solo el HEAD del motor y la marca');
     for (const n of [null, []]) { sitio(n); await assert.rejects(crearMotor(opciones), (e) => !e.navegadorViejo && /no pudo arrancar/.test(e.message)); }
   } finally { WebAssembly.validate = validate; }
 });

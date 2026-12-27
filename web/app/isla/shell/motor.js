@@ -22,7 +22,11 @@ const quiereNuevo = () => { const m = new URLSearchParams(globalThis.location?.s
 export const baseEnLinea = () => (quiereNuevo() ? BASE_54 : BASE);
 // ¿El motor instalado sabe entrar directo a un minijuego (wp_arranque_mg, desde la v5.10)? El menú no ofrece el modo Minijuegos si no
 export const hayEntradaDirecta = () => fetch(`${baseEnLinea()}wiiparty.js`, { credentials: 'same-origin' }).then(async (r) => r.ok && (await r.text()).includes('wp_arranque_mg')).catch(() => false);
-const hayWasm = (base) => fetch(`${base}wiiparty.wasm`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+// El HEAD describe el archivo sin comprimir. En Chrome, con la misma URL que el GET, invalida hasta el código compilado.
+export const consultarMotor = (base, signal) => fetch(`${base}wiiparty.wasm?version`, {
+  method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal,
+});
+const hayWasm = (base) => consultarMotor(base).then((r) => r.ok, () => false);
 // Un motor compilado con SIMD de wasm no se puede ni leer en un navegador viejo (Safari < 16.4). El paquete lo dice en `necesita.json` (lo escribe
 // pipeline/isla/recomp/web/empaquetar.sh); sin ese archivo no se exige nada. Solo lo pide el navegador que no tiene SIMD: a los demás no les cuesta otra descarga.
 const SONDA_SIMD = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);   // i8x16.splat + popcnt
