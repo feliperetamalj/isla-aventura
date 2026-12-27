@@ -93,24 +93,27 @@ test('la música pide el trozo que sigue mientras suena el actual, y al final vu
   assert.deepEqual(pedidas, [`bytes=${MB}-${MB + 9}`, `bytes=0-${MB - 1}`]);
 });
 
-test('los archivos de un minijuego se piden cuando el tablero lo elige, antes de leerse', async (t) => {
+test('al elegir el minijuego se piden primero las instrucciones y en el mismo cuadro el minijuego', async (t) => {
   const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, pedidas = [];
   t.after(() => Object.assign(globalThis, antes));
   globalThis.XMLHttpRequest = class { open(_, url) { assert.fail(`detuvo el juego por ${url}`); } };
-  const discos = globalThis.discos = {}, V = 'files/video';
+  const discos = globalThis.discos = {}, V = 'files/video', I = 'files/instrucciones';
   const S = 'files/sonidos', MB = 1 << 20;
   globalThis.fetch = async (url, { headers }) => { pedidas.push(headers ? `${headers.Range} ${url.split('?')[1]}` : url); return { ok: true, arrayBuffer: async () => new ArrayBuffer(headers ? MB : 4) }; };
   globalThis.elegido = 0;
-  await globalThis.onmessage({ data: { id: 7, tipo: 'iniciar', disco: '', rels: ['mg441'], lista: { [V]: 4, [S]: 9 * MB }, precargas: { mg441: [V, `${S}#7`, S] },
+  await globalThis.onmessage({ data: { id: 7, tipo: 'iniciar', disco: '', rels: ['mg441'], lista: { [V]: 4, [I]: 4, [S]: 9 * MB }, precargas: { inst: [I], mg441: [V, I, `${S}#7`, S] },
     base: `data:text/javascript,${encodeURIComponent(`export default async () => ({ ccall: () => 0, _malloc: () => 0, HEAPU8: new Uint8Array(64), _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_cuadro() {},
       _wp_leer: (d) => (d === 0x80235d8c ? elegido : 0), FS: { mkdir() {}, writeFile() {}, stat() { throw 0; }, createLazyFile: (d, n) => ({
       contents: discos[(d + '/' + n).slice(6)] = { chunks: [], setDataGetter(g) { this.getter = g; } }, stream_ops: {} }) } }); //e`)}` } });
   const r = respuestas.pop(); assert.equal(r.ok, true, r.error);
   const cuadro = () => globalThis.onmessage({ data: { id: 8, tipo: 'cuadro' } });
   await cuadro(); assert.deepEqual(pedidas, []);
-  globalThis.elegido = 441; await cuadro(); await cuadro(); await new Promise((ok) => setTimeout(ok, 5));
-  assert.equal(pedidas.length, 3);   // el video, solo el trozo 7 de los sonidos (9 MB) y el wasm del minijuego
+  globalThis.elegido = 441; await cuadro();
+  assert.deepEqual(pedidas.slice(0, 2), [I, V]);
+  await cuadro(); await new Promise((ok) => setTimeout(ok, 5));
+  assert.equal(pedidas.length, 4);   // instrucciones sin duplicar, video, solo el trozo 7 de los sonidos (9 MB) y el wasm del minijuego
   assert.ok(pedidas.includes(`bytes=${7 * MB}-${8 * MB - 1} 7`));   // con dirección propia, o Chrome los atiende de a uno
+  assert.equal(discos[I].getter(0).length, 4);
   assert.equal(discos[V].getter(0).length, 4);
   assert.equal(discos[S].getter(7).length, MB);
   const wasm = discos[Object.keys(discos).find((r) => r.endsWith('441.wasm'))];

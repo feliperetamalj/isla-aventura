@@ -195,9 +195,11 @@ function adelantar() {
   mgElegido = mg;
   if (guiado) return;   // el menú que pasa tapado deja uno cualquiera
   topeListos = 32 << 20;
-  precargar(`mg${mg}`);
-  pedirModulo('inst');   // sus instrucciones vienen antes
-  pedirModulo(`mg${mg}`);
+  const rel = `mg${mg}`;
+  if (precarga?.[rel]) precargar('inst');   // el juego puede pedir el audio apenas lee el REL de instrucciones
+  precargar(rel);
+  pedirModulo('inst');
+  pedirModulo(rel);
 }
 function sacar(clave) {
   const b = listos.get(clave);
