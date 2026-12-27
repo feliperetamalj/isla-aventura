@@ -38,6 +38,7 @@ export async function islaEnLinea({ isla, ws, start, yo, reanudar = false, alEve
       return r;
     };
     const llamar = (tipo, datos) => isla.red(tipo, datos).then(atender);
+    await llamar('lista');
     await llamar('iniciar', { start, yo, reanudar, base: (ws.now?.() ?? Date.now()) - ahora(), estado: ws.state });
     const offs = TIPOS.map((t) => ws.on(t, (m) => { if (t[0] === '_' || m.partida === start.partida) llamar('ws', { t, m, estado: ws.state }); }));
     return {

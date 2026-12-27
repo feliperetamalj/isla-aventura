@@ -1,0 +1,82 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+SPDX-License-Identifier: GPL-3.0-only
+
+Aplicar sobre 0036 y volver a compilar gx_render_gl.cpp. Solo cambia el motor.
+
+En el cuadro que sube todas las texturas de un minijuego, dos preguntas a la
+GPU esperaban a que las recibiera todas (20 a 65 ms): si una copia de pantalla
+RGBA8 sirve y si un sombreador a la medida enlazó. La primera se hace una sola
+vez, al empezar, y se guarda; la segunda espera tres cuadros, dibujando con el
+general. Los respaldos siguen: sin copia si no sirve, y el general si no enlaza.
+Tampoco se recoge un sombreador mientras compile el último que se lanzó: la
+respuesta venía detrás de esa compilación (25 a 76 ms al abrir una escena).
+diff --git a/engine/src/gpu/gx_render_gl.cpp b/engine/src/gpu/gx_render_gl.cpp
+index 06c8564..2993d1c 100644
+--- a/engine/src/gpu/gx_render_gl.cpp
++++ b/engine/src/gpu/gx_render_gl.cpp
+@@ -1210,7 +1210,12 @@ bool create_render_texture(Target& target, uint32_t width, uint32_t height) {
+     gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.texture, 0);
+     target.width = width;
+     target.height = height;
+-    return gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
++    if (!width || !height) {
++        return false;
++    }
++    // la respuesta es del formato, que es siempre este, y preguntarla espera a que la GPU reciba todo lo pedido antes: una vez, con la primera
++    static const bool renderable = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
++    return renderable;
+ }
+ 
+ void release_target(Target& target) {
+@@ -1537,7 +1542,29 @@ void note_texture(uint32_t map, uint32_t address, uint32_t width, uint32_t heigh
+     std::fprintf(g_texture_notes, "map %u address %08x %ux%u format %u: %s\n", map, address, width, height, format, source);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Web: recoger un programa también espera a la GPU. Tras un cuadro con muchas texturas nuevas (entrar a un minijuego) se deja para
++// unos cuadros después; mientras tanto dibuja el general.
++constexpr uint64_t kManyPixels = 1 << 20;
++constexpr uint64_t kBusyFrames = 3;
++uint64_t g_upload_frame = 0, g_upload_pixels = 0, g_busy_until = 0;
++
++void count_upload(uint64_t pixels) {
++    if (g_upload_frame != g_frame) {
++        g_upload_frame = g_frame;
++        g_upload_pixels = 0;
++    }
++    g_upload_pixels += pixels;
++    if (g_upload_pixels > kManyPixels) {
++        g_busy_until = g_frame + kBusyFrames;
++    }
++}
++#endif
++
+ GLuint upload_levels(const std::vector<std::vector<uint32_t>>& images, uint32_t width, uint32_t height, bool generate) {
++#ifdef __EMSCRIPTEN__
++    count_upload(static_cast<uint64_t>(width) * height);
++#endif
+     GLuint texture = 0;
+     gl.GenTextures(1, &texture);
+     gl.BindTexture(GL_TEXTURE_2D, texture);
+@@ -2046,14 +2073,17 @@ GLuint fixed_program(const ClosedBatch& b) {
+ 
+ // Recoge el programa que lleva más tiempo compilando, si ya terminó (si el navegador no lo dice, queda el general)
+ void collect_fixed_program() {
+-    if (g_compiling.empty()) {
++    if (g_compiling.empty() || g_frame < g_busy_until) {
+         return;
+     }
+     FixedProgram& program = *g_compiling.front();
+     GLint value = 0;
+-    glGetProgramiv(program.id, 0x91B1 /* COMPLETION_STATUS_KHR */, &value);
+-    if (!value) {
+-        return;
++    // preguntar si terminó no espera a la GPU, pero recogerlo sí, y detrás de todo lo que se le pidió antes: mientras compile el último, ninguno
++    for (GLuint id : {g_compiling.back()->id, program.id}) {
++        glGetProgramiv(id, 0x91B1 /* COMPLETION_STATUS_KHR */, &value);
++        if (!value) {
++            return;
++        }
+     }
+     g_compiling.pop_front();
+     gl.GetProgramiv(program.id, GL_LINK_STATUS, &value);

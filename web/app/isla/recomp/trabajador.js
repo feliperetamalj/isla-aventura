@@ -9,6 +9,7 @@ import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
 import { crearCacheAcotada } from './cache-acotada.js';
 import { crearFila } from './fila.js';
+import { crearAvance } from './avance.js';
 import { conReintentos } from './reintentar.js';
 import { vigilarPartida, vigilarEscena } from './eventos.js';
 import { acelerarWebGL } from './webgl-rapido.js';
@@ -131,9 +132,38 @@ function guardar(clave, b) {
     listosBytes -= v.length;
   }
 }
-function traerAntes(url, rango, dejar, bytes) {
+// Pantalla de carga: hasta destapar la escena pedida, cada archivo que se baja cuenta en la barra y se espera entero (avance.js)
+let avance = null;
+const CUADROS_HASTA_LA_ESCENA = 320;   // medido: 312 al tablero, 297 a un minijuego
+// El HEAD describe el archivo sin comprimir; con «?version» no toca lo que Chrome guarda de la dirección del archivo (shell/motor.js)
+const largoDe = (url) => fetch(`${url}?version`, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok && +r.headers.get('content-length')) || 0).catch(() => 0);
+async function contar(r, clave) {
+  if (!avance || !r.body) return;
+  for (const lector = r.clone().body.getReader(); ;) {
+    const { done, value } = await lector.read();
+    if (done) return;
+    avance?.llega(clave, value.length);
+  }
+}
+async function todoListo() { while (pidiendo.size) await new Promise((r) => { alLlegar = r; }); }
+// Se cuenta sobre una copia: la que se compila es la respuesta original, o Chrome no guarda el código compilado
+function bajarMotor(base) {
+  const url = `${base}wiiparty.wasm`, pedir = () => fetch(url, { credentials: 'same-origin' });
+  avance.pide(url, largoDe(url));
+  let instantiateWasm;
+  const falla = new Promise((_, fallar) => {
+    instantiateWasm = (info, listo) => {
+      WebAssembly.instantiateStreaming(pedir().then((r) => { contar(r, url).catch(() => {}); return r; }), info)
+        .catch(() => pedir().then((r) => r.arrayBuffer()).then((b) => WebAssembly.instantiate(b, info)))   // como el runtime si se corta a medias
+        .then(({ instance, module }) => { avance?.termina(url); listo(instance, module); }).catch(fallar);
+    };
+  });
+  return { instantiateWasm, falla };
+}
+function traerAntes(url, rango, dejar, bytes, largo = bytes) {
   if (listos.has(url) || pidiendo.has(url)) return;
   pidiendo.set(url, ++serie);
+  avance?.pide(url, largo);
   porPedir.push({ url, rango, dejar, bytes });
   despachar();
 }
@@ -145,8 +175,9 @@ function despachar() {
     const { url, rango, dejar, bytes } = porPedir.shift();
     enVuelo += bytes;
     fetch(url, { credentials: 'same-origin', ...(rango && { headers: { Range: rango } }) })
-      .then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b) dejar(new Uint8Array(b)); })
-      .catch(() => {}).finally(() => { pidiendo.delete(url); enVuelo -= bytes; despachar(); alLlegar(); });
+      .then((r) => { if (r.ok) contar(r, url).catch(() => {}); return r.ok ? r.arrayBuffer() : null; }).catch(() => null)
+      .then((b) => { enVuelo -= bytes; despachar(); avance?.termina(url); return b && dejar(new Uint8Array(b)); })   // la red no espera a que se compile
+      .catch(() => {}).finally(() => { pidiendo.delete(url); alLlegar(); });
   }
 }
 // Arranque directo con la clave «arranque» de precarga.json: lo que se lee hasta la escena pedida, en orden; un número n dice que lo anterior se
@@ -168,6 +199,9 @@ async function esperarLoSuyo(cuadro) {
     while (pidiendo.values().next().value <= etapas[0].hasta) await new Promise((r) => { alLlegar = r; });
   }
 }
+// media preparación es arrancar el motor y el dibujo (iniciar); la otra, los cuadros que corren tapados
+const prepararHasta = (cuadro) => avance.prepara(0.5 + 0.5 * cuadro / CUADROS_HASTA_LA_ESCENA,
+  cuadro <= 20 ? undefined : guiado ? 'Preparando el juego' : 'Preparando gráficos');   // los primeros cuadros son los que más tardan la primera vez: sigue el aviso de avance.js
 function pedir(a, n) {
   const url = direccion(a, n), desde = n * TROZO, hasta = Math.min(desde + TROZO, a.tamano);
   if (!a.c.chunks[n]) traerAntes(url, a.tamano > TROZO && `bytes=${desde}-${hasta - 1}`, (b) => { if (b.length === hasta - desde && !a.c.chunks[n]) guardar(url, b); }, hasta - desde);
@@ -176,7 +210,7 @@ function pedir(a, n) {
 const MISMO_CODIGO = { mg408: 'mg215', mg411: 'mg110', mg417: 'mg111', mg418: 'mg103' };
 function pedirModulo(rel) {
   const m = modulos.get(MISMO_CODIGO[rel] ?? rel);
-  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; WebAssembly.compile(b).then((w) => { m.wasm = w; }, () => {}); }, TROZO);
+  if (m && !m.bytes) traerAntes(m.url, null, (b) => { m.bytes = b; return WebAssembly.compile(b).then((w) => { m.wasm = w; }, () => {}); }, TROZO, avance ? largoDe(m.url) : TROZO);
 }
 const precargar = (rel) => precarga?.[rel]?.forEach(precargarUno);
 function precargarUno(entrada) {
@@ -342,6 +376,9 @@ const acciones = {
     }
     env = { ...env, WP_GX_REMOTO: remoto ? '1' : '0' };
     if (remoto) { crearDibujante(); canvas = null; }
+    avance = arranque ? crearAvance((progreso) => postMessage({ progreso })) : null;
+    const motor = avance && bajarMotor(base), js = `${base}wiiparty.js`;
+    avance?.pide(js, largoDe(js));
     const destino = arranque && (arranque.mg ? ['inst', `mg${arranque.mg}`] : ['mr001']);
     if (destino && precarga?.arranque && !Array.isArray(lista)) {   // antes que el motor: baja mientras él se baja y se compila
       guiado = destino.at(-1);
@@ -349,8 +386,11 @@ const acciones = {
       for (const nombre of rels) modulos.set(nombre, { url: `${base}rel/${nombre}.wasm` });
       pedirArranque(destino);
     }
-    const crear = (await import(base + 'wiiparty.js')).default;
-    M = await crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t) });
+    const crear = (await import(js)).default;
+    avance?.termina(js);
+    const corre = crear({ env, canvas, locateFile: (p) => base + p, print: () => {}, printErr: (t) => console.warn('[wasm]', t), ...(motor && { instantiateWasm: motor.instantiateWasm }) });
+    M = await (motor ? Promise.race([corre, motor.falla]) : corre);
+    avance?.prepara(0.2);
     if (diag) contarMotor();
     // el motor (v5.16) toma de aquí el REL ya compilado: ni lo lee ni lo compila con el juego detenido. El que no se retiene se podrá pedir otra vez
     M.wpRel = (rel) => {
@@ -369,12 +409,14 @@ const acciones = {
     await esperarLoSuyo(0);
     const r = M.ccall('wp_iniciar', 'number', ['string', 'string'], ['/disc', '/nand/nand']);
     if (r) throw new Error(`wp_iniciar: ${r}`);
+    avance?.prepara(0.3);
     // antes del primer cuadro: el juego abre estos archivos recién al leerlos
     for (const [ruta, bytes] of archivos) {
       carpeta(NAND.slice(1) + ruta);
       M.FS.writeFile(NAND + ruta, new Uint8Array(bytes));
     }
     if (remoto) await alDibujante({ tipo: 'iniciar', base, env: { ...env, WP_GX_REMOTO: '0' }, canvas: lienzo, info, aspecto: M._wp_aspecto() }, lienzo ? [lienzo] : []);
+    avance?.prepara(0.5);
     firmaGuardado = firma();
     vigilar = M._wp_leer ? vigilarPartida((d, n) => M._wp_leer(d, n)) : () => [];   // avisos fin/nueva para el perfil
     // arranque directo en el tablero de Isla (docs/isla/ESTADO-WASM.md § 4): antes del primer cuadro; los Mii como 4 × u32 en el wasm
@@ -399,7 +441,8 @@ const acciones = {
     return { arranque: directo };
   },
   async cuadro({ entradas, aceles, dibujar, captura, saltar = false }) {
-    if (etapas.length) await esperarLoSuyo(++cuadroArranque);
+    if (avance) prepararHasta(++cuadroArranque);
+    if (etapas.length) await esperarLoSuyo(cuadroArranque);
     const fijarEntradas = () => { for (let a = 0; a < 4; a++) {
       if (entradas?.[a]) {
         M.HEAPU8.set(entradas[a], entradaPtr + MUESTRA * a);
@@ -452,8 +495,10 @@ const acciones = {
       if (e !== arranqueEstado) { arranqueEstado = e; eventos.push({ tipo: 'arranque', estado: e }); }
       if (e !== 1) arranqueEstado = Math.max(e, 2);
     }
-    if (silenciarHastaTablero && eventos.some(e => e.tipo === 'escena' && /^(mr001|inst)$/.test(e.escena)))
-      silenciarHastaTablero = false;
+    if (silenciarHastaTablero && eventos.some(e => e.tipo === 'escena' && /^(mr001|inst)$/.test(e.escena))) {
+      await todoListo();   // la página destapa con este aviso: nada de la escena queda por bajar ni por compilar
+      silenciarHastaTablero = false; avance = null;
+    }
     const pcm = audio();
     if (silenciarHastaTablero) pcm.length = 0;
     const transferir = pcm.map((p) => p.buffer);
@@ -504,9 +549,14 @@ Object.assign(acciones, accionesRed(() => simWasm(M, { audio, alDia: () => enDib
   copias: grabador ? () => null : dibujante ? async () => (await alDibujante({ tipo: 'copias' })).copias : undefined }), { entrar: fila.entrar }));
 // en línea también cambia la escena (los controles de cada minijuego): solo lecturas, después de cada paso de la red
 const pasoRed = acciones['red.paso'];
-let escenaRed = null, cuadroRed = 0;
+let escenaRed = null, cuadroRed = 0, cuadroTapado = -1;
+acciones['red.lista'] = async () => { await todoListo(); return {}; };   // en línea un paso corre varios cuadros: se espera todo antes de empezar
 acciones['red.paso'] = (d) => {
   const r = pasoRed(d);
+  if (avance && r.tapada) {
+    if (r.cuadro === cuadroTapado) avance.prepara(1, 'Esperando a que todos carguen'); else prepararHasta(r.cuadro);
+    cuadroTapado = r.cuadro;
+  } else avance = null;
   if (diag) { diag.nuevos += Math.max(0, r.cuadro - cuadroRed); cuadroRed = r.cuadro; }
   escenaRed ??= M._wp_leer ? vigilarEscena((a, n) => M._wp_leer(a, n)) : () => [];
   if (!r.tapada) r.eventos.push(...escenaRed());   // cargó antes de su hora: la pantalla de carga sigue puesta hasta que toque

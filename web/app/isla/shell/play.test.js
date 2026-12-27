@@ -15,7 +15,7 @@ class Nodo {
   replaceWith(n) { const p = this.padre; this.remove(); p?.append(n); }
   addEventListener(t, f) { this.oyentes[t] = f; } removeEventListener() {} focus() {} transferControlToOffscreen() { return {}; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 1280, height: 720 }; }
-  armar() { return this; }   // <wsr-carga> (shell/carga.js)
+  armar() { return this; } progreso() {}   // <wsr-carga> (shell/carga.js)
   get isConnected() { return !!this.padre; } get childElementCount() { return this.hijos.length; } get firstChild() { return this.hijos[0]; } get children() { return this.hijos; }
   todos() { return this.hijos.flatMap((x) => (x instanceof Nodo ? [x, ...x.todos()] : [])); }
   querySelectorAll(s) { const a = /^\[([\w-]+)\]$/.exec(s)?.[1]; return a ? this.todos().filter((x) => a in x.atributos) : []; } querySelector(s) { return this.querySelectorAll(s)[0] ?? null; }

@@ -110,7 +110,7 @@ export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1,
       if (puente.includes(p.k)) {
         // como en el navegador con el wasm: la red dentro del «trabajador» (accionesRed), la página solo reenvía (islaEnLinea); copia estructurada
         const acc = accionesRed(() => p.sim, { transporte: p.transporte, ahora: () => p.ws.now() });
-        const motor = { red: async (tipo, d) => structuredClone(acc['red.' + tipo](structuredClone(d))), cerrar() {} };
+        const motor = { red: async (tipo, d) => structuredClone(tipo === 'lista' ? {} : acc['red.' + tipo](structuredClone(d))), cerrar() {} };   // «lista» (la espera de archivos) es de trabajador.js
         p.motor = await islaEnLinea({ isla: motor, ws: p.ws, start: st, yo, ahora: () => p.ws.now() });
         p.red = acc.red;
         Object.assign(p, { paso: () => { p.motor.entrada(yo, bot(p, p.red.rb.cuadro + 2)); p.motor.cuadro(); }, pausa: (q) => p.motor.pausa(q), salir: () => p.motor.cerrar() });

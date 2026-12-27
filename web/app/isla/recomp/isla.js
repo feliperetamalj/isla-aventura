@@ -47,6 +47,7 @@ export async function crearIsla({
   let D = D0(), fijo = { motivo: '' };
   trabajador.onmessage = ({ data }) => {
     if (data.sinGraficos) { sinGraficos(); return; }
+    if (data.progreso) { alEvento({ tipo: 'progreso', ...data.progreso }); return; }
     const t = diagnostico ? performance.now() : 0;
     if (data.grabacion) {   // plan B: el cuadro grabado se dibuja aquí, en la misma tarea en que se lee la captura
       reproductor.ejecutar(data.grabacion);

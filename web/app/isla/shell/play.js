@@ -26,6 +26,7 @@ import { graficosIsla, limitesIsla } from './graficos-isla.js';
 import { onGraficos, limitar } from '../../engine/graficos.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
+import { avanceDeCarga } from '../../kart/shell/partida.js';
 
 
 export function renderIslaPlay(app, params = {}) {
@@ -43,6 +44,8 @@ export function renderIslaPlay(app, params = {}) {
   const nuevoLienzo = () => h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
   let canvas = nuevoLienzo();
   const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: params.mg ? 'Entras directo al minijuego.' : 'Tira los dados y llega a la cima de la isla.' });
+  loading.querySelectorAll('.carga-dato').forEach((d) => { d.style.whiteSpace = 'normal'; d.nextElementSibling.style.flex = 'none'; });   // el aviso de la primera vez no cabe en una línea; el % no se parte
+  if (!params.enLinea?.reanudar) loading.progreso(0, 'Cargando…');   // la barra la mueve el motor ('progreso'), no lo que recuerda de la última vez; al reincorporarse no lo manda
   // la carga puede tardar (o no terminar con mala red): siempre hay cómo salir
   loading.append(h('button.btn.btn--small.btn--light', { type: 'button', 'data-isla-cancelar': '', style: { position: 'absolute', zIndex: 1, left: 'max(10px, env(safe-area-inset-left))', top: 'max(10px, env(safe-area-inset-top))' }, onclick: volver }, 'Cancelar'));
   let tapada = true;   // la pantalla de carga o la del error cubre el juego
@@ -226,6 +229,7 @@ export function renderIslaPlay(app, params = {}) {
       if (escena !== 'mr001') partidaNueva();
       entrada.fijarMinijuego(ev.mg ?? (+/^mg(\d{3})$/.exec(escena)?.[1] || null), rolesPorAsiento(ev.roles, orden) ?? 0, escena === 'inst');
     }
+    else if (ev.tipo === 'progreso') loading.progreso(...avanceDeCarga(ev));
     else if (ev.tipo === 'cargando') cargando.hidden = !(ev.pendientes > 0);
     else if (ev.tipo === 'error') fallo(new Error(ev.error ?? 'error del motor'));
     else if (ev.tipo === 'arranque') alArranque(ev.estado);

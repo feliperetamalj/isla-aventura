@@ -175,7 +175,10 @@ test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro esp
   const antes = { XMLHttpRequest: globalThis.XMLHttpRequest, fetch: globalThis.fetch }, enCurso = [], pedidas = [];
   t.after(() => Object.assign(globalThis, antes));
   globalThis.XMLHttpRequest = class { open(_, url) { assert.fail(`detuvo el juego por ${url}`); } };
-  globalThis.fetch = (url) => { pedidas.push(url.split('/').at(-1)); return new Promise((ok) => enCurso.push(() => ok({ ok: true, arrayBuffer: async () => new ArrayBuffer(32) }))); };
+  globalThis.fetch = (url, { method } = {}) => {
+    if (method === 'HEAD') return Promise.resolve({ ok: true, headers: new Headers({ 'content-length': '32' }) });   // el tamaño, para la barra
+    pedidas.push(url.split('/').at(-1)); return new Promise((ok) => enCurso.push(() => ok({ ok: true, arrayBuffer: async () => new ArrayBuffer(32) })));
+  };
   const llega = async (n) => { enCurso.splice(0, n).forEach((f) => f()); await new Promise((ok) => setTimeout(ok, 5)); };
   const discos = globalThis.discos = {}, T = 'files/rel/mr001.rel.lz', corridos = globalThis.corridos = [];
   globalThis.elegido = 0;
@@ -203,12 +206,14 @@ test('arranque guiado: se pide en orden antes de bajar el motor, cada cuadro esp
   assert.equal(pedidas.length, 6);
   globalThis.elegido = 101; await cuadro(); globalThis.elegido = 100; await cuadro();   // en el tablero, las listas de siempre
   assert.equal(pedidas.at(-1), 'nadie');
+  await llega(9);   // lo pedido queda en el módulo, que es el mismo para todas las pruebas
 });
 
 test('al entrar a un minijuego suelto se vuelve a pedir el código del menú para salir', async (t) => {
   const antes = globalThis.fetch, pedidas = [];
   t.after(() => { globalThis.fetch = antes; delete globalThis.retorno; });
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, { method } = {}) => {
+    if (method === 'HEAD') return { ok: false };
     pedidas.push(url.split('/').at(-1));
     return { ok: true, arrayBuffer: async () => Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0).buffer };
   };
@@ -221,4 +226,37 @@ test('al entrar a un minijuego suelto se vuelve a pedir el código del menú par
   assert.deepEqual(pedidas, ['menu.wasm', 'mg900.wasm']);
   globalThis.retorno('mg900');
   assert.deepEqual(pedidas, ['menu.wasm', 'mg900.wasm', 'menu.wasm']);
+});
+
+test('la escena no se avisa hasta tener todo lo que se pidió, y la barra cuenta los bytes de los archivos', async (t) => {
+  const antes = globalThis.fetch, LARGO = { 'wiiparty.js': 600, 'mg901.wasm': 1000, dato: 400 }, soltar = [];
+  t.after(() => { globalThis.fetch = antes; delete globalThis.memoria; });
+  globalThis.fetch = async (url, { method } = {}) => {
+    const n = LARGO[url.split('/').at(-1).split('?')[0]];
+    if (method === 'HEAD') return n ? { ok: true, headers: new Headers({ 'content-length': String(n) }) } : { ok: false };
+    let c; const r = new Response(new ReadableStream({ start: (x) => { c = x; } }));
+    c.enqueue(new Uint8Array(n / 2)); soltar.push(() => { c.enqueue(new Uint8Array(n / 2)); c.close(); });
+    return r;
+  };
+  const [N, O, R] = [0x80300000, 0x80300100, 0x80300200];
+  globalThis.memoria = {};
+  const base = motor(`_wp_arranque() {}, _wp_arranque_mg() {}, _wp_arranque_estado: () => 1, _wp_entrada() {}, _wp_audio_tasa: () => 32000, _wp_audio_leer: () => 0, _wp_cuadro() {}, _wp_leer: (d) => memoria[d] ?? 0,
+    FS: { mkdir() {}, stat() { throw 0; }, createLazyFile: () => ({ contents: { chunks: [], setDataGetter() {} }, stream_ops: {} }) }`) + '/';
+  respuestas.length = 0;
+  await globalThis.onmessage({ data: { id: 16, tipo: 'iniciar', base, disco: '', lista: { 'files/dato': 400 }, precargas: { mg901: ['files/dato'] }, rels: ['mg901'], arranque: { ...pedido, mg: 901 } } });
+  assert.equal(respuestas.at(-1).ok, true, respuestas.at(-1).error);
+  Object.assign(memoria, { 0x802f5d9c: N, 0x800030c8: R, [N]: O, [O + 12]: R, [N + 4]: 5 }, Object.fromEntries([...'mr001'].map((c, i) => [N + 5 + i, c.charCodeAt(0)])));
+  const espera = () => new Promise((ok) => setTimeout(ok, 120)), llego = () => respuestas.find((m) => m.id === 17);
+  const cuadro = globalThis.onmessage({ data: { id: 17, tipo: 'cuadro' } });
+  await espera(); soltar.shift()(); await espera();
+  assert.equal(llego(), undefined);   // falta un archivo: la página sigue tapada
+  const media = respuestas.at(-1).progreso;
+  assert.deepEqual([media.bytes, media.total], [600 + 400 + 500, 2000]);   // el motor, el dato entero y el código por la mitad
+  soltar.splice(0).forEach((f) => f()); await cuadro;
+  assert.ok(llego().eventos.some((e) => e.escena === 'mr001'));
+  const avisos = respuestas.flatMap((m) => m.progreso ?? []);
+  assert.equal(avisos.at(-1).bytes, 2000); assert.ok(avisos.at(-1).f >= 0.8);
+  const n = respuestas.length;
+  await globalThis.onmessage({ data: { id: 18, tipo: 'cuadro' } });
+  assert.equal(respuestas.length, n + 1);   // destapado: no avisa más
 });

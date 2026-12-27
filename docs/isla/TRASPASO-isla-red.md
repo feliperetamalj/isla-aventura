@@ -1,22 +1,24 @@
 # Traspaso · isla-red (en línea de Isla)
 
-isla-red sigue activa (Felipe, 25-12 15:01); esto queda como relevo por si se detiene. Detalle y números: `isla-red-BITACORA.md`. Cómo funciona: `EN-LINEA.md`.
+Cierre del 27-12, por orden de Felipe. Detalle y números: `isla-red-BITACORA.md`. Cómo funciona: `EN-LINEA.md`.
 
-## 1. Estado
-- **En main y publicado (v0.9.62):** la partida va al ritmo de la pantalla más lenta que llegue a 30 cuadros/s; las que van bajo eso piden el estado, como antes. También la hora del servidor manda sobre el reloj de cada pantalla (v0.9.53) y los toques cortos ya no se pierden.
-- **Publicado en la v0.9.63:** de lado, inclinar con teclado, mando o pantalla táctil iba al revés en los dos ejes (`input/gesto.js`). Afecta a 102, 104, 109, 302, 404, 407, 422, 433 y 445. El signo lo decidió el juego en mg433 y mg445, con imagen; esas corridas no se repitieron con el arreglo puesto.
-- **Sala de 3 contra el sitio (v0.9.62):** 4 minijuegos completos en las tres pantallas, 0 desvíos y 0 retrocesos (detalle en § 2).
-- **Sala de 2 contra el sitio, jugando:** verde en la v0.9.63, con dos minijuegos de botones y uno de puntero (mg304), 0 desvíos y 0 retrocesos. Con el motor v5.9 instalado (v0.9.65), uno de puntero (mg423) y uno de movimiento (mg439), 0 desvíos.
-- **Motor v5.9 nuevo, sala de 2 en el Asus:** jugando, 0 desvíos y 0 retrocesos con un minijuego completo (mg440); recarga y relevo por la CPU, 0 desvíos. Con el paquete anterior fueron 5 minijuegos.
-- **Modo Minijuegos** (`?minijuegos=1`), con el motor v5.10: entra directo a un minijuego, en local o en línea, y vuelve a la lista o a la sala. Se eligen los 57: `LISTOS` (`web/app/isla/input/tabla.js`) los tiene todos; sacar uno lo deja en «Pronto».
+## 1. Estado (cierre, 27-12)
+- **En línea:** la partida va al ritmo de la pantalla más lenta que llegue a 30 cuadros/s; el retardo se ajusta durante la carga; la carga tapada corre a toda velocidad con los mandos quietos. La marca de la sala (`net/version.js`, `REGLAS`) se sube solo si cambia qué entrada se aplica en cada cuadro.
+- **Modo Minijuegos:** entra directo a cualquiera de los 57, en local o en línea, y vuelve a la lista o a la sala.
+- **Pantalla de carga real:** la barra cuenta los MB de verdad y el juego se destapa con todo bajado y compilado (`recomp/avance.js`; bitácora, 27-12).
+- **Sonido al entrar a un minijuego:** con el cambio local de `estirado.js` y el motor v5.17 se pierden unos 34 ms por entrada en Chrome con tarjeta real.
 
 ## 2. Qué falta, en orden
-1. **Sala de 3 contra el sitio, falta un minijuego de puntero.** La del 25-12 14:28 sobre la v0.9.62 jugó 25 min: mg405, mg406, mg411 y mg436 terminaron y volvieron al tablero en las tres, con 0 desvíos y 0 retrocesos. El guion la da por roja porque además pide un minijuego de puntero y no salió ninguno (el quinto, mg301, quedó a medias). Para repetirla, otra semilla o más tiempo.
-   Fue a 22 cuadros/s con las tres pantallas en el mismo equipo, todas bajo el tope de 30: ahí el ritmo casi no actúa, así que esta sala no lo prueba.
-2. **El ritmo en un caso real 40/60**: dos pantallas en el Asus y nada más corriendo. Hasta ahora solo en la sala virtual.
-3. **Sala de 4.** En el Asus se puede hoy, con servidor propio. Contra el sitio falta la **cuarta cuenta de prueba**: hay tres, y la cuarta la pidió isla-opus.
-4. `E2E_MANDO=1` y el modo simulador de `scripts/e2e-isla-red-sala.mjs`: no los repetí después de los últimos cambios.
-5. Sin probar: un iPhone de verdad en línea, un mando real en línea, Safari con el segundo hilo en línea.
+1. **Compilar antes el código del minijuego.** Baja el sonido perdido de 34 a 14 ms por entrada, pero las entradas con algún corte solo de 10 a 8 de 16. Condición de isla-opus para subirlo: que el número de cortes no empeore con 16 + 16 entradas sobre el motor v5.17; falta también en gráficas integradas. Está en `~/isla-red56/compilar-antes/` (`tibio.js`, `calentar.js` con su prueba y el `trabajador.js` de entonces). Ese `trabajador.js` es anterior a la carga real: hay que pasar los cambios a mano, no copiarlo encima. En la primera visita queda lo del motor principal, que esto no compila.
+2. **Salas de 3 y de 4, a solas.** La de 3 del 27-12 dio 0 desvíos pero no sirve para los FPS (dos pestañas en el mismo Chrome). La de 4 no se ha corrido. Contra el sitio falta la cuarta cuenta de prueba.
+3. **Colchón de sonido en línea.** En línea no hay aviso de `fundido`, así que el arreglo de la entrada a un minijuego no actúa. Hay un candidato sin medir en `~/isla-red56/coljuego/`; rearmarlo sobre main.
+4. **Decisión pendiente: esperar a la pantalla lenta.** El servidor detiene la partida cuando una pantalla manda `il.falta` y la suelta con `il.listo`; hoy solo se usa si falta un archivo en pleno juego, no al cargar. La partida empieza 4 s después de `il.start` aunque una pantalla siga cargando, y esa se pone al día.
+5. **Caché de los archivos del disco.** Propuesta en `~/isla-red56/disco-cache.patch`, sin respuesta. Hoy la 2.ª visita pregunta por ~300 archivos y todos contestan 304.
+6. **Barra al reincorporarse a una sala:** sigue la de antes, por estimación.
+7. **Un desvío sin explicación** en `~/isla-red56/salas/v512j` (motor v5.12). No borrar esa carpeta.
+8. **Sin probar:** iPhone real en línea, mando real en línea (`E2E_MANDO=1`), Safari con el segundo hilo en línea, Bluetooth, el oído de una persona, `FIN_ESPERA_MS` en navegador, y 21 minijuegos que solo se han visto en Node. Falta la foto de `?fps=1` del celular de Felipe.
+9. **Pantalla de carga: `mg109` en la RTX con el equipo solo.** La única corrida se hizo con otra prueba de navegador al lado y la 2.ª visita salió más lenta (9,3 → 19,7 s). El tablero a solas da lo mismo que antes del cambio.
+10. **Pantalla de carga: sala de minijuego en línea.** La sala de tablero con la carga nueva dio 0 desvíos; falta una de minijuego suelto (`E2E_MINIJUEGO`) y mirar las imágenes en teléfono.
 
 ## 3. Cómo se corre una sala (en el Asus)
 `~/isla-red56/guiones/sala.sh` baja main, espera carga < 16 y un cupo, corre una sala y suelta el cupo. Toma `asus-isla` solo si `isla-cupo-turno` nombra a tu sesión; si no, `asus-pesado`. `SECO=1` arma todo y revisa el guion sin tomar cupo ni abrir navegadores. `GUION=<ruta>` usa otro archivo en lugar del guion de main; el lanzador se niega (rc 9) si se piden robots y el guion no los trae.
@@ -40,6 +42,7 @@ Modo Minijuegos (lista, preparación, partida local en las dos pantallas, sala y
 - Las cuentas de prueba las pone el lanzador del sitio; las claves no se imprimen ni se copian.
 - Pantallas: 1 Chrome con teclado y mouse, 2 WebKit iPhone con dedo, 3 Chrome con un celular emparejado, 4 otro WebKit. WebKit va con un tope de 4 GB.
 - Al terminar: `rc N` en el registro de arriba y todo lo demás en `~/isla-red56/salas/<nombre>/salida.log`. Una divergencia aparece como `il.desvio`. `python3 -I ~/isla-red56/guiones/lagrel.py <salida.log>` da la distancia entre pantallas (lee las dos primeras) y `saltos.py`, las puestas al día.
+- `ENCIMA_APP=<carpeta con isla/ y engine/>` pone una versión sin subir sobre la de main, `PARCHE=<guion.py>` recibe el árbol ya armado y `COMPARTE=1` no espera a que el equipo quede solo (sirve para desvíos, no para tiempos). `CHROME=$HOME/wsr/chrome-win.mjs` usa el Chrome de Windows con la tarjeta real.
 - El reloj del Asus corre 8 % rápido. Con servidor propio, el lanzador le da la hora verdadera (`guiones/lento.mjs`); sin eso la prueba no se parece al sitio.
 
 ## 4. Guardado y sin subir
@@ -52,6 +55,7 @@ Modo Minijuegos (lista, preparación, partida local en las dos pantallas, sala y
 - Un `Aborted()` en la segunda corrida de una comparación con las partidas naturales.
 - Capturas negras en mg411: probablemente fundidos, no lo comprobé.
 - Dibujar cuesta hasta 2 cuadros por paso en un teléfono lento.
+- Pantalla de carga en WebKit suelto con dibujo por software: la 1.ª visita a `mg109` se queda 16,9 s en 94 % (cuadros 304 a 306) y en 1 de 4 entradas la barra se vio recién a los 2,7 s. Falta mirarlo en un iPhone de verdad.
 
 ## 6. Lo aprendido que no se debe repetir
 - Una pantalla que no llega al ritmo de las demás entra en un ciclo: pide el estado, le llega viejo y vuelve a pedir. Bajo 30 cuadros/s sigue pasando; el arreglo de fondo es velocidad del motor, no red.

@@ -1,0 +1,39 @@
+Isla Aventura · wiiparty-recomp · GPL-3.0 (ver ../LICENSE).
+SPDX-License-Identifier: GPL-3.0-only
+
+Aplicar sobre 0035 y volver a compilar gx_render_common.cpp. Solo cambia el motor.
+
+Las texturas CMPR se arman por bloque de 4x4: antes cada píxel volvía a armar
+su bloque entero. Mismos píxeles, unas once veces menos trabajo al entrar a
+un minijuego, cuando llegan todas sus texturas en un cuadro.
+
+diff --git a/engine/src/gpu/gx_render_common.cpp b/engine/src/gpu/gx_render_common.cpp
+--- a/engine/src/gpu/gx_render_common.cpp
++++ b/engine/src/gpu/gx_render_common.cpp
+@@ -139,6 +139,12 @@
+             uint32_t* out = &pixels[static_cast<size_t>(by) * padded_width + bx];
+             const uint8_t* block = data;
+             data += bytes;
++            if (format == 14) {   // CMPR: cada bloque de 4x4 se arma una vez, no una vez por pixel
++                for (uint32_t sub = 0; sub < 4; sub++) {
++                    decode_cmpr_block(block + sub * 8, out + (sub / 2 * padded_width + sub % 2) * 4, padded_width);
++                }
++                continue;
++            }
+             for (uint32_t y = 0; y < layout.block_height; y++) {
+                 for (uint32_t x = 0; x < layout.block_width; x++) {
+                     uint32_t pixel = 0;
+@@ -185,13 +191,6 @@
+                     case 10:
+                         pixel = palette_entry(tlut, tlut_format, be16(block + (y * 4 + x) * 2) & 0x3FFF);
+                         break;
+-                    case 14: {
+-                        uint32_t sub = (y / 4) * 2 + (x / 4);
+-                        uint32_t local[16];
+-                        decode_cmpr_block(block + sub * 8, local, 4);
+-                        pixel = local[(y % 4) * 4 + (x % 4)];
+-                        break;
+-                    }
+                     default:
+                         break;
+                     }
