@@ -408,6 +408,18 @@ Sin perfilador, µs por salto según cuántas funciones cruza (microprueba, medi
 - En Chrome son ~20 µs por cuadro. **Descartado** apilar los saltos (seguir encima de la pila vieja y lanzar solo uno de cada 8): misma huella, sin ganancia en Node (0,3 % más lento por par, gana 8 de 16).
 - En WebKit apilar solo ahorra la parte fija, ~50 µs por cuadro: la pila se recorre igual al cerrar el cuadro.
 
+## Los segundos al entrar a instrucciones o a un minijuego (26-12, v5.15)
+
+En línea, el WebKit de Linux baja a 12–25 FPS unos 6 s al entrar. No es la espera al otro jugador ni, en el pico, cuadros rehechos:
+- **2 o 3 cuadros caros del juego** al armar la escena (mg441: 87, 56 y 47 ms la primera vez; 78, 28 y 12 al repetir): enlazar el módulo, LZ y disco.
+- **Código frío**: el hilo del juego va más caro los primeros 7 s (~1 s sumado en mg441, 0,15 s en instrucciones).
+- **Dibujo por software** de ese WebKit (60–120 ms por cuadro, 3 s el primero de instrucciones). Con una tarjeta real ese primer dibujo son 21 ms.
+
+Compilar antes el módulo del minijuego quita 4–12 ms de un cuadro de 50–80 y no se distingue del ruido: no se hizo.
+
+Partida local en WebKit con la precarga activa, sin dibujo (4958 cuadros, una pasada): 0 lecturas síncronas del disco (eran 120, ~310 ms); los dos cuadros
+peores bajan de ~150 y 122 ms a 73 y 68. Desde el tablero, 31 de 4636 cuadros pasan de 16 ms, casi todos al cambiar de escena.
+
 ## Red del disco
 El juego lee el disco con pedidos que lo detienen, uno tras otro. `precarga.json` (la hace `web/precarga.py`, va junto al disco y fuera de git) dice qué pedir antes.
 - **Por escena**: al cargar un REL, el trabajador pide en paralelo lo que esa carga suele leer. Cada trozo de un archivo grande lleva su dirección (`archivo?n`), porque Chrome atiende de a uno los pedidos a la misma.
