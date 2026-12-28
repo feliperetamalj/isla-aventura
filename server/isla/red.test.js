@@ -27,7 +27,7 @@ import { crearRng } from '../../web/app/tanques/sim/rng.js';
 // cada tantos cuadros, ms de más] }; pesa = ms de más que tarda en subir el estado; deriva = cuánto más rápido corre el reloj de las pantallas
 // que el del servidor (0,08 = 8 %); quietas = { pantalla: cada cuántos cuadros cambia su entrada };
 // dibuja = ms que cuesta mostrar cada paso; escena = 'tablero' o 'minijuego': lo que el simulador le dice a la red todo el rato
-export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, deriva = 0, quietas = {}, lentas = {}, trabas = {}, escena = null, tapados = 0, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
+export async function partidaVirtual({ mg = null, dibuja = 0, pesa = 0, n = 4, semilla = 1, ms = 40, jitter = 10, perdida = 0, desfase = 0, tirones = 0, corte = null, abandono = 0, pausa = null, carga = 0, desvio = 0, salto = null, congela = null, deriva = 0, quietas = {}, lentas = {}, trabas = {}, escena = null, tapados = 0, puente = [], rondas = 3, maxS = 240, opciones = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wsr-isla-red-'));
   const db = openDb(dir);
   const rng = crearRng(semilla), azar = (k) => rng.menorQue(k);
@@ -85,7 +85,7 @@ export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1,
   const [A] = pantallas;
   let sala = null;
   A.ws.on('il.state', (m) => { sala = m.sala; });
-  A.ws.send({ t: 'il.create', visibility: 'private' });
+  A.ws.send({ t: 'il.create', visibility: 'private', ...(mg ? { modo: 'minijuegos', mg } : {}) });
   await correr(t + 1000);
   for (const p of pantallas.slice(1)) { p.ws.send({ t: 'il.join', code: sala.code }); p.ws.send({ t: 'il.ready', ready: true }); }
   await correr(t + 1000);
@@ -165,6 +165,8 @@ export async function partidaVirtual({ dibuja = 0, pesa = 0, n = 4, semilla = 1,
 }
 
 const casos = [
+  { nombre: 'minijuego libre, 4 personas, corte y relevo por CPU', mg: 441, escena: 'minijuego', puente: [1], semilla: 17, corte: [6000, 2000], abandono: 12000 },
+  { nombre: 'minijuego libre en solitario, un corte sin otra pantalla para subir la foto', mg: 104, n: 1, escena: 'minijuego', semilla: 9, corte: [8000, 1500] },
   { nombre: 'red normal, 4 personas', semilla: 1 },
   { nombre: '100 ± 20 ms, pérdida, relojes ±600 ms, tirones y un corte de 3 s', semilla: 3, ms: 100, jitter: 20, perdida: 20, desfase: 600, tirones: 4, corte: [8000, 3000] },
   { nombre: '2 personas + 2 CPU, pausa de 5 s y cargas lentas', semilla: 5, n: 2, pausa: [6000, 5000], carga: 2500 },
@@ -252,7 +254,7 @@ for (const c of casos) {
 }
 
 // sala de n personas sobre el servidor real, con hub falso y reloj a mano (sin pantallas)
-function salaDe(n) {
+function salaDe(n, mg = null) {
   let t = 1_000_000;
   const handlers = new Map(), hooks = { close: [] }, fines = [];
   const enviados = [];
@@ -260,7 +262,7 @@ function salaDe(n) {
   const isla = createIslaSalas({ hub, db: { prepare: () => ({ get: () => null, all: () => [], run: () => ({ changes: 1 }) }) }, clock: () => t, tick: false, alTerminar: (sala, r) => fines.push(r) });
   const conns = Array.from({ length: n }, (_, i) => ({ userId: i + 1, ws: { open: true } })), [a, b] = conns;
   const m = (tipo, conn, msg = {}) => handlers.get(tipo)(conn, msg);
-  m('il.create', a, { visibility: 'private' });
+  m('il.create', a, { visibility: 'private', ...(mg ? { modo: 'minijuegos', mg } : {}) });
   const code = isla.roomOf(1);
   for (const c of conns.slice(1)) { m('il.join', c, { code }); m('il.ready', c); }
   m('il.start', a);
@@ -390,12 +392,96 @@ test('sala de minijuegos: el anfitrión elige, llega a todas en il.start y uno d
   for (const mg of [441.5, '441', 99, 201, 500]) assert.throws(() => s.m('il.mg', s.a, { mg }), undefined, `mg ${mg}`);
   assert.throws(() => s.m('il.mg', s.a, { mg: 499 }), { code: 'minijuego_pronto' });
   assert.throws(() => s.m('il.mg', s.b, { mg: 441 }), undefined, 'solo el anfitrión');
-  s.m('il.mg', s.a, { mg: 104 });
-  assert.throws(() => s.m('il.start', s.a), undefined, '1 contra 1 con tres personas');
+  assert.throws(() => s.m('il.mg', s.a, { mg: 104 }), { code: 'muchos_jugadores' });
   s.m('il.mg', s.a, { mg: 441 });
   s.m('il.start', s.a);
   assert.equal(s.enviados.findLast((x) => x.t === 'il.start').mg, 441);
   assert.throws(() => s.m('il.create', s.a, { modo: 'otro' }));
+});
+
+test('sala de minijuegos: al crear se valida la selección, unirse no la cambia y un duelo no ofrece un tercer lugar', () => {
+  const { m, a, b, conns, isla, enviados } = salaDe(3);
+  for (const c of conns) m('il.leave', c);
+  m('il.create', a, { visibility: 'public', modo: 'minijuegos', mg: 104 });
+  const code = isla.roomOf(1);
+  for (const dato of [{ modo: 'aventura', mg: 441 }, { modo: 'minijuegos', mg: '104' }, { modo: 'minijuegos', mg: 499 }]) {
+    assert.throws(() => m('il.create', a, dato));
+    assert.equal(isla.roomOf(1), code);
+  }
+  const ver = () => isla.list(3).find((s) => s.code === code);
+  assert.equal(ver().mg, 104);
+  assert.equal(ver().maxJugadores, 2);
+  assert.equal(ver().canPlay, true);
+  m('il.join', b, { code, mg: 441 });
+  assert.equal(isla.get(code).mg, 104);
+  assert.equal(ver().canPlay, false);
+  assert.throws(() => m('il.join', conns[2], { code }), { code: 'sala_llena' });
+  m('il.ready', b, { mg: 104 });
+  m('il.mg', a, { mg: 300 });
+  assert.equal(ver().canPlay, true);
+  assert.equal(ver().maxJugadores, 4);
+  m('il.ready', b, { mg: 104 });
+  assert.throws(() => m('il.start', a), { code: 'no_listos' }, 'no vale el listo atrasado del duelo');
+  m('il.ready', b, { mg: 300 });
+  m('il.start', a);
+  assert.equal(enviados.findLast((x) => x.t === 'il.start').mg, 300);
+});
+
+for (const [mg, n] of [[104, 1], [104, 2], [300, 3], [441, 4]]) {
+  test(`minijuego ${mg} con ${n} ${n === 1 ? 'persona' : 'personas'}: CPU de relleno y reconexión al mismo juego`, () => {
+    const { m, a, sala, isla, enviados, cortar } = salaDe(n, mg);
+    const { code, start } = sala;
+    assert.equal(start.humanos, n);
+    assert.deepEqual(start.asientos.map((s) => !!s.cpu), [0, 1, 2, 3].map((i) => i >= n));
+    cortar(a);
+    const otra = { userId: a.userId, ws: { open: true } };
+    m('il.list', otra);
+    const { mia } = enviados.at(-1);
+    assert.equal(mia.mg, mg);
+    assert.equal(mia.code, code);
+    assert.equal(mia.seed, start.seed);
+    assert.deepEqual(mia.asientos, start.asientos);
+    m('il.snap', otra, { partida: mia.partida });
+    assert.equal(enviados.at(-1).t, n === 1 ? 'il.snap' : 'il.sube');
+    assert.equal(isla.sala(code).cpu.size, 0);
+  });
+}
+
+test('minijuegos: si el anfitrión se corta justo al final, la siguiente partida no espera su listo', () => {
+  const { a, b, m, sala, ir, cortar, isla } = salaDe(2, 104);
+  ir(100);
+  m('il.fin', b, { partida: sala.partida, f: 59, r: { puesto: [1, 2, null, null] } });
+  cortar(a);
+  assert.equal(sala.status, 'lobby');
+  assert.equal(isla.roomOf(a.userId), null);
+  assert.equal(sala.hostId, b.userId);
+  m('il.start', b);
+  assert.equal(sala.humanos, 1);
+  assert.equal(sala.start.mg, 104);
+});
+
+test('minijuegos: se conserva la sala durante el corte y se libera el puesto a los 60 segundos', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { a, b, m, isla, enviados, cortar } = salaDe(2);
+  m('il.leave', b); m('il.leave', a);
+  m('il.create', a, { modo: 'minijuegos', mg: 104 });
+  const code = isla.roomOf(a.userId);
+  cortar(a);
+  t.mock.timers.tick(RECONEXION_MS - 1);
+  const nueva = { userId: a.userId, ws: { open: true } };
+  m('il.list', nueva);
+  assert.equal(enviados.at(-1).espera, code);
+  m('il.join', nueva, { code });
+  assert.equal(isla.get(code).mg, 104);
+  m('il.join', b, { code });
+  m('il.ready', b, { mg: 104 });
+  cortar(b);
+  assert.equal(isla.get(code).players[1].reconectando, true);
+  assert.throws(() => m('il.start', nueva), { code: 'no_listos' });
+  t.mock.timers.tick(RECONEXION_MS);
+  assert.equal(isla.get(code).players.length, 1);
+  m('il.start', nueva);
+  assert.equal(isla.sala(code).start.humanos, 1);
 });
 
 test('el mismo motor: entra solo quien trae la marca de la sala, y va en il.start para quien vuelve', () => {

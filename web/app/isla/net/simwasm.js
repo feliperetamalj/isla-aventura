@@ -83,7 +83,7 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
   let perdio = false;
   // arranque directo (ESTADO-WASM § 4): 0 sin pedido, 1 esperando, 2 hecho, 3–5 siguió el título. Quien lo pidió no suena hasta el tablero
   const arranque = () => M._wp_arranque_estado?.() ?? 0;
-  let tapado = arranque() === 1;   // quien se reincorpora con un estado exportado parte en 0 y no se tapa
+  let tapado = arranque() === 1;
   // relevo pendiente en un corte seguro: una escritura por asiento (por wr8: entra al registro de páginas del rollback)
   function relevar() {
     if (!pendientes || M._wp_leer(VETO, 2) & 2) return;
@@ -169,6 +169,8 @@ export function simWasm(M, { audio = () => [], copias: leer = () => leerCopias(M
       resultado = largo ? JSON.parse(new TextDecoder().decode(b.subarray(16, cab))) : null;
       const pasar = (datos, fn) => { const ptr = M._malloc(datos.length); M.HEAPU8.set(datos, ptr); M[fn](ptr, datos.length); M._free(ptr); };
       pasar(b.subarray(cab), '_wp_importar');
+      // La foto de otra pantalla ya pasó la carga. Solo f=0 reconstruye el arranque desde el principio.
+      if (f > 0) tapado = false;
       if (deCopias && M._wp_copias_importar) pasar(todo.subarray(fin - deCopias, fin), '_wp_copias_importar');
     },
     cpu(s) { pendientes |= 1 << s; tomados |= 1 << s; },

@@ -39,13 +39,13 @@ conJuego(true);
 const { renderIslaPlay } = await import('./play.js');
 const { desempaquetar } = await import('../input/muestra.js'), { BIT } = await import('../input/entrada.js');
 
-function abrir({ enLinea = true, control = 'teclado', mg, jugadores } = {}) {
+function abrir({ enLinea = true, control = 'teclado', mg, jugadores, reanudar = false } = {}) {
   trabajadores = [];
   const enviados = [], oyentes = {}, idas = [];
   const app = { user: { username: 'a' }, api: { islaGuardado: async () => ({ rev: 0, datos: null }) }, go: (...a) => idas.push(a), toast() {}, pairing: null,
     ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
   const asientos = jugadores ?? [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
-  const vista = renderIslaPlay(app, { asientos, mg, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
+  const vista = renderIslaPlay(app, { asientos, mg, ...(enLinea ? { enLinea: { reanudar, start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
   return { vista, idas, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
 }
 const hasta = async (f) => { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), 'no llegó'); };
@@ -195,4 +195,13 @@ test('un duelo local guarda solo la marca de quienes jugaron, en su canal y por 
     assert.match(marcas[1][0], /u:a/);
     assert.deepEqual(marcas.map(([, v]) => v.mejor), [1, 2]);
   } finally { p.vista.destroy(); almacen.setItem = anterior; }
+});
+
+test('al volver a una sala sin instantánea se puede reconstruir el minijuego desde el inicio', async () => {
+  conJuego(true);
+  const p = abrir({ mg: 441, reanudar: true });
+  try {
+    await jugando(p);
+    assert.ok(trabajadores.some((t) => t.pedidos.some((d) => d.arranque?.mg === 441)));
+  } finally { p.vista.destroy(); }
 });

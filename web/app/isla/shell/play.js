@@ -354,8 +354,8 @@ export function renderIslaPlay(app, params = {}) {
       const guardado = enLinea ? null : await cuenta.cargar();   // si no se puede leer, lanza: error con Volver (no se juega con una cuenta «nueva»)   // en línea todas las pantallas parten del mismo perfil canónico: sin el guardado de cada cuenta (desincronizaría)
       const miis = baseMiis(asientos);
       // En línea (isla-astra 13:16): las cuatro pantallas piden lo MISMO (personas primero y los mismos Mii por il.start, nivel común, máximo base, alta sobre la NAND
-      // canónica vacía de la sala: sin guardado de cuenta). Una pantalla que se reincorpora con un estado exportado ya trae el arranque hecho: no se pide.
-      const arranque = enLinea?.reanudar ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null,
+      // canónica vacía de la sala: sin guardado de cuenta). En un minijuego puede no haber instantánea al volver. Si toca repetir desde el cuadro cero, hace falta el mismo arranque.
+      const arranque = enLinea?.reanudar && !params.mg ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null,
         mg: params.mg, solo: enLinea ? (enLinea.start?.seed ?? 0) % (enLinea.start?.humanos || 1) : 0 });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
       const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, graficos: graficosIsla(), senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
@@ -370,7 +370,7 @@ export function renderIslaPlay(app, params = {}) {
       conectarControles();
       if (!simulado) limitar(limitesIsla(isla.calidadCompleta));
       caja(); enviarUi();
-      if (arranque && motor.isla.arranque) esperar(60000, () => alArranque(5));   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
+      if (arranque && motor.isla.arranque && !enLinea?.reanudar) esperar(60000, () => alArranque(5));   // el juego no contestó: se avisa y se vuelve (nunca el menú de Wii Party)
       else quitarCarga();
       isla.diag?.(); ultimoFps = performance.now(); reloj.arrancar(ultimoFps); raf = requestAnimationFrame(tick);
     } catch (err) {

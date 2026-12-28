@@ -60,9 +60,12 @@ test('exportar/importar conserva el resultado', async () => {
     return { HEAPU8, _malloc: () => 128, _free() {}, _wp_entrada() {}, _wp_escribir8() {}, _wp_cuadro() {}, _wp_leer: leer, _wp_guardar: () => 0, _wp_restaurar() {}, _wp_olvidar_antes() {},
       _wp_exportar: () => { HEAPU8.set([7, 8, 9], 64); return 3; }, _wp_exportado: () => 64, _wp_importar(p, n) { this.importado = [...HEAPU8.subarray(p, p + n)]; } };
   };
-  const origen = simWasm(M()), Mr = M(), destino = simWasm({ ...Mr, _wp_leer: () => 0 });
+  const origen = simWasm(M()), Mr = M(), destino = simWasm({ ...Mr, _wp_leer: () => 0, _wp_arranque_estado: () => 1 });
+  destino.importar(origen.exportar());
+  assert.equal(destino.tapado(), true, 'sin foto avanzada todavía se espera el arranque');
   origen.cuadro([null, null, null, null]);
   destino.importar(origen.exportar());
+  assert.equal(destino.tapado(), false, 'al volver a mitad de partida ya no se silencia el juego');
   assert.deepEqual(destino.fin(), { orden: [2, 0, 1, 3], puesto: [2, 2, 1, 4], distancia: [28, 28, 0, 33] });
   assert.equal(destino.cuadroActual, 1);
 });
