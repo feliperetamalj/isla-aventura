@@ -42,7 +42,7 @@ export function renderIslaPlay(app, params = {}) {
 
   // modo Minijuegos (params.mg): se entra directo a ese minijuego y al salir se vuelve a elegir otro
   const enLinea = params.enLinea ?? null;
-  const volver = () => (!params.mg ? app.go('isla') : enLinea ? app.go('islaOnline', { modo: 'minijuegos' }) : app.go('islaMinijuegos'));
+  const volver = () => (!params.mg ? app.go('isla') : enLinea ? app.go('islaOnline', { modo: 'minijuegos' }) : app.backTo('islaMinijuegos'));
   const nuevoLienzo = () => h('canvas', { 'data-isla-canvas': '', width: 1280, height: 720, style: { position: 'absolute', display: 'block', touchAction: 'none', background: '#000' } });
   let canvas = nuevoLienzo();
   const loading = pantallaCarga({ juego: 'isla', titulo: 'Preparando Isla Aventura…', texto: params.mg ? 'Entras directo al minijuego.' : 'Tira los dados y llega a la cima de la isla.' });

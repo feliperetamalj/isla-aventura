@@ -42,7 +42,7 @@ const { desempaquetar } = await import('../input/muestra.js'), { BIT } = await i
 function abrir({ enLinea = true, control = 'teclado', mg, jugadores, reanudar = false } = {}) {
   trabajadores = [];
   const enviados = [], oyentes = {}, idas = [];
-  const app = { user: { username: 'a' }, api: { islaGuardado: async () => ({ rev: 0, datos: null }) }, go: (...a) => idas.push(a), toast() {}, pairing: null,
+  const app = { user: { username: 'a' }, api: { islaGuardado: async () => ({ rev: 0, datos: null }) }, go: (...a) => idas.push(a), backTo: (nombre) => idas.push([nombre, 'anterior']), toast() {}, pairing: null,
     ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
   const asientos = jugadores ?? [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
   const vista = renderIslaPlay(app, { asientos, mg, ...(enLinea ? { enLinea: { reanudar, start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
@@ -125,7 +125,7 @@ for (const [mg, llegada, destino] of [[441, 'inst', 'islaMinijuegos'], [undefine
   await escena('menu');
   assert.deepEqual(p.idas, [], 'antes de llegar es el paso por el menú');
   await escena(llegada); await escena('menu');
-  assert.deepEqual(p.idas.map((x) => x[0]), [destino]);
+  assert.deepEqual(p.idas, [mg ? [destino, 'anterior'] : [destino]]);
   p.vista.destroy();
 });
 

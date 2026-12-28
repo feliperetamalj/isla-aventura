@@ -1,7 +1,7 @@
 // Isla Aventura · preparación de la partida local (1 a 4 personas), con el molde de Tanques BR y Fútbol (tanques/shell/brLocal.js,
 // fifa/shell/preparar.js): cuatro asientos, cada uno con su persona (cuenta o Mii invitado), su control (QR del celular, Wii Remote, Joy-Con,
 // mando PS/Xbox, teclado y mouse, pantalla táctil) y «Cambiar de puesto». Un asiento sin control es la CPU del propio juego, con el nivel que se
-// elige aquí (arranque directo: el menú del juego no se ve). Sale a `islaPlay` con { asientos: [{ humano, control, mii, nombre, slot } × 4], nivel } (asientos.js, arranque.js).
+// elige aquí. Entrega { asientos, nivel } al selector de Minijuegos o directamente al tablero.
 import { h } from '../../shell/dom.js';
 import { I } from '../../shell/icons.js';
 import { topbar, toast } from '../../shell/chrome.js';
@@ -12,13 +12,12 @@ import { etiquetaJugador } from '../../shell/opciones.js';
 import { getPairing } from '../../shell/pairing.js';
 import { mandoPuesto, identificarAlApretar, vibrarPuesto } from '../../fifa/shell/mandoPuesto.js';
 import { controlEn, fuentesDe, normalizarAsientos, intercambiar } from '../../fifa/shell/puestos.js';
-import { ASIENTOS, armarAsientos, validarAsientos, resumenAsientos, repartoLocal } from './asientos.js';
-import { TIPOS } from './selector-minijuego.js';
+import { ASIENTOS, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
 import { NIVELES, NIVEL_POR_OMISION, NIVEL_BASE, nivelMaximo } from './arranque.js';
 import { montarCalibracion } from './calibrar.js';
 
 const CLAVE = 'wsr.isla.prep';
-const leer = () => { try { return JSON.parse(sessionStorage.getItem(CLAVE)) ?? {}; } catch { return {}; } };
+const leer = (clave) => { try { return JSON.parse(sessionStorage.getItem(clave)) ?? {}; } catch { return {}; } };
 
 const CSS = `
 .ip{width:min(1240px,100%);margin:0 auto;display:grid;gap:var(--s5);align-items:start;padding-bottom:var(--s4)}
@@ -58,10 +57,12 @@ const CSS = `
 @media (max-width:560px),(max-height:500px){.ip-accion{grid-template-columns:1fr;padding:var(--s3)}.ip-resumen{display:none}.ip-jugar{width:100%;min-height:52px}}
 @media (max-height:500px){.ip-principal>.ip-bloque{display:none}}   /* celular acostado: la explicación ya está en cada tarjeta */
 @media (max-width:560px){.ip-bloque,.ip-tarjeta{padding:var(--s4)}.ip-tarjeta{padding-top:calc(var(--s4) + 4px)}}
-.ip-minis .ip-ficha{display:flex;align-items:center;gap:var(--s4);padding:var(--s3);background:linear-gradient(120deg,var(--sky-100),var(--paper))}
-.ip-ficha img{width:clamp(84px,18vw,156px);aspect-ratio:16/9;object-fit:fill;border-radius:var(--r-s);box-shadow:var(--sh-1)}
-.ip-ficha strong{font-size:.88rem;color:var(--sky-700)}
-.ip-ficha h2{margin:.12em 0;line-height:1.2;overflow-wrap:anywhere}
+.ip-minis .ip-cantidad{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);flex-wrap:wrap;padding:var(--s4)}
+.ip-cantidad h2{margin:0}
+.ip-cantidad>div{display:grid;grid-template-columns:repeat(4,minmax(44px,1fr));gap:var(--s1);flex:1;max-width:340px}
+.ip-cantidad button{padding:0;min-height:48px;font-size:1.15rem}
+.ip-cantidad [aria-pressed=true]{background:var(--sky-700);color:var(--paper);box-shadow:inset 0 -3px 0 rgba(0,0,0,.16)}
+.ip-minis .ip-jugadores{grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr))}
 .ip-minis .ip-tarjeta{gap:var(--s3);padding:var(--s4);padding-top:var(--s5)}
 .ip-minis .ip-tarjeta-cabeza{flex-wrap:wrap}
 .ip-minis .ip-estado{padding:4px 10px;background:var(--paper-2);border-radius:var(--r-pill)}
@@ -76,54 +77,66 @@ const CSS = `
 .ip-control[open] summary{margin-bottom:var(--s3)}
 .ip-control[open] summary span:last-child{transform:rotate(90deg)}
 .ip-minis .ip-jugar{min-height:52px}
-@media(max-width:560px){.ip-minis .ip-ficha{gap:var(--s2)}.ip-ficha h2{font-size:1.05rem}.ip-minis .ip-resumen{display:block;text-align:center}}
-@media(max-height:500px){.ip-minis .ip-ficha{padding:var(--s2)}.ip-ficha img{width:84px}}
+@media(max-width:560px){.ip-minis .ip-cantidad{display:grid;justify-content:stretch;gap:var(--s2)}.ip-cantidad>div{max-width:none}.ip-minis .ip-resumen{display:block;text-align:center}}
+@media(max-height:500px){.ip-minis .ip-cantidad{padding:var(--s2) var(--s3)}}
+@media(min-width:1080px){.ip-minis:has(.ip-tarjeta:only-child){max-width:920px}}
+@media(min-width:1080px){
+  .ip-minis:has([data-jugador="3"]){grid-template-columns:minmax(0,1fr);width:min(1400px,100%);gap:var(--s3)}
+  .ip-minis:has([data-jugador="3"]) .ip-jugadores{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s3)}
+  .ip-minis:has([data-jugador="3"]) .ip-tarjeta{padding:var(--s4) var(--s3);gap:var(--s2)}
+  .ip-minis:has([data-jugador="3"]) .ip-lado{position:static;display:flex;justify-content:center;align-items:center}
+  .ip-minis:has([data-jugador="3"]) .ip-accion{width:360px}
+}
 `;
-const REPARTO = { '1c3': 'La primera persona juega en solitario. Usen «Cambiar de puesto» para elegir quién.', '1c1': 'Juegan hasta dos personas. Si juegas a solas, te enfrentas a la CPU.', 4: 'Juegan hasta cuatro personas. La CPU ocupa los puestos libres.' };
 const CONTROL = { teclado: 'Teclado y mouse', tactil: 'Pantalla táctil', wiimote: 'Wii Remote', gamepad: 'Mando', celular: 'Celular' };
 const TONOS = ['#0a6fa8', '#c8432f', '#1f7a3a', '#9a5b00'];   // los de J1–J4 de shell/opciones.js COLOR_JUGADOR
 
 export function renderIslaPreparar(app, params = {}) {
-  const mg = Number.isInteger(params.mg) ? { mg: params.mg, tipo: params.tipo } : {};   // modo Minijuegos (minijuegos.js): entra directo a ese minijuego
+  const minis = params.modo === 'minijuegos';
+  const clave = minis ? CLAVE + '.minijuegos' : CLAVE;
   sound.bgm('menu');
   if (!document.getElementById('isla-prep-css')) document.head.append(h('style', { id: 'isla-prep-css' }, CSS));
   const tactil = matchMedia('(pointer: coarse)').matches;
   const P = getPairing(app);
   const enPuesto = (n) => controlEn(n, fuentesDe(app));
-  const g = leer();
-  let asientos = Array.isArray(g.asientos) ? g.asientos : null, teclado = Number.isInteger(g.teclado) ? g.teclado : null;
+  const g = leer(clave);
+  let cantidad = minis ? ([1, 2, 3, 4].includes(g.cantidad) ? g.cantidad : 1) : ASIENTOS;
+  let asientos = Array.isArray(g.asientos) ? g.asientos : null;
+  let teclado = Number.isInteger(g.teclado) && g.teclado >= 1 && g.teclado <= cantidad ? g.teclado : null;
+  if (minis && g.teclado === undefined && !tactil && !enPuesto(1)) teclado = 1;
   let nivel = Number.isInteger(g.nivel) ? g.nivel : NIVEL_POR_OMISION, maximo = NIVEL_BASE;   // nivel de la CPU; maximo = hasta dónde la cuenta lo tiene desbloqueado
   let eligiendo = null, filas = [], mandos = [], tarjetas = [], cambios = [], estados = [], cpus = [];
   const sillas = () => normalizarAsientos(asientos, ASIENTOS);
-  const guardar = () => { try { sessionStorage.setItem(CLAVE, JSON.stringify({ asientos: sillas(), teclado, nivel })); } catch { /* modo privado */ } };
+  const guardar = () => { try { sessionStorage.setItem(clave, JSON.stringify({ asientos: sillas(), teclado, nivel, ...(minis ? { cantidad } : {}) })); } catch { /* modo privado */ } };
   const u = () => app.user ?? {};
   const persona = (slot) => (slot === 1 ? { tipo: 'propio', nombre: u().name || u().username || 'Jugador 1', mii: u().mii ?? null, username: u().username ?? null } : jugadorLocal(app, slot));
-  const armar = () => armarAsientos({ sillas: sillas(), enPuesto, teclado, tactil, persona, minijuego: !!mg.mg });
+  const armar = () => armarAsientos({ sillas: sillas(), enPuesto, teclado, tactil, persona, minijuego: minis, cantidad });
 
   // ---------- Una tarjeta por asiento: la persona y el control de su puesto
   const lista = h('div.ip-jugadores');
   function construir() {
     filas.forEach((f) => f.destroy());
     mandos.forEach((m) => m.destroy());
-    const s = sillas();
+    tarjetas = [];   // al pedir un QR, pairing puede avisar antes de que termine el cambio
+    const s = sillas().slice(0, cantidad);
     filas = s.map((slot) => filaJugador(app, slot, { deporte: 'isla' }));
     mandos = s.map((slot, i) => mandoPuesto(app, slot, { detectado: () => enPuesto(slot),
       control: () => (!enPuesto(slot) && armar()[i].control) || null,
       tecladoLibre: () => teclado == null || teclado === i + 1,
       alTeclado: (on) => {
         sound.play(on ? 'decide' : 'cursor'); teclado = on ? i + 1 : null; guardar(); pintar();
-        if (mg.mg) (tarjetas[i].hidden ? boton : tarjetas[i].querySelector(on ? 'summary' : '[data-teclado]')).focus();
+        if (minis) tarjetas[i].querySelector(on ? 'summary' : '[data-teclado]').focus();
       },
       jugadorDe: (sl) => s.indexOf(sl) + 1 || sl,
       juego: null }));   // el celular monta el Wii Remote de siempre; el control propio de Isla es de isla-ctrl (remote.ui data.juego)
     estados = s.map(() => h('span.ip-estado', { 'aria-live': 'polite' }));
-    cpus = s.map(() => h('p.ip-nota.ip-cpu', mg.mg ? 'Conecta un control para ocupar este puesto.' : 'Sin control: lo juega la CPU del juego. Conecta un control para sentarte aquí.'));
+    cpus = s.map(() => h('p.ip-nota.ip-cpu', minis ? 'Conecta un mando o usa un celular.' : 'Sin control: lo juega la CPU del juego. Conecta un control para sentarte aquí.'));
     cambios = s.map((_, i) => h('button.btn.btn--light.btn--small.ip-cambiar', { type: 'button', 'data-cambiar': String(i + 1), onclick: () => alCambiar(i + 1) }));
     tarjetas = s.map((slot, i) => {
       const mando = mandos[i].el;
-      // El teclado queda a mano sin desplegar los cuatro QR de la pantalla.
-      const tecladoOn = mg.mg ? mando.querySelector('[data-teclado]') : null;
-      const control = mg.mg ? h('details.ip-control', h('summary', { tabindex: '0' },
+      // El teclado queda a mano sin desplegar los QR.
+      const tecladoOn = minis ? mando.querySelector('[data-teclado]') : null;
+      const control = minis ? h('details.ip-control', h('summary', { tabindex: '0' },
         h('span', { svg: I.gamepad, 'aria-hidden': 'true' }), h('span.ip-control-nombre'), h('span', { svg: I.next, 'aria-hidden': 'true' })), mando) : mando;
       const t = h('section.panel.fp-tarjeta.ip-tarjeta', { 'data-jugador': i + 1, 'data-slot': slot, 'aria-label': `Jugador ${i + 1}` },
         h('div.ip-tarjeta-cabeza', etiquetaJugador(i + 1), h('h3', `Jugador ${i + 1}`), estados[i]), filas[i].el, cpus[i], tecladoOn, control, cambios[i]);
@@ -150,64 +163,82 @@ export function renderIslaPreparar(app, params = {}) {
     clearTimeout(t.__ident); t.__ident = setTimeout(() => t.removeAttribute('data-ident'), 900);
   }
 
+  const cantidades = minis && [1, 2, 3, 4].map((n) => h('button.btn.btn--light', {
+    type: 'button', 'data-isla-cantidad': n, 'aria-label': n === 1 ? '1 jugador' : n + ' jugadores',
+    onclick: () => {
+      if (n === cantidad) return;
+      sound.play('decide');
+      if (n < cantidad) {
+        // Tras intercambiar puestos, la cuenta y la pantalla táctil (puesto 1) siguen disponibles.
+        const puesto = sillas()[teclado - 1];
+        asientos = normalizarAsientos(asientos, n);
+        teclado = asientos.indexOf(puesto) + 1 || null;
+      }
+      cantidad = n;
+      eligiendo = null;
+      guardar(); construir(); pintar();
+    },
+  }, n));
+
   // «Nivel de habilidad de los rivales»: el juego lo pregunta en su menú, que el arranque directo se salta (arranque.js). Solo si queda alguna CPU.
   const botonesNivel = NIVELES.map((n, i) => h('button.btn.btn--light.btn--small', { type: 'button', 'data-nivel': String(i), onclick: () => { nivel = i; sound.play('decide'); guardar(); pintar(); } }, n));
-  const nivelEl = h('div.panel.ip-nivel', { 'data-isla-nivel': '' }, h('h3', mg.mg ? 'Nivel de la CPU' : 'Nivel de los rivales'), h('div.ip-niveles', { role: 'group', 'aria-label': 'Nivel de habilidad de los rivales' }, ...botonesNivel));
+  const nivelEl = h('div.panel.ip-nivel', { 'data-isla-nivel': '' }, h('h3', minis ? 'Nivel de la CPU' : 'Nivel de los rivales'), h('div.ip-niveles', { role: 'group', 'aria-label': 'Nivel de habilidad de los rivales' }, ...botonesNivel));
   const resumen = h('p.ip-resumen', { 'aria-live': 'polite', 'data-isla-resumen': '' });
   function pintar() {
-    // un control que llega al asiento del teclado lo desplaza (el teclado no se suma solo ni pisa a un control)
+    // El teclado nunca desplaza un control conectado.
     if (teclado != null && enPuesto(sillas()[teclado - 1])) { teclado = null; guardar(); }
-    const a = armar(), { activos } = repartoLocal(a, mg.tipo);
-    a.forEach((x, i) => {
-      const t = tarjetas[i];
-      const canal = activos.indexOf(i);
-      t.hidden = canal < 0 && !x.humano;
-      t.dataset.asiento = canal < 0 ? 'espectador' : x.humano ? 'persona' : 'cpu';
+    const a = armar();
+    tarjetas.forEach((t, i) => {
+      const x = a[i];
+      t.dataset.asiento = x.humano ? 'persona' : 'cpu';
       let estado = x.humano ? 'Una persona' : 'CPU del juego';
-      if (mg.mg) {
+      if (minis) {
         const etiqueta = t.querySelector('.ip-control-nombre'), nombre = CONTROL[x.control] ?? 'Conectar control';
         if (etiqueta.textContent !== nombre) etiqueta.textContent = nombre;
-        estado = canal < 0 ? 'Mira el duelo' : x.humano ? 'Listo' : 'CPU';
-        if (mg.tipo === '1c3') estado += canal === 0 ? ' · En solitario' : ' · Trío';
+        estado = x.humano ? 'Listo' : 'Falta control';
       }
       if (estados[i].textContent !== estado) estados[i].textContent = estado;
-      filas[i].el.hidden = !x.humano;
+      filas[i].el.hidden = !minis && !x.humano;
       cpus[i].hidden = x.humano;
-      cambios[i].hidden = false;
+      cambios[i].hidden = cantidad === 1;
       const txt = eligiendo == null ? 'Cambiar de puesto' : eligiendo === i + 1 ? 'Cancelar el cambio' : `Cambiar con el Jugador ${eligiendo}`;
       if (cambios[i].textContent !== txt) cambios[i].textContent = txt;
       cambios[i].setAttribute('aria-pressed', String(eligiendo === i + 1));
       t.toggleAttribute('data-eligiendo', eligiendo === i + 1);
       mandos[i].pintar();
     });
-    const texto = mg.mg && validarAsientos(a) ? 'Elige un control para empezar.' : resumenAsientos(activos.map((i) => a[i]));
+    const error = minis && validarAsientos(a, cantidad);
+    const texto = error || resumenAsientos(a);
     if (resumen.textContent !== texto) resumen.textContent = texto;
-    nivelEl.hidden = activos.every((i) => a[i].humano);
+    if (minis) {
+      boton.disabled = !!error;
+      cantidades.forEach((b, i) => b.setAttribute('aria-pressed', String(i + 1 === cantidad)));
+    }
+    nivelEl.hidden = minis ? cantidad === ASIENTOS : a.every((x) => x.humano);
     if (nivel > maximo) nivel = maximo;
     botonesNivel.forEach((b, i) => { b.disabled = i > maximo; b.setAttribute('aria-pressed', String(i === nivel)); b.title = i > maximo ? 'Se abre jugando' : ''; });
   }
 
   function jugar() {
-    const { partida: a } = repartoLocal(armar(), mg.tipo), error = validarAsientos(a);
+    const a = armar(), error = validarAsientos(a, minis ? cantidad : null);
     if (error) {
       toast(error);
       return tarjetas[0]?.querySelector('[data-teclado]:not([hidden])')?.focus({ preventScroll: false });
     }
     sound.play('decide');
-    app.go('islaPlay', { asientos: a, nivel, ...mg });
+    app.go(minis ? 'islaMinijuegos' : 'islaPlay', { asientos: a, nivel });
   }
-  const boton = h('button.btn.ip-jugar', { type: 'button', 'data-isla-jugar': '', onclick: jugar }, h('span', { svg: I.play, 'aria-hidden': 'true' }), 'Jugar');
+  const boton = h('button.btn.ip-jugar', { type: 'button', 'data-isla-jugar': '', onclick: jugar }, h('span', { svg: minis ? I.next : I.play, 'aria-hidden': 'true' }), minis ? 'Elegir minijuego' : 'Jugar');
 
-  const el = h('main.screen.wii-bg', { 'data-isla': 'preparar' }, topbar(app, { title: mg.mg ? 'Minijuegos · Local' : 'Isla Aventura · Local', iconSvg: I.users }),
-    h('div.ip', { class: mg.mg ? 'ip-minis' : null },
+  const el = h('main.screen.wii-bg', { 'data-isla': 'preparar' }, topbar(app, { title: minis ? 'Minijuegos · Local' : 'Isla Aventura · Local', iconSvg: I.users }),
+    h('div.ip', { class: minis ? 'ip-minis' : null },
       h('div.ip-principal',
-        mg.mg ? h('section.panel.ip-bloque.ip-ficha',
-          h('img', { src: `/assets/isla/previas/mg${mg.mg}.webp`, alt: '', onerror: (e) => e.target.remove() }),
-          h('div', h('strong', TIPOS[mg.tipo]), h('h2', params.nombre || 'Minijuego'), h('p.ip-nota', { 'data-isla-reparto': '' }, REPARTO[mg.tipo]))) :
+        minis ? h('section.panel.ip-bloque.ip-cantidad', h('h2', '¿Cuántos juegan?'),
+          h('div', { role: 'group', 'aria-label': 'Número de jugadores' }, cantidades)) :
           h('section.panel.ip-bloque', { 'aria-label': 'Los asientos' }, h('h2', 'Los cuatro asientos'),
             h('p.ip-nota', 'Se juega de 1 a 4. Cada persona usa su control; los asientos sin control los juega la CPU del propio juego, con el nivel que elijas aquí.')),
         lista),
-      h('aside.ip-lado', { 'aria-label': 'La partida y Jugar' }, nivelEl, h('div.panel.ip-accion', resumen, boton))));
+      h('aside.ip-lado', { 'aria-label': minis ? 'Preparación de la partida' : 'La partida y Jugar' }, nivelEl, h('div.panel.ip-accion', resumen, boton))));
   construir();
   pintar();
   const calibrar = montarCalibracion({ host: el });   // mando sin mapeo estándar: aquí se le pide abajo (A) y derecha (B)
@@ -218,7 +249,7 @@ export function renderIslaPreparar(app, params = {}) {
   const offIdent = identificarAlApretar(app, (slot) => { brillar(tarjetas[sillas().indexOf(slot)]); vibrarPuesto(app, slot); }, { pausa: 1200 });
   return {
     el,
-    focus: () => (mg.mg && validarAsientos(armar()) ? lista.querySelector('[data-teclado]:not([hidden])') : boton)?.focus({ preventScroll: true }),
+    focus: () => (minis ? cantidades[cantidad - 1] : boton).focus({ preventScroll: true }),
     onRemote: navegarHoja,
     destroy() { clearInterval(reloj); offP(); offIdent(); calibrar.destroy(); filas.forEach((f) => f.destroy()); mandos.forEach((m) => m.destroy()); },
   };

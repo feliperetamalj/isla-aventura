@@ -5,6 +5,7 @@ import { topbar, sheet } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
 import { crearTabla, LISTOS } from '../input/tabla.js';
 import { filasDe, poseDe, pistaDe, NOMBRE_CONTROL } from './guia.js';
+import { repartoLocal } from './asientos.js';
 import { abrirRanking } from './ranking.js';
 import { TIPOS as nombres } from './selector-minijuego.js';
 
@@ -76,7 +77,7 @@ const CSS = `
 .im-pag .icon-btn{width:44px;height:44px;color:var(--acento)}
 .im-ficha.panel{padding:clamp(12px,1.7vw,22px);gap:var(--s3);box-shadow:var(--sh-2)}
 .im-ficha h2{font-size:clamp(1.25rem,2.15vw,1.75rem);line-height:1.2;letter-spacing:-.025em;margin:2px 0 0}
-.im-ficha small{color:var(--acento);font-size:.9rem;font-weight:800}
+.im-ficha small{overflow-wrap:anywhere;color:var(--acento);font-size:.9rem;font-weight:800}
 .im-video{border-radius:var(--r-s)}
 .im-video button{position:absolute;bottom:6px;right:6px;border:2px solid var(--paper);background:var(--ink);color:var(--paper);border-radius:50%;display:grid;place-items:center}
 .im-video button:focus-visible{outline-color:var(--paper);outline-offset:-5px}
@@ -169,11 +170,67 @@ function montarVista(marco) {
   };
 }
 
-export function renderIslaMinijuegos(app) {
+function elegirModo(app) {
+  const opcion = (modo, nombre, detalle, glifo, fotos, ir) => h('button.tile.im-modo', {
+    type: 'button', ['data-isla-' + modo]: '', onclick: () => { sound.play('decide'); ir(); },
+  },
+  h('span.im-postales', { 'aria-hidden': 'true' }, fotos.map(foto)),
+  h('span.im-pie', icono(glifo), h('span', h('strong', nombre), h('span', detalle)), icono(I.next)));
+  const local = opcion('local', 'Local', 'De 1 a 4 en la misma pantalla.', I.users, [401, 403, 400], () => app.go('islaPrep', { modo: 'minijuegos' }));
+  const online = opcion('en-linea', 'En línea', 'Crea una sala o únete a otra.', I.globe, [404, 405, 402], () => app.go('islaOnline', { modo: 'minijuegos' }));
+  const el = h('main.screen.wii-bg', { 'data-isla': 'minijuegos' }, topbar(app, { title: 'Minijuegos', iconSvg: I.play }),
+    h('style', `
+.im-modos{width:min(900px,100%);margin:auto;display:grid;gap:clamp(20px,3vw,32px);grid-template-columns:repeat(2,minmax(0,1fr))}
+.im-modos h2{grid-column:1/-1;text-align:center;font-size:clamp(1.25rem,3vw,2rem);letter-spacing:-.025em;text-wrap:balance}
+.im-modo.tile{--tono:var(--sky-700);--cielo:#99dafa;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;align-items:stretch;gap:0;border:4px solid var(--paper);padding:0;text-align:left;border-radius:var(--r-l);overflow:hidden}
+.im-modo[data-isla-en-linea]{--tono:#11673d;--cielo:#92debd}
+.im-modo:focus-visible{transform:none;outline:3px solid var(--tono);outline-offset:4px}
+.im-postales{display:grid;place-items:center;isolation:isolate;overflow:hidden;width:100%;aspect-ratio:2.1;background:radial-gradient(ellipse at 50% 115%,var(--paper),transparent 83%),linear-gradient(160deg,var(--cielo),color-mix(in srgb,var(--cielo),var(--paper) 40%))}
+.im-postales img{grid-area:1/1;width:54%;aspect-ratio:16/9;object-fit:fill;border:4px solid var(--paper);border-radius:var(--r-s);box-shadow:var(--sh-2)}
+.im-postales img:first-child{transform:translate(-54%,12%) rotate(-12deg)}
+.im-postales img:nth-child(2){transform:translate(54%,12%) rotate(12deg)}
+.im-postales img:last-child{transform:translateY(-6%)}
+.im-pie{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--s3);padding:clamp(14px,2vw,24px);background:var(--paper);color:var(--tono)}
+.im-pie>span:first-child{display:grid;place-items:center;width:clamp(44px,5vw,62px);aspect-ratio:1;border-radius:50%;background:var(--tono);color:var(--paper)}
+.im-pie svg{width:24px;height:24px;display:block}
+.im-pie strong{display:block;font-size:clamp(1.3rem,2.3vw,1.7rem);line-height:1.2;margin-bottom:4px}
+.im-pie span span{color:var(--ink-2);font-weight:600;font-size:.98rem}
+@media(max-width:680px) and (orientation:portrait),(max-width:520px){
+ .im-modos{grid-template-columns:1fr;max-width:410px}.im-postales{aspect-ratio:2.65;max-height:19dvh}.im-postales img{width:48%}
+ .im-pie{padding:12px;gap:10px}.im-pie span span{font-size:.9rem}
+}
+@media(max-height:500px) and (min-width:521px){
+ .im-modos{max-width:720px;gap:18px}.im-postales{aspect-ratio:2.8;max-height:32dvh}.im-postales img{width:46%}
+ .im-pie{gap:8px;padding:10px}.im-pie span span{font-size:.84rem}
+}
+@media(prefers-reduced-motion:reduce){.im-modo.tile{transition:none;transform:none}}
+    `), h('div.im-modos', { 'data-isla-minijuegos': 'modo' }, h('h2', '¿Dónde quieres jugar?'), local, online));
+  return { el, focus: () => local.focus({ preventScroll: true }) };
+}
+
+export function renderIslaMinijuegos(app, params = {}) {
   sound.bgm('menu');
+  if (!params.asientos) return elegirModo(app);
+  const vista = selectorMinijuegos(app, params);
+  return { ...vista, el: h('main.screen.wii-bg', { 'data-isla': 'minijuegos' },
+    topbar(app, { title: 'Minijuegos · Local', iconSvg: I.users }), vista.el) };
+}
+
+export function detalleLocal(asientos, tipo) {
+  const { activos } = repartoLocal(asientos, tipo);
+  const personas = activos.filter((i) => asientos[i].humano);
+  const nombre = (i) => asientos[i].nombre || 'J' + (i + 1);
+  if (tipo === '1c3') return nombre(activos[0]) + ' juega en solitario';
+  if (tipo === '1c1') return nombre(activos[0]) + ' contra ' + (personas.length === 2 ? nombre(activos[1]) : 'CPU');
+  const n = personas.length;
+  return (n === 1 ? '1 persona' : n + ' personas') + (n < 4 ? ' y ' + (4 - n) + ' CPU' : '');
+}
+
+// La sala conserva su conexión, incluso mientras el anfitrión recorre las tarjetas.
+export function selectorMinijuegos(app, { asientos, nivel, sala, confirmar }) {
   const cuerpo = h('div', { 'data-isla-minijuegos': 'cargando' });
-  const el = h('main.screen.wii-bg', { 'data-isla': 'minijuegos' },
-    h('style', CSS), topbar(app, { title: 'Minijuegos', iconSvg: I.play }), cuerpo);
+  if (!document.getElementById('isla-catalogo-css')) document.head.append(h('style', { id: 'isla-catalogo-css' }, CSS));
+  let actualizar = () => {};
   const abortar = new AbortController();
   let vista, demoraRaton;
   const foco = () => cuerpo.querySelector('[data-mg][aria-pressed=true], [data-reintentar]')?.focus({ preventScroll: true });
@@ -184,6 +241,8 @@ export function renderIslaMinijuegos(app) {
     if (!grupos.length) throw new Error('Catálogo vacío');
     let ultimo;
     try { ultimo = Number(sessionStorage.getItem(CLAVE)); } catch { /* almacenamiento desactivado */ }
+    if (sala?.mg) ultimo = sala.mg;
+    if (sala?.players.length > 2 && ultimo < 200) ultimo = null;
     let grupo = grupos.find((g) => lista[g.tipo].some((m) => m.mg === ultimo)) ?? grupos[0];
     let pagina = Math.floor(Math.max(0, lista[grupo.tipo].findIndex((m) => m.mg === ultimo)) / POR_PAGINA);
     let actual;
@@ -191,18 +250,28 @@ export function renderIslaMinijuegos(app) {
     vista = montarVista(video);
     const controles = h('button', { type: 'button', 'data-mando-x': 'Controles', onclick: () => guia(tabla, actual, grupo.tipo) }, icono(I.eye), 'Controles');
     const marcas = h('button', { type: 'button', 'data-mando-y': 'Récords', onclick: () => abrirRanking(app, actual.mg) }, icono(I.trophy), 'Récords por Mii');
-    function ir(online) {
+    function lanzar() {
       sound.play('decide');
       try { sessionStorage.setItem(CLAVE, String(actual.mg)); } catch { /* almacenamiento desactivado */ }
-      const { mg, nombre } = actual;
-      if (online) app.go('islaOnline', { modo: 'minijuegos', mg, nombre });
-      else app.go('islaPrep', { mg, nombre, tipo: grupo.tipo });
+      if (sala) return confirmar?.(actual.mg);
+      const { partida } = repartoLocal(asientos, grupo.tipo);
+      app.go('islaPlay', { asientos: partida, nivel, mg: actual.mg, tipo: grupo.tipo });
     }
-    const local = h('button.btn.im-local', { type: 'button', 'data-isla-local': '', onclick: () => ir(false) }, icono(I.users), 'Local');
-    const online = h('button.btn.btn--light', { type: 'button', 'data-isla-en-linea': '', onclick: () => ir(true) }, icono(I.globe), 'En línea');
+    const jugadores = h('button.btn.btn--light', { type: 'button', onclick: () => app.back() },
+      icono(sala ? I.back : I.users), sala ? 'Volver a la sala' : 'Jugadores');
+    const mira = sala && !confirmar;
+    const accion = h('button.btn.im-local', { type: 'button', 'data-isla-lanzar': '', onclick: lanzar },
+      icono(sala ? I.check : I.play), sala ? 'Elegir' : 'Jugar');
+    accion.hidden = !!mira;
+    actualizar = () => {
+      const cupo = grupo.tipo === '1c1' ? 2 : 4;
+      const lleno = sala && sala.players.length > cupo;
+      accion.disabled = !!mira || !LISTOS.has(actual.mg) || !!lleno;
+      tipo.textContent = grupo.titulo + ' · ' + (sala ? (lleno ? 'Máximo 2 en la sala' : 'Sala ' + sala.code) : detalleLocal(asientos, grupo.tipo));
+    };
     const ficha = h('section.panel.im-ficha', { 'aria-label': 'Minijuego seleccionado' },
       h('div', { 'aria-live': 'polite', 'aria-atomic': 'true' }, tipo, titulo), video,
-      h('div.im-enlaces', controles, marcas), h('div.im-acciones', local, online));
+      h('div.im-enlaces', controles, marcas), h('div.im-acciones', jugadores, accion));
     const rejilla = h('div.im-grid', { role: 'group', 'aria-label': 'Elige un minijuego', onkeydown: (e) => {
       const salto = { ArrowRight: 1, ArrowLeft: -1, ArrowUp: -3, ArrowDown: 3 }[e.key];
       if (!salto) return;
@@ -238,19 +307,20 @@ export function renderIslaMinijuegos(app) {
         b.tabIndex = si ? 0 : -1;
       }
       titulo.textContent = m.nombre;
-      tipo.textContent = grupo.titulo + (grupo.tipo === '1c1' ? ' · 1 a 2 personas' : ' · 1 a 4 personas');
-      local.disabled = online.disabled = !LISTOS.has(m.mg);
+      actualizar();
       vista.ver(m.mg);
     }
     function carta(m) {
       return h('button.im-carta', { type: 'button', 'data-mg': m.mg, 'aria-disabled': LISTOS.has(m.mg) ? null : 'true',
-        onfocus: () => elegir(m), onpointerenter: (e) => {
-          // Cruzar la cuadrícula hacia «Local» no debe cambiar de juego.
-          if (e.pointerType === 'mouse') demoraRaton = setTimeout(() => elegir(m), 180);
+        onfocus: () => elegir(m), onpointermove: (e) => {
+          // Abrir el catálogo bajo el cursor quieto no debe cambiar la selección anterior.
+          if (e.pointerType !== 'mouse' || actual === m) return;
+          clearTimeout(demoraRaton);
+          demoraRaton = setTimeout(() => elegir(m), 180);
         }, onpointerleave: () => clearTimeout(demoraRaton),
         onclick: (e) => {
           elegir(m);
-          if (e.detail === 0) local.focus();
+          if (e.detail === 0) (accion.disabled ? jugadores : accion).focus();
           else if (matchMedia('(max-width:719px)').matches) ficha.scrollIntoView({ block: 'nearest' });
         } }, h('span.im-foto', icono(I.play), foto(m.mg)), h('b', m.nombre, LISTOS.has(m.mg) ? '' : ' · Pronto'));
     }
@@ -298,5 +368,5 @@ export function renderIslaMinijuegos(app) {
     }
   }
   cargar();
-  return { el, focus: foco, destroy() { clearTimeout(demoraRaton); abortar.abort(); vista?.destroy(); } };
+  return { el: cuerpo, focus: foco, actualizar(estado) { sala = estado; actualizar(); }, destroy() { clearTimeout(demoraRaton); abortar.abort(); vista?.destroy(); } };
 }

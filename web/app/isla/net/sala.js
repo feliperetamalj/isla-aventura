@@ -13,8 +13,8 @@ import { controlEn, fuentesDe } from '../../fifa/shell/puestos.js';
 import { invitable, presenceText } from '../../shell/friends.js';
 import { panelCrear, panelCodigo, panelSalas, VIS } from '../../shell/online.js';
 import { NIVELES, NIVEL_BASE } from '../shell/arranque.js';
-import { minijuegos, selectorMinijuego, TIPOS } from '../shell/selector-minijuego.js';
-import { LISTOS } from '../input/tabla.js';
+import { minijuegos, TIPOS } from '../shell/selector-minijuego.js';
+import { selectorMinijuegos } from '../shell/minijuegos.js';
 import { motorEnLinea } from './version.js';
 
 const N = 4;
@@ -40,7 +40,7 @@ const CSS = `
 .il-minis .lobby-seat.ready{background:var(--ok-bg)}
 .il-minis .lobby-seat.empty-seat{align-content:center}
 .il-minis .segmented button{padding-inline:3px;overflow-wrap:anywhere}
-.il-minis select{min-width:0;max-width:100%}
+.il-minis [data-isla-elegir]{min-height:44px;font-size:1rem;width:100%}
 .il-minis .il-volver:empty{display:none}
 @media(min-width:700px){.il-minis [data-isla-puestos][data-cupos="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(min-width:900px){
@@ -109,10 +109,9 @@ function salasMinijuegos({ cargar, abrir }) {
   return { el, destroy() { revision++; clearInterval(timer); } };
 }
 
-export function renderIslaOnline(app, { modo = 'aventura', mg, nombre: titulo } = {}) {
+export function renderIslaOnline(app, { modo = 'aventura' } = {}) {
   const sueltos = modo === 'minijuegos';
   const ws = app.ws;
-  const seleccionado = sueltos && LISTOS.has(mg);
   const volver = h('div.il-volver'), motor = motorEnLinea();
   let partida, espera;
   // partida en curso de esta cuenta (se recargó la página): volver antes de que venza la gracia del servidor (60 s)
@@ -130,8 +129,7 @@ export function renderIslaOnline(app, { modo = 'aventura', mg, nombre: titulo } 
     });
     try { ws.send({ t: 'il.list' }); } catch { /* sin conexión: se reintenta */ }
   });
-  const crear = panelCrear((create) => app.go('islaSala', { create, modo, ...(seleccionado ? { mg } : {}) }));
-  if (seleccionado) crear.el.firstChild.after(h('div.il-ficha', foto(mg), h('div', h('p', titulo || 'Minijuego ' + mg), h('span.meta', mg < 200 ? '1 o 2 personas' : 'De 1 a 4 personas'))));
+  const crear = panelCrear((create) => app.go('islaSala', { create, modo }));
   crear.create.setAttribute('data-isla-crear', '');
   const codigo = panelCodigo((join) => app.go('islaSala', { join, modo }), { inputAttrs: { 'data-isla-codigo-in': '' } });
   codigo.el.querySelector('button').setAttribute('data-isla-unirse', '');
@@ -139,7 +137,7 @@ export function renderIslaOnline(app, { modo = 'aventura', mg, nombre: titulo } 
   salas.el.querySelector('ul').setAttribute('data-isla-salas', '');
   const el = h('main.screen.wii-bg', { 'data-isla-online': '' }, topbar(app, { title: sueltos ? 'Minijuegos en línea' : 'Isla Aventura en línea', iconSvg: I.globe }),
     sueltos && h('style', CSS),
-    h('p.mode-desc', sueltos ? 'Crea una sala o únete a otra. La CPU ocupa los puestos libres.' : 'De 1 a 4 jugadores, cada uno desde su casa. La CPU del juego ocupa los asientos que sobran.'),
+    h('p.mode-desc', sueltos ? 'Crea una sala o únete a otra. El anfitrión elige el minijuego dentro de la sala.' : 'De 1 a 4 jugadores, cada uno desde su casa. La CPU del juego ocupa los asientos que sobran.'),
     stagger(h('div.page', { class: sueltos ? 'il-minis' : '' }, volver, crear.el, codigo.el, salas.el)));
   return { el, destroy: salas.destroy, focus: () => crear.create.focus({ preventScroll: true }) };
 }
@@ -186,41 +184,51 @@ function vistaSala(app, { modo, listo, comenzar }) {
   const quienElige = h('p.meta', { style: { textAlign: 'center', margin: 0 } });
   const panelNivel = h('section.panel.il-ancho', { hidden: true, style: { display: 'grid', gap: '12px' } }, h('h2.section-title', 'Nivel de la CPU'),
     h('div', { role: 'group', 'aria-label': 'Nivel de la CPU', style: { display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' } }, niveles), quienElige);
-  // sala de Minijuegos: elige el anfitrión y los demás ven cuál es. Los nombres bajan con la sesión: hasta entonces no se puede elegir
-  let nombres = null, selector = null;
+  // El catálogo comparte pantalla con la sala. Atrás vuelve a los puestos sin enviar il.leave.
+  let nombres, catalogo;
   const elegido = h('p', { 'data-isla-minijuego': '', 'aria-live': 'polite' });
-  const cajaSelector = h('div', { style: { minWidth: 0 } });
-  const panelMinijuego = h('section.panel.il-ficha', { hidden: true, 'aria-label': 'Minijuego' }, h('div', elegido, cajaSelector));
-  function traerNombres() {
-    nombres = [];
-    minijuegos().then((lista) => {
-      nombres = lista;
-      selector = selectorMinijuego({ lista, antes: [['', 'Elige un minijuego']], alElegir: (v) => {
-        if (v) app.ws.send({ t: 'il.mg', mg: +v });
-        else selector.value = String(sala.mg ?? '');
-      }, attrs: { 'data-isla-elegir': '' } });
-      cajaSelector.replaceChildren(selector);
-      pintar();
-    }).catch(() => { cajaSelector.replaceChildren(h('button.btn.btn--light', { type: 'button', onclick: traerNombres }, 'Reintentar')); });
+  const abrir = h('button.btn.btn--sky', { type: 'button', 'data-isla-elegir': '', onclick: abrirCatalogo });
+  const panelMinijuego = h('section.panel.il-ficha', { hidden: true, 'aria-label': 'Minijuego' }, h('div', elegido, abrir));
+  function abrirCatalogo() {
+    if (catalogo || !sala) return;
+    const host = sala.host === app.user.username;
+    catalogo = selectorMinijuegos(app, { sala, confirmar: host ? (mg) => {
+      if (mg !== sala.mg) app.ws.send({ t: 'il.mg', mg });
+      cerrarCatalogo();
+    } : null });
+    pagina.hidden = true;
+    el.dataset.isla = 'minijuegos';
+    el.append(catalogo.el);
+    scrollTo(0, 0);
+    catalogo.focus();
+  }
+  function cerrarCatalogo() {
+    if (!catalogo) return;
+    catalogo.destroy();
+    catalogo.el.remove();
+    catalogo = null;
+    delete el.dataset.isla;
+    pagina.hidden = false;
+    abrir.focus();
+    return false;
   }
   function pintarMinijuego(host) {
     panelMinijuego.hidden = sala.modo !== 'minijuegos';
     titulo.textContent = panelMinijuego.hidden ? 'Sala de Isla Aventura' : 'Sala de Minijuegos';   // con el código se entra sin saber cuál es
     if (panelMinijuego.hidden) return;
-    if (!nombres) traerNombres();
+    if (!nombres) {
+      nombres = [];
+      minijuegos().then((lista) => { nombres = lista; pintar(); }).catch(() => { nombres = null; });
+    }
     const m = nombres.find((x) => x.n === sala.mg);
     if (panelMinijuego.dataset.prevista !== String(sala.mg)) {
       panelMinijuego.dataset.prevista = String(sala.mg);
       panelMinijuego.querySelector('img')?.remove();
       if (sala.mg) panelMinijuego.prepend(foto(sala.mg));
     }
-    const texto = m ? `${m.nombre} · ${TIPOS[m.tipo]}` : sala.mg ? `Minijuego ${sala.mg}` : host ? 'Todavía no eliges.' : 'El anfitrión está eligiendo.';
+    const texto = m ? `${m.nombre} · ${TIPOS[m.tipo]}` : sala.mg ? `Minijuego ${sala.mg}` : host ? 'Elige el juego de la sala' : 'El anfitrión está eligiendo.';
     if (elegido.textContent !== texto) elegido.textContent = texto;
-    cajaSelector.hidden = !host;
-    if (!selector) return;
-    selector.value = String(sala.mg ?? '');
-    // navMando recorre las opciones individuales, sin consultar el optgroup.
-    for (const op of selector.querySelectorAll('[data-tipo="1c1"] option')) op.disabled = sala.players.length > 2 || !LISTOS.has(+op.value);
+    abrir.textContent = host ? (sala.mg ? 'Cambiar minijuego' : 'Elegir minijuego') : 'Ver minijuegos';
   }
   const titulo = h('span', modo === 'minijuegos' ? 'Sala de Minijuegos' : 'Sala de Isla Aventura');
   const pagina = stagger(h('div.page',
@@ -277,18 +285,26 @@ function vistaSala(app, { modo, listo, comenzar }) {
     copiar.disabled = false;
     aviso.textContent = sinElegir ? (host ? 'Elige un minijuego para comenzar.' : 'Falta que el anfitrión elija el minijuego.') : faltan ? 'Falta confirmar · ' + faltan : libres ? `La CPU ocupa ${libres === 1 ? 'el puesto libre' : `los ${libres} puestos libres`}` : '¡Todos listos!';
     accion.textContent = host ? 'Comenzar' : yo?.ready ? 'No estoy listo' : 'Estoy listo';
-    accion.disabled = !yo || (host && (faltan > 0 || sinElegir));
+    accion.disabled = !yo || sinElegir || (host && faltan > 0);
     accion.onclick = () => (host ? comenzar() : listo(!yo.ready, sala.mg));
   }
-  return { el, actualizar(s) { sala = s; if (selector) selector.disabled = false; pintar(); }, corte() {
+  return { el, onBack: cerrarCatalogo, actualizar(s) {
+    if (sala && (sala.host !== s.host || sala.mg !== s.mg)) cerrarCatalogo();
+    sala = s;
+    abrir.disabled = false;
+    catalogo?.actualizar(s);
+    pintar();
+  }, corte() {
+    cerrarCatalogo();
     aviso.textContent = 'Reconectando a la sala…';
     accion.disabled = true;
-    if (selector) selector.disabled = true;
+    abrir.disabled = true;
   }, pings(lista) {
     pings.clear();
     for (const x of lista) pings.set(x.username, x.ms);
     sala?.players.forEach((p, i) => actualizarPing(cajas[i], p));
   }, destroy() {
+    catalogo?.destroy();
     consulta++;
     clearTimeout(pendiente);
     offs.forEach((off) => off());
@@ -296,7 +312,7 @@ function vistaSala(app, { modo, listo, comenzar }) {
   } };
 }
 
-export function renderIslaSala(app, { create, join, modo = 'aventura', mg }) {
+export function renderIslaSala(app, { create, join, modo = 'aventura' }) {
   const ws = app.ws;
   const vista = vistaSala(app, { modo, listo: (ready, juego) => ws.send({ t: 'il.ready', ready, ...(modo === 'minijuegos' ? { mg: juego } : {}) }), comenzar: () => ws.send({ t: 'il.start' }) });
   let codigo, jugando = false, motor = null, cerrada = false, enviado = false;
@@ -307,7 +323,7 @@ export function renderIslaSala(app, { create, join, modo = 'aventura', mg }) {
     if (cerrada || jugando || !motor || (ws.state && ws.state !== 'open')) return;
     enviado = true;
     if (codigo || !create) ws.send({ t: 'il.join', code: codigo || join, motor });
-    else ws.send({ t: 'il.create', visibility: create, motor, modo, ...(modo === 'minijuegos' && mg ? { mg } : {}) });
+    else ws.send({ t: 'il.create', visibility: create, motor, modo });
   }
   const offs = [
     ws.on('il.state', ({ sala }) => {
@@ -332,7 +348,7 @@ export function renderIslaSala(app, { create, join, modo = 'aventura', mg }) {
     }),
   ];
   motorEnLinea().then((m) => { motor = m; entrar(); });
-  return { el: vista.el, destroy() {
+  return { el: vista.el, onBack: vista.onBack, destroy() {
     cerrada = true;
     offs.forEach((off) => off());
     vista.destroy();

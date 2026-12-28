@@ -99,6 +99,26 @@ test('minijuegos: cada combinación de controles conserva canal y Mii, con dos p
   }
 });
 
+test('minijuegos: de una a cuatro personas, sin incorporar mandos ni Mii de los puestos restantes', () => {
+  const mandos = [null, 'celular', 'wiimote', 'gamepad'];
+  for (let cantidad = 1; cantidad <= ASIENTOS; cantidad++) {
+    const a = armarAsientos({ sillas, cantidad, persona, minijuego: true, teclado: 1, enPuesto: (n) => mandos[n - 1] });
+    assert.equal(validarAsientos(a, cantidad), null);
+    assert.deepEqual(a.slice(0, cantidad).map((x) => x.control), ['teclado', ...mandos.slice(1, cantidad)]);
+    assert.ok(a.slice(cantidad).every((x) => !x.humano && !x.control && !x.mii));
+    assert.equal(a[0].nombre, 'Ana');
+    assert.equal(a[2].nombre, cantidad >= 3 ? 'Luis' : null);
+    assert.equal(arranqueDe({ asientos: a, slots: [], mg: 441 }).humanos, cantidad);
+  }
+});
+
+test('solo se avanza con un control para cada persona elegida, aunque haya otro conectado fuera del grupo', () => {
+  const a = armarAsientos({ sillas, cantidad: 2, persona, minijuego: true, tactil: true, enPuesto: (n) => n === 3 ? 'celular' : null });
+  assert.deepEqual(a.map((x) => x.control), ['tactil', null, null, null]);
+  assert.match(validarAsientos(a, 2), /jugador 2/);
+  assert.equal(validarAsientos(a), null, 'el tablero puede empezar con una sola persona');
+});
+
 test('1 contra 3: al intercambiar, la pantalla sigue a su Mii y el otro control pasa a jugar en solitario', () => {
   const a = armarAsientos({ sillas: [3, 2, 1, 4], enPuesto: (n) => n === 3 ? 'celular' : null, persona, tactil: true, minijuego: true });
   const { activos, partida } = repartoLocal(a, '1c3');

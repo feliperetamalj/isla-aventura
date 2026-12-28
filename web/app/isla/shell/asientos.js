@@ -13,19 +13,27 @@ export const ASIENTOS = 4;
  * teclado = asiento (1…4) que activó «Jugar con teclado y mouse» · tactil = J1 en una pantalla de dedo · en minijuegos sigue al Mii del puesto 1 al intercambiar
  * persona(slot) → { nombre, mii, tipo, username } de la persona sentada en ese puesto
  */
-export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false, persona, minijuego = false }) {
+export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false, persona, minijuego = false, cantidad = ASIENTOS }) {
   return Array.from({ length: ASIENTOS }, (_, i) => {
     const slot = sillas[i];
+    const cpu = { humano: false, control: null, mii: null, nombre: null, slot };
+    if (i >= cantidad) return cpu;
     const d = enPuesto(slot);
     const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : tactil && (minijuego ? slot === 1 : i === 0) ? 'tactil' : null;
-    if (!control) return { humano: false, control: null, mii: null, nombre: null, slot };
+    if (!control) return cpu;
     const p = persona(slot) ?? {};
     return { humano: true, control, mii: p.mii ?? null, nombre: p.nombre ?? `Jugador ${i + 1}`, slot, tipo: p.tipo ?? 'invitado', username: p.username ?? null, ...(p.id ? { id: p.id } : {}) };
   });
 }
 
-/** Jugar necesita al menos una persona. → texto del aviso, o null si se puede */
-export const validarAsientos = (asientos) => (asientos.some((a) => a.humano) ? null : 'Conecta un control o elige «Jugar con teclado y mouse» en un asiento.');
+/** El tablero necesita un control. En Minijuegos cada persona elegida necesita el suyo. */
+export function validarAsientos(asientos, cantidad) {
+  if (cantidad) {
+    const falta = asientos.findIndex((a, i) => i < cantidad && !a.humano);
+    return falta < 0 ? null : `Falta conectar el control del jugador ${falta + 1}.`;
+  }
+  return asientos.some((a) => a.humano) ? null : 'Conecta un control o elige «Jugar con teclado y mouse» en un asiento.';
+}
 
 /** Las cuatro frases de la partida: «2 personas y 2 CPU del juego». */
 export function resumenAsientos(asientos) {

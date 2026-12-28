@@ -36,3 +36,12 @@ test('la ficha distingue al equipo de tres y usa el ajuste de puntero del juego'
   assert.equal(equipo.filas[0].como[0].t, 'Mouse');
   assert.equal(controlesDe(tabla, 300, '4', 'wiimote').length, 1);
 });
+
+test('la ficha identifica a los dos participantes del duelo y a quien juega contra el trío', async () => {
+  const { detalleLocal } = await import('./minijuegos.js');
+  const a = [{ humano: true, nombre: 'Paz' }, {}, { humano: true, nombre: 'Leo' }, { humano: true, nombre: 'Sol' }];
+  assert.equal(detalleLocal(a, '1c1'), 'Paz contra Leo');
+  assert.equal(detalleLocal(a, '1c3'), 'Paz juega en solitario');
+  assert.equal(detalleLocal(a, '4'), '3 personas y 1 CPU');
+  assert.equal(detalleLocal([a[0], {}, {}, {}], '1c1'), 'Paz contra CPU');
+});
