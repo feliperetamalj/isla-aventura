@@ -22,3 +22,17 @@ test('listaPorTipo: agrupa por tipo, ordena por número y deja fuera lo que no e
   assert.deepEqual(l['1c1'].map((m) => m.mg), [501]);
   assert.deepEqual(listaPorTipo(null), { 4: [], '1c3': [], '1c1': [] });
 });
+
+test('la ficha distingue al equipo de tres y usa el ajuste de puntero del juego', async () => {
+  const { controlesDe } = await import('./minijuegos.js');
+  const { crearTabla } = await import('../input/tabla.js');
+  const tabla = crearTabla({ 300: { roles: [
+    { rol: 0, pose: 'vertical', botones: ['B'], mov: [] },
+    { rol: 2, pose: 'apuntar', botones: [], mov: [] },
+  ] } });
+  const [solo, equipo] = controlesDe(tabla, 300, '1c3', 'teclado');
+  assert.deepEqual(solo.filas.map((f) => f.que), ['B']);
+  assert.deepEqual(equipo.filas.map((f) => f.que), ['Apuntar', 'A']);
+  assert.equal(equipo.filas[0].como[0].t, 'Mouse');
+  assert.equal(controlesDe(tabla, 300, '4', 'wiimote').length, 1);
+});
