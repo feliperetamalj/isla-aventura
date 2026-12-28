@@ -67,6 +67,10 @@ function memoriaEscena() {
   const N = 0x80600000, O = 0x80600100, REL = 0x80600200, OTRO = 0x80600300;
   w32(0x802f5d9c, N); w32(N, O); w32(O + 12, REL); w32(0x800030c8, OTRO); w32(OTRO + 4, REL);
   const leer = (p, n) => (n === 1 ? (m.get(p) ?? 0) : (m.get(p) ?? 0) | 0);
+  leer.suelto = (puestos) => {
+    w32(0x80231d6c, 0x12);
+    puestos.forEach((p, i) => w32(0x802319a8 + 0x30 * i, p));
+  };
   leer.inst = (byte) => { const B = 0x80600400, S = 0x80600500; w32(O + 0x10, B); w32(B + 8, S); w32(S + 0x1bc, 0x80600900); w8(S + 0x1c4, byte); };   // la escena de instrucciones o resultados
   leer.escena = (s, mg = 0, tipo = 0, grupos = [0, 1, 2, 3], canales = [0, 1, 2, 3]) => {
     w8(N + 4, s.length); [...s].forEach((c, i) => w8(N + 5 + i, c.charCodeAt(0)));
@@ -75,6 +79,35 @@ function memoriaEscena() {
   };
   return leer;
 }
+
+test('un duelo local cuenta al confirmar los resultados, una vez por juego y nunca al practicar', () => {
+  const leer = memoriaEscena(), vigilar = vigilarPartida(leer);
+  const paso = (s) => { leer.escena(s, 100, 3, [0, 1, -1, -1]); return vigilar().filter((e) => e.tipo === 'fin'); };
+  leer.suelto([0, 1, 0, 0]);
+  paso('mg100');
+  assert.deepEqual(paso('inst'), [], 'sin tarea todavía');
+  leer.inst(1);
+  assert.deepEqual(paso('inst'), [], 'vuelta de practicar');
+  paso('mg100');
+  leer.inst(0);
+  assert.deepEqual(paso('inst'), [{ tipo: 'fin', mg: 100, puesto: [1, 2, null, null] }]);
+  assert.deepEqual(paso('inst'), []);
+  paso('mg100');
+  leer.suelto([1, 0, 0, 0]);
+  assert.deepEqual(paso('inst'), [{ tipo: 'fin', mg: 100, puesto: [2, 1, null, null] }]);
+});
+
+test('al llegar tarde la tarea de resultados se cuenta el empate del trío, solo en Juego libre', () => {
+  for (const suelto of [false, true]) {
+    const leer = memoriaEscena(), vigilar = vigilarPartida(leer);
+    if (suelto) leer.suelto([1, 0, 0, 0]);
+    leer.escena('mg301', 301, 2, [0, 1, 1, 1]); vigilar();
+    leer.escena('inst', 301, 2, [0, 1, 1, 1]); vigilar();
+    leer.inst(0);
+    assert.deepEqual(vigilar(), suelto ? [{ tipo: 'fin', mg: 301, puesto: [2, 1, 1, 1] }] : []);
+    assert.deepEqual(vigilar(), []);
+  }
+});
 
 test('escena: un aviso por cambio; el minijuego con el rol de cada asiento; instrucciones con su minijuego; resultados y tablero sin él', async () => {
   const { vigilarEscena } = await import('./eventos.js');

@@ -1,7 +1,8 @@
 // Isla Aventura · los 4 asientos de la preparación: quién es persona, con qué control y con qué Mii; el resto es la CPU del juego.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASIENTOS, ordenDeJuego, rolesPorAsiento, armarAsientos, validarAsientos, resumenAsientos } from './asientos.js';
+import { ASIENTOS, ordenDeJuego, rolesPorAsiento, armarAsientos, validarAsientos, resumenAsientos, repartoLocal } from './asientos.js';
+import { arranqueDe } from './arranque.js';
 import { normalizarAsientos, intercambiar, controlEn } from '../../fifa/shell/puestos.js';
 
 const persona = (slot) => (slot === 1 ? { nombre: 'Ana', mii: { id: 'ana' }, tipo: 'propio', username: 'ana' } : slot === 3 ? { nombre: 'Luis', mii: { id: 'luis' }, tipo: 'invitado' } : null);
@@ -76,4 +77,31 @@ test('roles del minijuego: del canal del juego al asiento de cada persona, tambi
   assert.deepEqual(rolesPorAsiento([2, 0, 2, 2], orden), [2, 2, 0, 2], '1 contra 3: el solitario es J3');
   assert.deepEqual(rolesPorAsiento([0, 2, 2, 2], [0, 1, 2, 3]), [0, 2, 2, 2]);
   assert.deepEqual([rolesPorAsiento(null, orden), rolesPorAsiento(0, orden)], [null, 0]);
+});
+
+test('minijuegos: cada combinación de controles conserva canal y Mii, con dos participantes en los duelos', () => {
+  for (const tipo of ['4', '1c3', '1c1']) for (let mascara = 1; mascara < 16; mascara++) {
+    const a = armarAsientos({ sillas, persona, enPuesto: (n) => mascara & (1 << (n - 1)) ? 'gamepad' : null });
+    const { activos, partida } = repartoLocal(a, tipo);
+    const conectados = a.filter((x) => x.humano);
+    const limite = tipo === '1c1' ? 2 : 4;
+    const juegan = conectados.slice(0, limite);
+    assert.equal(activos.length, limite);
+    assert.equal(activos[0], a.indexOf(juegan[0]));
+    assert.deepEqual(partida.filter((x) => x.humano), juegan);
+    assert.deepEqual(ordenDeJuego(partida).slice(0, limite), activos);
+    assert.ok(partida.every((x) => x.humano || (!x.control && !x.mii)));
+    const inicio = arranqueDe({ asientos: partida, slots: [1, 2, 3, 4], mg: { 4: 400, '1c1': 100, '1c3': 300 }[tipo] });
+    assert.equal(inicio.humanos, juegan.length);
+    assert.deepEqual(inicio.mii.slice(0, inicio.humanos), juegan.map((x) => 0x80000000 + x.slot));
+    assert.equal(inicio.solo, 0);
+    assert.equal(resumenAsientos(activos.map((i) => a[i])).includes('CPU'), juegan.length < limite);
+  }
+});
+
+test('1 contra 3: al intercambiar, la pantalla sigue a su Mii y el otro control pasa a jugar en solitario', () => {
+  const a = armarAsientos({ sillas: [3, 2, 1, 4], enPuesto: (n) => n === 3 ? 'celular' : null, persona, tactil: true, minijuego: true });
+  const { activos, partida } = repartoLocal(a, '1c3');
+  assert.deepEqual(activos, [0, 2, 1, 3]);
+  assert.deepEqual(activos.slice(0, 2).map((i) => [partida[i].nombre, partida[i].control]), [['Luis', 'celular'], ['Ana', 'tactil']]);
 });

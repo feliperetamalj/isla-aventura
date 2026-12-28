@@ -39,12 +39,12 @@ conJuego(true);
 const { renderIslaPlay } = await import('./play.js');
 const { desempaquetar } = await import('../input/muestra.js'), { BIT } = await import('../input/entrada.js');
 
-function abrir({ enLinea = true, control = 'teclado', mg } = {}) {
+function abrir({ enLinea = true, control = 'teclado', mg, jugadores } = {}) {
   trabajadores = [];
   const enviados = [], oyentes = {}, idas = [];
   const app = { user: { username: 'a' }, api: { islaGuardado: async () => ({ rev: 0, datos: null }) }, go: (...a) => idas.push(a), toast() {}, pairing: null,
     ws: { state: 'open', on: (t, f) => { (oyentes[t] ??= []).push(f); return () => {}; }, send: (m) => enviados.push(m.t) } };
-  const asientos = [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
+  const asientos = jugadores ?? [0, 1, 2, 3].map((s) => ({ humano: s < 2, control: s === 0 ? control : null, mii: null, nombre: s < 2 ? 'J' + s : null, slot: 1 }));
   const vista = renderIslaPlay(app, { asientos, mg, ...(enLinea ? { enLinea: { start: { partida: 1, seed: 1, nivel: 0, asientos: [] }, yo: 0, code: 'ABCD' } } : {}) });
   return { vista, idas, recibir: (t, m) => oyentes[t].forEach((f) => f(m)), salidas: () => enviados.filter((t) => t === 'il.leave').length };
 }
@@ -175,4 +175,24 @@ for (const control of ['celular', 'wiimote', 'teclado']) test(`en línea, los bo
   const m = desempaquetar(pasos()[0].muestra);
   assert.deepEqual([m.buttons, m.pointer_valid, m.pointer_x, m.pointer_y], [BIT.A, true, 0.5, -0.25]);
   p.vista.destroy();
+});
+
+test('un duelo local guarda solo la marca de quienes jugaron, en su canal y por Mii', async () => {
+  conJuego(true);
+  const anterior = almacen.setItem, marcas = [];
+  almacen.setItem = (k, v) => { if (k.startsWith('wsr.isla.marca.')) marcas.push([k, JSON.parse(v)]); };
+  const p = abrir({ enLinea: false, mg: 100, jugadores: [
+    { humano: false, slot: 3 }, { humano: true, slot: 2, id: 'invitado', control: 'teclado' },
+    { humano: true, slot: 1, username: 'a' }, { humano: false, slot: 4 },
+  ] });
+  try {
+    await jugando(p);
+    const t = trabajadores.find((x) => x.pedidos.some((d) => d.arranque));
+    t.eventos.push({ tipo: 'fin', mg: 100, puesto: [1, 2, null, null] });
+    cuadro(performance.now() + 17);
+    await hasta(() => marcas.length === 2);
+    assert.match(marcas[0][0], /m:invitado/);
+    assert.match(marcas[1][0], /u:a/);
+    assert.deepEqual(marcas.map(([, v]) => v.mejor), [1, 2]);
+  } finally { p.vista.destroy(); almacen.setItem = anterior; }
 });

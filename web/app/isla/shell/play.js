@@ -20,6 +20,7 @@ import { montarCalibracion } from './calibrar.js';
 import { baseMiis } from './miis.js';
 import { ordenDeJuego, rolesPorAsiento } from './asientos.js';
 import { arranqueDe, nivelMaximo, NIVEL_BASE } from './arranque.js';
+import { guardarMarcas } from './marcas.js';
 import { crearGuardado, enviarResultado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
 import { graficosIsla, limitesIsla } from './graficos-isla.js';
@@ -180,6 +181,11 @@ export function renderIslaPlay(app, params = {}) {
   const partidaNueva = () => { if (contado) { contado = false; idPartida = idNuevo(); } };
   // `fin` del motor: { puesto: [por asiento, desde 1, con empates] } (el juego) o { puestos: [asiento que terminó i-ésimo] } (simulador)
   function resultadoLocal(ev) {
+    // El juego libre informa cada resultado una vez. Su clasificación no pertenece al tablero.
+    if (params.mg || ev.mg) {
+      if (!enLinea && ev.mg === params.mg) guardarMarcas(app.user?.username, ev.mg, orden.map((i) => asientos[i]), ev.puesto);
+      return;
+    }
     const q = Array.isArray(ev.puesto) && ev.puesto.length === 4 && ev.puesto.every((n) => Number.isInteger(n) && n >= 1 && n <= 4) ? ev.puesto : null;
     const o = !q && Array.isArray(ev.puestos) && ev.puestos.length === 4 && ev.puestos.every((s) => Number.isInteger(s) && s >= 0 && s <= 3) ? ev.puestos : null;
     if (contado || !(q || o)) return;

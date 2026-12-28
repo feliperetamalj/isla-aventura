@@ -10,17 +10,17 @@ export const ASIENTOS = 4;
 
 /**
  * sillas[i] = puesto del shell del asiento i+1 (puestos.js normalizarAsientos) · enPuesto(slot) → control detectado o null
- * teclado = asiento (1…4) que activó «Jugar con teclado y mouse» · tactil = J1 en una pantalla de dedo
+ * teclado = asiento (1…4) que activó «Jugar con teclado y mouse» · tactil = J1 en una pantalla de dedo · en minijuegos sigue al Mii del puesto 1 al intercambiar
  * persona(slot) → { nombre, mii, tipo, username } de la persona sentada en ese puesto
  */
-export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false, persona }) {
+export function armarAsientos({ sillas, enPuesto, teclado = null, tactil = false, persona, minijuego = false }) {
   return Array.from({ length: ASIENTOS }, (_, i) => {
     const slot = sillas[i];
     const d = enPuesto(slot);
-    const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : i === 0 && tactil ? 'tactil' : null;
+    const control = d ? (d === 'nunchuk' ? 'wiimote' : d) : teclado === i + 1 ? 'teclado' : tactil && (minijuego ? slot === 1 : i === 0) ? 'tactil' : null;
     if (!control) return { humano: false, control: null, mii: null, nombre: null, slot };
     const p = persona(slot) ?? {};
-    return { humano: true, control, mii: p.mii ?? null, nombre: p.nombre ?? `Jugador ${i + 1}`, slot, tipo: p.tipo ?? 'invitado', username: p.username ?? null };
+    return { humano: true, control, mii: p.mii ?? null, nombre: p.nombre ?? `Jugador ${i + 1}`, slot, tipo: p.tipo ?? 'invitado', username: p.username ?? null, ...(p.id ? { id: p.id } : {}) };
   });
 }
 
@@ -29,7 +29,7 @@ export const validarAsientos = (asientos) => (asientos.some((a) => a.humano) ? n
 
 /** Las cuatro frases de la partida: «2 personas y 2 CPU del juego». */
 export function resumenAsientos(asientos) {
-  const n = asientos.filter((a) => a.humano).length, cpu = ASIENTOS - n;
+  const n = asientos.filter((a) => a.humano).length, cpu = asientos.length - n;
   return `${n} ${n === 1 ? 'persona' : 'personas'}${cpu ? ` y ${cpu} CPU del juego` : ''}`;
 }
 
@@ -45,3 +45,11 @@ export function ordenDeJuego(asientos) {
 
 /** Los roles del minijuego vienen por canal del juego (recomp/escena.js); los controles van por asiento. Un valor suelto o null vale para todos. */
 export const rolesPorAsiento = (roles, orden) => (Array.isArray(roles) ? orden.map((_, asiento) => roles[orden.indexOf(asiento)]) : roles);
+
+/** El juego ocupa los dos primeros canales en un duelo y el primero en solitario en 1 contra 3.
+ * Los que miran conservan su control en la preparación. La partida solo recibe los controles de quienes juegan. */
+export function repartoLocal(asientos, tipo) {
+  const activos = ordenDeJuego(asientos).slice(0, tipo === '1c1' ? 2 : ASIENTOS);
+  const partida = asientos.map((a, i) => activos.includes(i) ? a : { humano: false, control: null, mii: null, nombre: null, slot: a.slot });
+  return { activos, partida };
+}

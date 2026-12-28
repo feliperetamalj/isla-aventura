@@ -4,6 +4,8 @@
 import { h } from '../../shell/dom.js';
 import { sheet } from '../../shell/chrome.js';
 import { miiFace } from '../../shell/miiface.js';
+import { jugadorLocal } from '../../shell/jugadoresLocales.js';
+import { marcaDe } from './marcas.js';
 import { minijuegos, selectorMinijuego } from './selector-minijuego.js';
 
 const fila = (f) => h('li.row', { 'data-puesto': f.puesto, style: f.me ? { boxShadow: 'inset 0 0 0 3px var(--sky-400)' } : null },
@@ -15,10 +17,27 @@ const fila = (f) => h('li.row', { 'data-puesto': f.puesto, style: f.me ? { boxSh
 export function abrirRanking(app, que = '') {
   return sheet((close) => {
     const lista = h('ol.list', { 'data-isla-ranking': '', style: { listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px', maxHeight: '55vh', overflow: 'auto' } });
+    const locales = h('section', { hidden: true });
+    function mostrarMarcas(mg) {
+      locales.hidden = !Number(mg);
+      if (locales.hidden) return;
+      const personas = [app.user, ...[2, 3, 4].map((slot) => jugadorLocal(app, slot))].filter(Boolean);
+      const filas = personas.flatMap((j) => {
+        const m = marcaDe(app.user?.username, Number(mg), j);
+        if (!m) return [];
+        const nombre = j.nombre || j.name || j.username;
+        return [h('li.row', miiFace(j.mii, { name: nombre, size: 40 }),
+          h('div.grow', h('div.name', nombre), h('div.meta', 'Mejor puesto · ' + m.mejor + '.º')),
+          h('b', m.victorias + ' de ' + m.partidas + ' ganadas'))];
+      });
+      locales.replaceChildren(h('h3.section-title', 'En este dispositivo'), filas.length ? h('ul.list', filas) :
+        h('p.meta', 'Cuando juegues en Local, verás aquí el mejor puesto de cada Mii seleccionado.'));
+    }
     const nota = h('p', { style: { textAlign: 'center', color: 'var(--ink-2)', fontWeight: 600, margin: 0 } }, 'Cargando…');
     let solicitud = 0;
     function cargar(cual) {
       const esta = ++solicitud;
+      mostrarMarcas(cual);
       lista.replaceChildren();
       nota.hidden = false;
       nota.textContent = 'Cargando…';
@@ -39,6 +58,6 @@ export function abrirRanking(app, que = '') {
     elegir([]);
     minijuegos().then(elegir).catch(() => {});
     cargar(que);
-    return [h('h2.panel-title', 'Ranking en línea'), cuales, nota, lista, h('div.sheet-actions', h('button.btn', { type: 'button', onclick: () => close() }, 'Cerrar'))];
+    return [h('h2.panel-title', 'Récords por Mii'), cuales, locales, h('h3.section-title', 'Ranking en línea'), nota, lista, h('div.sheet-actions', h('button.btn', { type: 'button', onclick: () => close() }, 'Cerrar'))];
   }, { label: 'Ranking de Isla Aventura' });
 }
