@@ -27,6 +27,7 @@ import { onGraficos, limitar } from '../../engine/graficos.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 import { avanceDeCarga } from '../../kart/shell/partida.js';
+import { montarPingSala } from '../../net/pingHud.js';
 
 
 export function renderIslaPlay(app, params = {}) {
@@ -358,6 +359,8 @@ export function renderIslaPlay(app, params = {}) {
       aviso.hidden = simulado;   // el simulador ya dice «En construcción»; el juego de verdad dice qué le falta
       if (!simulado) setTimeout(() => { aviso.hidden = true; }, 12000);
       btnPausa.hidden = false; listo = true;
+      if (enLinea) offs.push(montarPingSala({ ws: app.ws, t: 'il', asientos: enLinea.start.asientos, contenedor: el,
+        posicion: { top: 'calc(max(10px, env(safe-area-inset-top)) + 5px)', right: 'calc(max(10px, env(safe-area-inset-right)) + 54px)' } }).destroy);
       conectarControles();
       if (!simulado) limitar(limitesIsla(isla.calidadCompleta));
       caja(); enviarUi();
