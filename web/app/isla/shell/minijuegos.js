@@ -3,6 +3,7 @@ import { h, reducedMotion } from '../../shell/dom.js';
 import { I } from '../../shell/icons.js';
 import { topbar, sheet } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
+import { musicaIsla } from './musica.js';
 import { crearTabla, LISTOS } from '../input/tabla.js';
 import { filasDe, poseDe, pistaDe, NOMBRE_CONTROL } from './guia.js';
 import { repartoLocal } from './asientos.js';
@@ -209,7 +210,7 @@ function elegirModo(app) {
 }
 
 export function renderIslaMinijuegos(app, params = {}) {
-  sound.bgm('menu');
+  musicaIsla();
   if (!params.asientos) return elegirModo(app);
   const vista = selectorMinijuegos(app, params);
   return { ...vista, el: h('main.screen.wii-bg', { 'data-isla': 'minijuegos' },

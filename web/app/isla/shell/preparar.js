@@ -6,6 +6,7 @@ import { h } from '../../shell/dom.js';
 import { I } from '../../shell/icons.js';
 import { topbar, toast } from '../../shell/chrome.js';
 import { sound } from '../../shell/sound.js';
+import { musicaIsla } from './musica.js';
 import { filaJugador, navegarHoja } from '../../shell/slotsLocales.js';
 import { jugadorLocal } from '../../shell/jugadoresLocales.js';
 import { etiquetaJugador } from '../../shell/opciones.js';
@@ -94,7 +95,7 @@ const TONOS = ['#0a6fa8', '#c8432f', '#1f7a3a', '#9a5b00'];   // los de J1–J4 
 export function renderIslaPreparar(app, params = {}) {
   const minis = params.modo === 'minijuegos';
   const clave = minis ? CLAVE + '.minijuegos' : CLAVE;
-  sound.bgm('menu');
+  musicaIsla();
   if (!document.getElementById('isla-prep-css')) document.head.append(h('style', { id: 'isla-prep-css' }, CSS));
   const tactil = matchMedia('(pointer: coarse)').matches;
   const P = getPairing(app);

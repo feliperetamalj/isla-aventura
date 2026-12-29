@@ -4,7 +4,7 @@
 import { h, stagger } from '../../shell/dom.js';
 import { I } from '../../shell/icons.js';
 import { topbar } from '../../shell/chrome.js';
-import { sound } from '../../shell/sound.js';
+import { musicaIsla } from './musica.js';
 import { abrirRanking } from './ranking.js';
 
 // El código de Isla Aventura es libre (GPL-3.0): se copia solo desde este sitio a ese repositorio
@@ -13,7 +13,7 @@ export const enlaceCodigo = () => h('p.mode-desc', { style: { fontSize: '.85rem'
   h('a', { href: CODIGO_FUENTE, target: '_blank', rel: 'noopener', 'data-isla-codigo': '' }, 'Código fuente'), ' · GPL-3.0');
 
 export function renderIslaMenu(app) {
-  sound.bgm('menu');
+  musicaIsla();
   const mode = (id, { icon, color, title, desc, badge, onClick }) =>
     h('button.tile.mode-card', { type: 'button', onclick: onClick, 'data-mode': id },
       h('span.mode-ico.' + color, { svg: icon }),

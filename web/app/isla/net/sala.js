@@ -15,6 +15,7 @@ import { panelCrear, panelCodigo, panelSalas, VIS } from '../../shell/online.js'
 import { NIVELES, NIVEL_BASE } from '../shell/arranque.js';
 import { minijuegos, TIPOS } from '../shell/selector-minijuego.js';
 import { selectorMinijuegos } from '../shell/minijuegos.js';
+import { musicaIsla } from '../shell/musica.js';
 import { motorEnLinea } from './version.js';
 
 const N = 4;
@@ -110,6 +111,7 @@ function salasMinijuegos({ cargar, abrir }) {
 }
 
 export function renderIslaOnline(app, { modo = 'aventura' } = {}) {
+  musicaIsla();
   const sueltos = modo === 'minijuegos';
   const ws = app.ws;
   const volver = h('div.il-volver'), motor = motorEnLinea();
@@ -313,6 +315,7 @@ function vistaSala(app, { modo, listo, comenzar }) {
 }
 
 export function renderIslaSala(app, { create, join, modo = 'aventura' }) {
+  musicaIsla();
   const ws = app.ws;
   const vista = vistaSala(app, { modo, listo: (ready, juego) => ws.send({ t: 'il.ready', ready, ...(modo === 'minijuegos' ? { mg: juego } : {}) }), comenzar: () => ws.send({ t: 'il.start' }) });
   let codigo, jugando = false, motor = null, cerrada = false, enviado = false;
