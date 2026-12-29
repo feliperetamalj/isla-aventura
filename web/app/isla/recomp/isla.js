@@ -2,6 +2,7 @@
 // El juego corre en un trabajador (trabajador.js); aquí solo hay mensajes, el lienzo transferido y la salida de audio.
 // Dibujo: WebGL2 en el trabajador (lienzo transferido) si el navegador lo permite; si no (WebKit sin WebGL2 en OffscreenCanvas),
 // el trabajador graba las llamadas GL de cada cuadro y la página las reproduce en su WebGL2 (../gx/gl-remoto.js, docs/isla/GX.md).
+import { tamanoGX } from '../../engine/fsr-gl.js';
 import { crearSalida } from '../audio/salida.js';
 import { crearEstirado } from '../audio/estirado.js';
 import { infoContexto, crearReproductor, webgl2EnTrabajador } from '../gx/gl-remoto.js';
@@ -136,7 +137,10 @@ export async function crearIsla({
       return { ms: r.ms, png: r.png };
     },
     // tamaño del búfer de dibujo en píxeles (p. ej. el del lienzo en CSS × devicePixelRatio); el engine lo lee en cada cuadro
-    tamano: (ancho, alto) => llamar('tamano', { ancho, alto }),
+    tamano(ancho, alto, fsr) {
+      if (gl) tamanoGX(canvas, ancho, alto, fsr);
+      return llamar('tamano', { ancho, alto, fsr });
+    },
     // la misma forma que la opción `graficos`; rige desde el cuadro siguiente (con calidadCompleta = false no cambia nada)
     graficos: (g) => llamar('graficos', g),
     huella: async () => (await llamar('huella')).huella,

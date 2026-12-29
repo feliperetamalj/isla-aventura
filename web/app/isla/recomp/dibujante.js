@@ -1,6 +1,7 @@
 // Isla Aventura (GPL-3.0) · segundo trabajador: el dibujo (GX) en paralelo con el juego (docs/isla/RENDIMIENTO.md § Dos trabajadores).
 // Es otra instancia del mismo wasm que nunca corre el juego: recibe por cuadro las páginas de RAM escritas y los tramos del FIFO, y dibuja
 // lo mismo que dibujaría el juego. Del dibujo no vuelve nada al juego, así que no cambia huellas ni rollback.
+import { tamanoGX } from '../../engine/fsr-gl.js';
 import { acelerarWebGL } from './webgl-rapido.js';
 import { leerCopias } from '../net/simwasm.js';
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
@@ -37,8 +38,8 @@ const acciones = {
   },
   // las texturas de una sola vez para la instantánea (net/simwasm.js § leerCopias): solo están aquí
   copias() { return { copias: grabador ? null : leerCopias(M) }; },
-  tamano({ ancho, alto }) {
-    if (grabador) grabador.tamano(ancho, alto); else { M.canvas.width = ancho; M.canvas.height = alto; }
+  tamano({ ancho, alto, fsr }) {
+    if (grabador) grabador.tamano(ancho, alto); else tamanoGX(M.canvas, ancho, alto, fsr);
     return {};
   },
   graficos({ escala, muestras, cada }) { M._wp_graficos?.(escala, muestras, cada); return {}; },

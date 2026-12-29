@@ -10,7 +10,7 @@ import { valores, modoPrueba, topeFps, SIN_TOPE } from '../../engine/graficos.js
 // Lo que el panel de Gráficos muestra apagado durante la partida (engine/graficos.js limitar), según lo que sepa hacer el motor
 export const limitesIsla = (completa) => (completa
   ? { campos: ['efectos', 'sombras'], sinElegir: SIN_TOPE, nota: 'En Isla Aventura, los efectos y las sombras se ven siempre como en el juego original.' }
-  : { campos: ['antialias', 'efectos', 'sombras', 'fps'], nota: 'En Isla Aventura, la resolución cambia al empezar la próxima partida. El suavizado, los efectos, las sombras y el límite de fps todavía no se pueden cambiar.' });
+  : { campos: ['antialias', 'efectos', 'sombras', 'fps'], nota: 'En esta versión de Isla Aventura, la imagen de salida cambia ahora y la resolución interna del juego al iniciar otra partida. El suavizado, los efectos, las sombras y el límite de fps todavía no se pueden cambiar.' });
 
 // Consultar una sola vez y soltar el contexto de prueba. El lienzo del juego se transfiere al trabajador.
 let tarjeta;

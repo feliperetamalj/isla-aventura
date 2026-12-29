@@ -24,7 +24,7 @@ import { guardarMarcas } from './marcas.js';
 import { crearGuardado, enviarResultado } from './guardado.js';
 import { crearMotor, factorDeDibujo, resDeLaUrl, imanDeRitmo, crearReloj } from './motor.js';
 import { graficosIsla, limitesIsla } from './graficos-isla.js';
-import { onGraficos, limitar } from '../../engine/graficos.js';
+import { configFsr, factorDinamico, onGraficos, limitar, pixelRatio } from '../../engine/graficos.js';
 import { enlaceCodigo } from './menu.js';
 import { panelConstruccion } from './construccion.js';
 import { avanceDeCarga } from '../../kart/shell/partida.js';
@@ -88,12 +88,16 @@ export function renderIslaPlay(app, params = {}) {
     Object.assign(canvas.style, { left: `${(r.width - w) / 2}px`, top: `${(r.height - alto) / 2}px`, width: `${w}px`, height: `${alto}px` });
     girar.hidden = !(matchMedia('(pointer: coarse)').matches && r.height > r.width);
     // el motor dibuja en un búfer del tamaño de la caja en píxeles reales (factorDeDibujo: 2× con tope de 1920 de ancho, 1280 en pantallas táctiles; ?res=N lo fuerza); el simulador no tiene tamano()
-    if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); factorUsado = k; isla.tamano(Math.round(w * k), Math.round(alto * k))?.catch?.(() => {}); }
+    if (isla?.tamano && w > 0) { const k = factorDeDibujo({ dpr: devicePixelRatio, ancho: w, tactil: matchMedia('(pointer: coarse)').matches, res: resDeLaUrl() }); factorUsado = pixelRatio(k); isla.tamano(Math.round(w * factorUsado), Math.round(alto * factorUsado), configFsr())?.catch?.(() => {}); }
   };
   const ro = new ResizeObserver(caja); ro.observe(el);
   // la calidad gráfica del aparato (Ajustes y pausa), también con la partida andando
-  let cada = graficosIsla().cada;   // cuadros del juego por imagen nueva: 2 con el tope de 30 fps
-  offs.push(onGraficos(() => { const g = graficosIsla(); cada = g.cada; isla?.graficos?.(g)?.catch?.(() => {}); }), () => limitar(null));
+  const dibujoIsla = () => {
+    const g = graficosIsla();
+    return { ...g, escala: g.escala * configFsr().factor * factorDinamico() };
+  };
+  let cada = dibujoIsla().cada;   // cuadros del juego por imagen nueva: 2 con el tope de 30 fps
+  offs.push(onGraficos(() => { caja(); const g = dibujoIsla(); cada = g.cada; isla?.graficos?.(g)?.catch?.(() => {}); }), () => limitar(null));
   try { screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* iPhone Safari no deja: queda el aviso de girar */ }
 
   // ---- guardado por cuenta: se lee al empezar y vuelve al servidor en cada punto de guardado del juego
@@ -357,7 +361,7 @@ export function renderIslaPlay(app, params = {}) {
       // canónica vacía de la sala: sin guardado de cuenta). En un minijuego puede no haber instantánea al volver. Si toca repetir desde el cuadro cero, hace falta el mismo arranque.
       const arranque = enLinea?.reanudar && !params.mg ? null : arranqueDe({ asientos, slots: miis.slots, nivel: enLinea ? enLinea.start?.nivel : params.nivel, maximo: enLinea ? NIVEL_BASE : nivelMaximo(guardado), nueva: enLinea ? true : guardado === null,
         mg: params.mg, solo: enLinea ? (enLinea.start?.seed ?? 0) % (enLinea.start?.humanos || 1) : 0 });   // local: guardado null = la cuenta se leyó bien y no tiene guardado (guardado.js): única alta válida
-      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, graficos: graficosIsla(), senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
+      const motor = await crearMotor({ canvas, guardado, mii: miis.bytes, arranque, graficos: dibujoIsla(), senal: salida.signal, alGuardar: enLinea ? null : alGuardar, alEvento, asientos: orden.map((i) => asientos[i]), simulador, semilla: enLinea?.start?.seed ?? 1, enLinea: !!enLinea });
       if (enLinea) motor.isla = await (await import('../net/enlinea.js')).islaEnLinea({ isla: motor.isla, ws: app.ws, start: enLinea.start, yo: enLinea.yo, reanudar: enLinea.reanudar, alEvento });
       if (destroyed || loading.querySelector('[data-isla-error]')) { motor.isla.cerrar(); return; }   // falló mientras cargaba (p. ej. sin WebGL2): el error se queda, no se destapa un juego sin imagen
       ({ isla, simulado } = motor);

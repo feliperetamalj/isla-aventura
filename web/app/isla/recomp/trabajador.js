@@ -4,6 +4,7 @@
 // Sin WebGL2 en el trabajador, el dibujo va a un lienzo grabador cuyas llamadas GL se mandan a la página con cada respuesta
 // (../gx/gl-remoto.js); con WP_GX_REMOTO=1 ese lienzo está en el segundo trabajador.
 // Mensajes: {id, tipo, …} → {id, ok, …}. Tipos: iniciar, cuadro, tamano, graficos, huella, guardar, restaurar, olvidarAntes.
+import { tamanoGX } from '../../engine/fsr-gl.js';
 import { crearLienzoGrabador } from '../gx/gl-remoto.js';
 import { accionesRed } from '../net/trabajadorRed.js';
 import { simWasm } from '../net/simwasm.js';
@@ -524,10 +525,10 @@ const acciones = {
     }
     return { ms, pcm, tasa: M._wp_audio_tasa(), png, capturar: !!captura, guardado, eventos, transferir };
   },
-  tamano: async ({ ancho, alto }) => {
-    if (dibujante) { lienzoRemoto = { width: ancho, height: alto }; await alDibujante({ tipo: 'tamano', ancho, alto }); return {}; }
+  tamano: async ({ ancho, alto, fsr }) => {
+    if (dibujante) { lienzoRemoto = { width: ancho, height: alto }; await alDibujante({ tipo: 'tamano', ancho, alto, fsr }); return {}; }
     if (grabador) grabador.tamano(ancho, alto);
-    else if (M.canvas) { M.canvas.width = ancho; M.canvas.height = alto; }
+    else if (M.canvas) tamanoGX(M.canvas, ancho, alto, fsr);
     return {};
   },
   // un motor anterior a wp_graficos sigue como partió (WP_SCALE)
